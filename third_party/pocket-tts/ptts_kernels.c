@@ -67,8 +67,17 @@ static int cuda_convtr_enabled(void) {
 }
 #endif
 
+#ifdef TRYONOS_VOICE
+/* TryonOS: every core and AVX2 (src/voice/fast.c) */
+int voice_linear(float *y, const float *x, const float *w, const float *b, int n, int in, int out);
+int voice_conv1d(float *y, const float *x, const float *w, const float *b, int in_ch, int out_ch, int T, int k, int stride, int groups);
+int voice_convtr1d(float *y, const float *x, const float *w, const float *b, int in_ch, int out_ch, int T, int k, int stride, int groups);
+#endif
 void ptts_linear_forward(float *y, const float *x, const float *w, const float *b,
                          int n, int in, int out) {
+#ifdef TRYONOS_VOICE
+    if (voice_linear(y, x, w, b, n, in, out)) return;
+#endif
 #ifdef PTTS_USE_MPS
     if (mps_init_if_needed() && ptts_mps_linear_forward(y, x, w, b, n, in, out) == 0) {
         return;
@@ -113,6 +122,9 @@ void ptts_linear_forward(float *y, const float *x, const float *w, const float *
 
 void ptts_conv1d_forward(float *y, const float *x, const float *w, const float *b,
                          int in_ch, int out_ch, int T, int k, int stride, int groups) {
+#ifdef TRYONOS_VOICE
+    if (voice_conv1d(y, x, w, b, in_ch, out_ch, T, k, stride, groups)) return;
+#endif
 #ifdef PTTS_USE_MPS
     if (mps_init_if_needed() &&
         ptts_mps_conv1d_forward(y, x, w, b, in_ch, out_ch, T, k, stride, groups) == 0) {
@@ -157,6 +169,9 @@ void ptts_conv1d_forward(float *y, const float *x, const float *w, const float *
 
 void ptts_convtr1d_forward(float *y, const float *x, const float *w, const float *b,
                            int in_ch, int out_ch, int T, int k, int stride, int groups) {
+#ifdef TRYONOS_VOICE
+    if (voice_convtr1d(y, x, w, b, in_ch, out_ch, T, k, stride, groups)) return;
+#endif
 #ifdef PTTS_USE_MPS
     if (mps_init_if_needed() &&
         ptts_mps_convtr1d_forward(y, x, w, b, in_ch, out_ch, T, k, stride, groups) == 0) {

@@ -546,7 +546,7 @@ int run_piped(const char *name, const char *a, const char *input, UINTN input_le
 }
 
 // ---------------------------------------------------------------- files by full path
-static FILE *open_abs(const char *path) {
+FILE *open_abs(const char *path) {
     CHAR16 w[300];
     int i = 0;
     for (; path[i] && i < 299; i++) w[i] = path[i] == '/' ? '\\' : (u8)path[i];

@@ -394,6 +394,9 @@ ptts_ctx *ptts_load_dir(const char *model_dir) {
 
 void ptts_free(ptts_ctx *ctx) {
     if (!ctx) return;
+    if (ctx->flowlm) ptts_flowlm_free(ctx->flowlm);
+    if (ctx->mimi) ptts_mimi_free(ctx->mimi);
+    for (int i = 0; i < ctx->num_voices; i++) free(ctx->voice_cond[i]);
     safetensors_close(ctx->weights);
     free(ctx->weights_path);
     free(ctx->tokenizer_path);
@@ -989,6 +992,36 @@ const char *ptts_token_piece(ptts_ctx *ctx, int id, int *out_len) {
     return ptts_spm_piece(ctx->tokenizer, id, out_len);
 }
 
+/* TryonOS: the networks and voices, built once and kept in ctx (freed by ptts_free).
+ * ptts_prepare(ctx, 0, 0) builds FlowLM, (ctx, 1, 0) Mimi, (ctx, 2, voice) a voice's
+ * conditioning: so a caller can do the slow parts ahead of time, one at a time. */
+static int cached_voice(ptts_ctx *ctx, const char *voice_path, float **cond, int *len) {
+    const char *name = (voice_path && voice_path[0]) ? voice_path : "alba";
+    for (int i = 0; i < ctx->num_voices; i++)
+        if (strcmp(ctx->voice_name[i], name) == 0) { *cond = ctx->voice_cond[i]; *len = ctx->voice_len[i]; return 0; }
+    if (ptts_load_voice_conditioning(ctx, name, cond, len) != 0) return -1;
+    if (ctx->num_voices < 8 && strlen(name) < 64) {
+        int i = ctx->num_voices++;
+        strcpy(ctx->voice_name[i], name);
+        ctx->voice_cond[i] = *cond;
+        ctx->voice_len[i] = *len;
+    }
+    return 0;
+}
+int ptts_prepare(ptts_ctx *ctx, int part, const char *voice) {
+    if (!ctx) return -1;
+    if (part == 0 && !ctx->flowlm) {
+        ctx->flowlm = ptts_flowlm_load(ctx);
+        if (!ctx->flowlm) { set_error("Failed to load FlowLM weights"); return -1; }
+    }
+    if (part == 1 && !ctx->mimi) {
+        ctx->mimi = ptts_mimi_load(ctx);
+        if (!ctx->mimi) { set_error("Failed to load Mimi weights"); return -1; }
+    }
+    if (part == 2) { float *c; int n; return cached_voice(ctx, voice, &c, &n); }
+    return 0;
+}
+
 ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
                           const char *voice_path, const ptts_params *params) {
     if (!ctx || !text) {
@@ -1025,34 +1058,18 @@ ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
     }
     if (p.eos_after <= 0) p.eos_after = eos_after_guess;
 
-    ptts_flowlm *fm = ptts_flowlm_load(ctx);
-    if (!fm) {
-        free(ids);
-        set_error("Failed to load FlowLM weights");
-        return NULL;
-    }
-    ptts_mimi *mm = ptts_mimi_load(ctx);
-    if (!mm) {
-        ptts_flowlm_free(fm);
-        free(ids);
-        set_error("Failed to load Mimi weights");
-        return NULL;
-    }
-
     float *voice_cond = NULL;
     int voice_len = 0;
-    if (ptts_load_voice_conditioning(ctx, voice_path, &voice_cond, &voice_len) != 0) {
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
+    if (ptts_prepare(ctx, 0, NULL) != 0 || ptts_prepare(ctx, 1, NULL) != 0 ||
+        cached_voice(ctx, voice_path, &voice_cond, &voice_len) != 0) {
         free(ids);
         return NULL;
     }
+    ptts_flowlm *fm = ctx->flowlm;
+    ptts_mimi *mm = ctx->mimi;
 
     float *latents = (float *)malloc(sizeof(float) * 32 * (size_t)p.num_frames);
     if (!latents) {
-        free(voice_cond);
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
         free(ids);
         set_error("Out of memory");
         return NULL;
@@ -1066,9 +1083,6 @@ ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
                                      p.seed, p.eos_enabled, p.eos_threshold, p.eos_min_frames,
                                      p.eos_after, latents, &used_frames, NULL, NULL, NULL) != 0) {
         free(latents);
-        free(voice_cond);
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
         free(ids);
         set_error("FlowLM forward failed");
         return NULL;
@@ -1082,9 +1096,6 @@ ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
     float *scaled = (float *)malloc(sizeof(float) * 32 * (size_t)used_frames);
     if (!scaled) {
         free(latents);
-        free(voice_cond);
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
         free(ids);
         set_error("Out of memory");
         return NULL;
@@ -1096,9 +1107,6 @@ ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
     ptts_audio *audio = ptts_audio_create(p.sample_rate, 1, total_samples);
     if (!audio) {
         free(latents);
-        free(voice_cond);
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
         free(ids);
         set_error("Out of memory");
         return NULL;
@@ -1110,9 +1118,6 @@ ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
         ptts_audio_free(audio);
         free(scaled);
         free(latents);
-        free(voice_cond);
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
         free(ids);
         set_error("Mimi decode failed");
         return NULL;
@@ -1125,18 +1130,12 @@ ptts_audio *ptts_generate(ptts_ctx *ctx, const char *text,
         ptts_audio_free(audio);
         free(scaled);
         free(latents);
-        free(voice_cond);
-        ptts_mimi_free(mm);
-        ptts_flowlm_free(fm);
         free(ids);
         set_error("Unexpected Mimi output length");
         return NULL;
     }
     free(scaled);
     free(latents);
-    free(voice_cond);
-    ptts_mimi_free(mm);
-    ptts_flowlm_free(fm);
     free(ids);
     return audio;
 }

@@ -201,17 +201,29 @@ static int parse_header(safetensors_file_t *sf) {
     return 0;
 }
 
+#ifdef TRYONOS_VOICE
+/* TryonOS: the file already read into memory a slice at a time (src/voice/voice.c), or 0 */
+void *voice_take_preloaded(const char *path, size_t *size);
+#endif
 safetensors_file_t *safetensors_open(const char *path) {
     struct stat st;
+    void *data = NULL;
+#ifdef TRYONOS_VOICE
+    size_t pre_size = 0;
+    data = voice_take_preloaded(path, &pre_size);
+    if (data) st.st_size = (off_t)pre_size;
+#endif
+    if (!data) {
     if (stat(path, &st) || st.st_size < 8 || st.st_size > 1073741824) return NULL;
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    void *data = malloc((size_t)st.st_size);
+    data = malloc((size_t)st.st_size);
     if (!data) { fclose(f); return NULL; }
     if (fread(data, 1, (size_t)st.st_size, f) != (size_t)st.st_size) {
         free(data); fclose(f); return NULL;
     }
     fclose(f);
+    }
 
     safetensors_file_t *sf = (safetensors_file_t *)calloc(1, sizeof(safetensors_file_t));
     if (!sf) {

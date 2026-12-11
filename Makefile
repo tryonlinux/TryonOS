@@ -312,13 +312,21 @@ build/bin/apps/chat.efi: src/voice/settings.h
 
 # Neural speech: pinned Pocket TTS C port, with the existing freestanding libc.
 VOICE_SRC := ptts ptts_audio ptts_safetensors ptts_spm ptts_kernels ptts_flowlm ptts_mimi
-VOICE_OBJ := $(addprefix build/voice/,$(addsuffix .o,$(VOICE_SRC)))
+VOICE_OBJ := $(addprefix build/voice/,$(addsuffix .o,$(VOICE_SRC))) build/voice/fast.o
+build/voice/fast.o: src/voice/fast.c src/voice/fast_body.h
+	@mkdir -p build/voice
+	$(CC) $(CFLAGS) -O2 -c $< -o $@
 build/voice/%.o: third_party/pocket-tts/%.c src/voice/compat.h
 	@mkdir -p build/voice
 	$(CC) $(CFLAGS) -DTRYONOS_VOICE -U_WIN32 -U_WIN64 -U_MSC_VER -Isrc/tcc/include -include src/voice/compat.h -c $< -o $@
 build/bin/apps/say.efi: build/bin/apps/%.efi: src/bin/apps/%.c $(VOICE_OBJ) build/tcc/lib.o src/voice/voice.c src/voice/voice.h src/voice/settings.h
 	@mkdir -p build/bin/apps
 	$(CC) $(CFLAGS) $(LDFLAGS) -Dmalloc=lib_malloc -Dfree=lib_free -o $@ $< src/voice/voice.c $(VOICE_OBJ) build/tcc/lib.o build/tcc/keys.o build/tcc/math.o build/tcc/gfx.o build/tcc/libc.o
+
+# voiced: the same engine as a UEFI driver that stays loaded (started at boot)
+build/bin/system/voiced.efi: src/bin/system/voiced.c $(VOICE_OBJ) build/tcc/lib.o src/voice/voice.c src/voice/voice.h src/voice/settings.h
+	@mkdir -p build/bin/system
+	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -Dmalloc=lib_malloc -Dfree=lib_free -o $@ $< src/voice/voice.c $(VOICE_OBJ) build/tcc/lib.o build/tcc/keys.o build/tcc/math.o build/tcc/gfx.o build/tcc/libc.o
 
 # Optional speech assets: no downloads during a normal build.
 .PHONY: fetch-voice

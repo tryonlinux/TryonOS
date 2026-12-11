@@ -445,6 +445,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
           "With llm.asm by Alexey Fateev (MIT), TinyCC by Fabrice Bellard (LGPL),\n"
           "Whisper by OpenAI and whisper.cpp by Georgi Gerganov (MIT): help credits\n");
     con_attr(0x07);
+    run_program("voiced", "-boot", 0, 0);   // the say voice, loaded in the background (src/bin/system/voiced.c)
     print("Type 'help' to see what you can do.\n\n");
     char line[300];
     for (;;) {

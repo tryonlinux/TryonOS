@@ -11,6 +11,13 @@ struct ptts_ctx {
     char *tokenizer_path;
     ptts_spm *tokenizer;
     int sample_rate;
+    /* TryonOS: kept between calls, so each sentence doesn't rebuild them (see TRYONOS.md) */
+    struct ptts_flowlm *flowlm;
+    struct ptts_mimi *mimi;
+    char voice_name[8][64];
+    float *voice_cond[8];
+    int voice_len[8];
+    int num_voices;
 };
 
 int ptts_timing_enabled(void);

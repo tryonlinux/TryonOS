@@ -38,6 +38,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     }
     if (!text[0]) { print("usage: say [-voice NAME] text\n  say -list\n  say -default NAME\nDefault: %s\n",selected); free(input); return 0; }
     if (!voice_installed(selected)) { print("say: %s is not installed (help say)\n",selected); free(input); return 1; }
+    VOICE_SERVICE *kept=config_table(&VOICE_SERVICE_ID);    // voiced has it loaded: speak through it
+    if (kept && kept->magic==VOICE_SERVICE_MAGIC) { int ok=kept->say(text,selected); free(input); return ok?0:1; }
     int ok=voice_say(text,selected);
     voice_end(); free(input); libc_free_all();
     return ok?0:1;

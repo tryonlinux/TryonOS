@@ -45,6 +45,7 @@ typedef struct {
 
 ptts_ctx *ptts_load_dir(const char *model_dir);
 void ptts_free(ptts_ctx *ctx);
+int ptts_prepare(ptts_ctx *ctx, int part, const char *voice);  /* TryonOS: build ahead (ptts.c) */
 
 const char *ptts_get_error(void);
 
