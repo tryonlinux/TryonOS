@@ -1,0 +1,50 @@
+GPU(1)
+
+NAME
+    gpu - show the graphics hardware, and whether the NVIDIA GPU could run the AI
+
+USAGE
+    gpu
+    gpu > gpu.txt        save what it says, to look at later on another computer
+    gpu rom              also save the NVIDIA GPU's VBIOS (its own firmware) as gpu-vbios.rom
+    gpu start            start the NVIDIA GPU, as far as TryonOS can so far (see STARTING)
+    gpu check FILE       check a saved VBIOS, and the firmware files, without the GPU
+
+WHAT IT SHOWS
+    Every display device on the PCI bus (Intel, NVIDIA, AMD...): its IDs, where its
+    registers and memory window are, and whether it's awake. For an NVIDIA GPU that's
+    awake, also its chip (Ampere is the RTX 30 family), its video memory, and whether
+    its VBIOS can be read. Then which device holds the screen right now.
+
+    At the end it says what that means for running the AI on the GPU, the way the
+    llm.asm project does on an RTX 3090 (see TODO.md).
+
+LAPTOPS WITH TWO GPUS
+    Laptops like the ThinkPad X1 Extreme have an Intel GPU for the screen and an NVIDIA
+    one that's switched on when needed ("hybrid graphics"). TryonOS has no way to switch
+    it on, so it may show as asleep or not at all. The BIOS setup (F1 when the ThinkPad
+    starts) can choose: Config > Display > Graphics Device > Discrete Graphics. Then the
+    NVIDIA GPU is always on and drives the screen.
+
+STARTING THE NVIDIA GPU
+    Getting an NVIDIA GPU to run programs takes several steps, built one at a time (the
+    GPU entry in TODO.md). gpu start does what's done so far:
+      stage 1  runs FWSEC, NVIDIA's signed program in the VBIOS, on the GPU's security
+               processor. It sets up a locked area of video memory that NVIDIA's own
+               firmware will need. "STAGE 1 PASSED" means it worked.
+      stage 2  boots NVIDIA's own firmware on the GPU (needs /nvidia/gsp_ga10x.bin and
+               /nvidia/boot-ga10x.bin on the stick: make usb copies them when they're on
+               the Mac). "STAGE 2 PASSED" means the firmware started and said so.
+      stage 3  through the firmware, sets up a channel: the way to give the GPU work.
+      stage 4  runs a first tiny program on the GPU (256 threads) and checks its answers.
+      Then gpuchat (man gpuchat) can run the AI on the GPU.
+    Everything it says also goes into /home/gpu-log.txt, saved line by line: if the
+    computer freezes, restart it and the log still shows how far it got.
+    Nothing is written permanently: turning the computer off undoes it all. Once it's
+    started, TryonOS keeps it running: gpu start and gpuchat can run again without a power
+    off (they skip stages 1 to 3). After a restart, turn the computer fully off first.
+
+SAFE
+    Plain gpu only reads. One exception: if the NVIDIA GPU's "memory access" switch is off (no
+    driver has set the GPU up), it turns it on to read the registers, then back off.
+    gpu start does change the GPU's state (see above), until it's turned off.

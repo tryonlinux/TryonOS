@@ -1,0 +1,30 @@
+KEYTEST - test held keys and key releases
+
+  keytest [auto|ps2|usb|firmware] [log]
+
+Games try direct keyboard input while they run, then return the keyboard to
+firmware on exit. The shell keeps using firmware input.
+
+keytest shows the selected reader and highlights held arrows, WASD, Space,
+flipper keys and modifiers. Try holding several together, releasing just one,
+and pressing the others again. Press Esc to leave. It also exits after 60
+seconds so an unsupported keyboard cannot leave you stuck in the test.
+
+  auto      try PS/2 and one USB boot keyboard (the default)
+  ps2       try the internal i8042 keyboard only
+  usb       try a USB HID boot keyboard only
+  firmware  force the fallback, which estimates release after 180 ms
+  log       print press/release events instead of drawing held-key boxes
+
+PS/2 requires firmware's set-2-to-set-1 translation. USB uses boot reports
+(up to six non-modifier keys); rollover reports retain the last known state.
+Unsupported devices stay with firmware. Other firmware keyboards and serial
+input still work on UEFI, but their releases are estimates. Direct mode uses
+US key positions; it is for games, not a replacement shell keyboard layout.
+
+On the X1, run keytest ps2, then keytest usb with an external keyboard.
+After each test, check that typing, arrows, Shift and Ctrl work in the shell.
+Physical hardware validation is still required before using this for the shell.
+
+QEMU: make run for PS/2; make run QEMU_KEYS='-device qemu-xhci -device usb-kbd'
+for USB, then run keytest usb. tests/keys_qemu.py exercises both via QMP.

@@ -1,0 +1,22 @@
+DEL                         TryonOS manual                         DEL
+
+NAME
+    del, rm - delete a file or an empty directory
+
+SYNOPSIS
+    del <name>
+
+DESCRIPTION
+    Deletes a file, or a directory that is empty. There is no undo and
+    no recycle bin: the file is gone.
+
+    To delete a directory, delete the files inside it first.
+
+    rm is another name for del.
+
+EXAMPLES
+    del old.txt
+    rm notes
+
+SEE ALSO
+    mkdir, ls

@@ -1,0 +1,26 @@
+FLOW - lay pipes in a garden before the water comes
+
+  flow
+
+A pump sits in the garden. When the countdown runs out, water comes out of
+its spout and runs through any pipe that lines up with it, one pipe after
+another. Lay pipes from the queue on the left to give it somewhere to go.
+When the water reaches a dead end or a pipe facing the wrong way, it
+spills. If it ran through enough pipes first, you pass the level.
+
+  arrows, WASD     move the trowel (the bright frame)
+  Space, Enter     lay the next piece (the top of the queue) there
+  F                the water starts now and runs fast: every pipe scores
+                   double
+  p                pause
+  m                sound on/off
+  q or Esc         quit
+
+  each pipe the water fills         50 (100 when it runs fast)
+  a sprout the water passes over    500: it blooms into a flower
+  a cross piece filled both ways    500
+  passing the level                 1000, and 100 for each extra pipe
+  laying over a pipe that's still dry   -50 (it swaps the pieces)
+
+Each level needs more pipes, the water runs faster, and rocks get in the
+way. The best score is kept in /home/.flow.

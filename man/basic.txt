@@ -1,0 +1,88 @@
+BASIC                       TryonOS manual                       BASIC
+
+NAME
+    basic - Microsoft BASIC, compatible with GW-BASIC and the C64
+
+SYNOPSIS
+    basic
+    basic <program>
+    basic -c64 [program]
+    basic -gw [program]
+    basic -run <program>
+
+DESCRIPTION
+    A BASIC interpreter that runs programs written for Microsoft BASIC
+    on the PC (GW-BASIC, BASICA) and on the Commodore 64 (BASIC V2),
+    including the classic "BASIC Computer Games" collection.
+
+    With no program you get the interactive prompt. With a program it
+    loads and runs it, then leaves you at the prompt so you can LIST
+    it, change it and RUN it again. Type BYE to go back to the shell.
+
+    basic -run <program> runs it and goes straight back to the shell,
+    stopping it if it's still going after 20 seconds (not counting time
+    spent typing answers to INPUT). chat's AI uses it to try programs.
+
+    It loads plain text (.bas), C64 .PRG files, and GW-BASIC's
+    compressed .BAS files. If you leave off the extension it tries
+    .bas and then .prg.
+
+TWO MODES
+    classic (C64)   keywords work without spaces (FORI=1TO9), only the
+                    first 2 letters of a variable name count, numbers
+                    print with 9 digits, the prompt says READY.
+    gw (PC)         long variable names, keywords need spaces around
+                    them, numbers print with 7 digits, the prompt
+                    says Ok.
+
+    For a text program the mode is chosen by looking at the code.
+    -c64 or -gw forces one.
+
+AT THE PROMPT
+    10 PRINT "HI"   a line with a number is stored in the program
+    10              a number alone deletes that line
+    RUN             run the program (RUN 100 starts at line 100)
+    LIST            list it (LIST 10-50, LIST -50, LIST 100-)
+    NEW             clear the program
+    SAVE "name"     save it as text (.bas is added if there's no dot)
+    LOAD "name"     load a program
+    FILES           list the files here
+    CONT            continue after STOP or Ctrl+C
+    BYE             back to the shell (also SYSTEM, QUIT)
+    Ctrl+C          stop a running program
+
+LANGUAGE
+    PRINT (or ?) INPUT LINE INPUT LET IF THEN ELSE GOTO GOSUB RETURN
+    ON..GOTO ON..GOSUB FOR TO STEP NEXT WHILE WEND DIM DATA READ
+    RESTORE DEF FN REM (or ') END STOP SWAP ERASE RANDOMIZE CLEAR CLR
+    DEFINT DEFSNG DEFDBL DEFSTR
+
+    Numbers: + - * / ^ \ (integer divide) MOD, = <> < > <= >=,
+    AND OR NOT XOR EQV IMP, &H1F (hex), &O17 (octal), 1.5E3
+    Functions: ABS ATN COS EXP FIX INT LOG RND SGN SIN SQR TAN CINT
+    Strings: LEFT$ RIGHT$ MID$ LEN ASC CHR$ STR$ VAL INSTR SPACE$
+    STRING$ HEX$ OCT$ LCASE$ UCASE$, and + to join them
+
+SCREEN AND KEYBOARD
+    PC:   CLS, LOCATE row,col, COLOR fg,bg, INKEY$, CSRLIN, POS, TIMER,
+          SLEEP seconds, WIDTH 40/80
+    C64:  GET A$, TI and TI$, PEEK and POKE of screen memory
+          (1024-2023), colour memory (55296-56295), text colour (646)
+          and background (53281); PETSCII codes in strings such as
+          CHR$(147) to clear the screen. In text files these can be
+          written {clr} {home} {down} {up} {left} {right} {rvon} {rvof}
+          {wht} {red} ... as the petcat tool writes them.
+
+NOT SUPPORTED
+    PRINT USING, files (OPEN PRINT# INPUT# CLOSE), ON ERROR, graphics
+    (SCREEN, LINE, CIRCLE, PSET), sound, sprites, and machine code
+    (SYS, USR). Programs that use them stop with a message saying so.
+    C64 games that rely on the C64 being slow will run too fast.
+
+EXAMPLES
+    basic                       the interactive prompt
+    basic superstartrek.bas     run a program
+    basic -c64 game.prg         run a C64 program
+
+SEE ALSO
+    texty

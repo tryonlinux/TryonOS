@@ -1,0 +1,27 @@
+LS                          TryonOS manual                          LS
+
+NAME
+    ls, dir - list the files in a directory
+
+SYNOPSIS
+    ls [-l]
+    ls [-l] <dir>
+
+DESCRIPTION
+    Lists the files and directories in the current directory, or in
+    <dir> if you give one, sorted by name. The names are printed in
+    columns that fit the screen (read down each column). Directories
+    are cyan and end in /.
+
+    -l   one per line instead, with each file's size in bytes;
+         directories show <DIR>.
+
+    dir is another name for ls.
+
+EXAMPLES
+    ls
+    ls games
+    ls -l /bin
+
+SEE ALSO
+    cd, cat

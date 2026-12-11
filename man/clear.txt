@@ -1,0 +1,11 @@
+CLEAR                       TryonOS manual                       CLEAR
+
+NAME
+    clear, cls - clear the screen
+
+SYNOPSIS
+    clear
+
+DESCRIPTION
+    Clears the screen and puts the prompt back at the top.
+    cls is another name for clear.

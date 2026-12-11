@@ -1,0 +1,13 @@
+TENNIS - you against the computer
+
+  tennis
+
+You are the green paddle on the left. Hit the ball past the computer's
+red paddle to score. First to 7 wins. The ends of your paddle angle the
+ball; the computer is quick but not perfect.
+
+  up/down or W/S   move (hold to keep moving)
+  p                pause
+  q or Esc         quit
+
+/home/.tennis counts the games you have won.

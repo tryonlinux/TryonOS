@@ -1,0 +1,17 @@
+BLOCKS - fit the falling shapes together
+
+  blocks
+
+Shapes fall into the well. Move and turn them so they make full lines:
+a full line disappears and everything above it drops. Clearing several
+lines at once scores much more. Every 10 lines the shapes fall faster.
+The game ends when there is no room for the next shape.
+
+  left/right or A/D   move
+  up, W or X          turn
+  down or S           fall faster
+  Space               drop straight down
+  p                   pause
+  q or Esc            quit
+
+The next shape is shown on the right. The best score is in /home/.blocks.

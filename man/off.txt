@@ -1,0 +1,15 @@
+OFF                         TryonOS manual                         OFF
+
+NAME
+    off - power off the computer
+
+SYNOPSIS
+    off
+
+DESCRIPTION
+    Turns the computer off straight away. Everything you saved is
+    already on the USB stick, so it is safe to pull the stick out
+    afterwards.
+
+SEE ALSO
+    reboot

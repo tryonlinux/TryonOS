@@ -1,0 +1,15 @@
+REBOOT                      TryonOS manual                      REBOOT
+
+NAME
+    reboot - restart the computer
+
+SYNOPSIS
+    reboot
+
+DESCRIPTION
+    Restarts the computer straight away. Everything you saved is
+    already on the USB stick, so nothing is lost; unsaved changes in
+    a program are.
+
+SEE ALSO
+    off

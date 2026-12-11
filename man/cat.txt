@@ -1,0 +1,16 @@
+CAT                         TryonOS manual                         CAT
+
+NAME
+    cat - print a file
+
+SYNOPSIS
+    cat <file>
+
+DESCRIPTION
+    Prints the contents of a text file on the screen.
+
+EXAMPLES
+    cat todo.txt
+
+SEE ALSO
+    texty, ls

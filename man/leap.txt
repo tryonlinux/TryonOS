@@ -1,0 +1,34 @@
+LEAP - a jump-and-run with Pip the penguin
+
+  leap
+
+Pip is a chubby penguin in a red scarf. It is always snowing. Run and jump through three lands, the meadow, the cliffs and the
+slippery ice caves, to reach the flag at the end of each one.
+
+  right/left or D/A    run that way
+  up, W or Space       jump
+  F, X or Z            throw a snowball (after an ice crystal)
+  down or S            stop
+  m                    sound on/off
+  p                    pause
+  q or Esc             quit
+
+With direct keyboard input, hold a direction to run and release it to stop.
+With firmware fallback, Pip keeps running the last direction: press the
+other way or down to stop. Use keytest to check your keyboard's reader.
+
+  purple blobs   jump on them to squash them
+  red spikies    don't touch! jump over them
+  gold boxes     hit them from below for a coin
+  gem boxes      hit them from below for a power-up:
+                   fish: Pip grows big and chubby, and can take a hit
+                   ice crystal: the scarf turns blue and Pip throws
+                   snowballs that knock out blobs AND spikies
+  bricks         hit them from below to break them
+  pits           don't fall in
+
+Coins are worth 10 each; 100 coins give an extra life. You have 5.
+When something hits a powered-up Pip, Pip loses one power-up and blinks
+for a moment instead of losing a life.
+On the ice you slide: start stopping early!
+The best score is kept in /home/.leap.

@@ -1,0 +1,10 @@
+MORE - show a file a screenful at a time
+
+  more notes.txt
+
+When the screen is full it waits for a key:
+  Space        the next screenful
+  Enter        one more line
+  q or Esc     stop
+
+See also: cat, head, tail

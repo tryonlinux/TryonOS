@@ -1,0 +1,211 @@
+// TryonOS runtime library: shared by the OS and by every program in \BIN.
+#pragma once
+#include "efi.h"
+
+#ifdef __TINYC__     // tcc compiles this library too, for the .efi programs it makes (src/tcc)
+#include <stdarg.h>
+#define __builtin_va_list va_list
+#define __builtin_va_arg va_arg
+#define __builtin_va_end va_end
+#define __builtin_ia32_pause() __asm__ volatile("pause")
+double tcc_sqrt(double x);
+#define __builtin_sqrt tcc_sqrt
+#define __ATOMIC_SEQ_CST 5
+static int tcc_atomic_add(volatile int *p, int v) { __asm__ volatile("lock xaddl %0, %1" : "+r"(v), "+m"(*p)); return v; }
+#define __atomic_fetch_add(p, v, order) tcc_atomic_add((volatile int *)(p), (v))
+#define __atomic_store_n(p, v, order) tcc_atomic_xchg((volatile int *)(p), (v))
+static int tcc_atomic_xchg(volatile int *p, int v) { __asm__ volatile("xchgl %0, %1" : "+r"(v), "+m"(*p)); return v; }
+#define __atomic_load_n(p, order) (*(volatile int *)(p))
+#endif
+
+extern SYSTEM_TABLE *ST;
+extern BOOT_SERVICES *BS;
+extern EFI_HANDLE IMAGE;      // this program's image handle
+extern EFI_HANDLE BOOTDEV;    // the USB stick
+extern FILE *vol;             // root directory of the USB stick
+extern char cwd[400];         // current directory: "" (the top of the stick) or "\home\notes"
+extern char args[400];        // command-line arguments (programs only)
+extern EFI_GUID LOADED_IMAGE_GUID;
+
+#define TRYONOS_VERSION "0.1.0"
+
+// Start-up. The OS calls lib_init; programs call prog_init, which also reads the
+// current directory and arguments the shell passed in. Both return 0 on failure.
+int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st);
+
+// Every program describes itself for `help`, e.g. ABOUT("<file>", "print a file").
+// The text is stored inside the .EFI file, where the shell finds it.
+#define ABOUT(usage, text) \
+    __attribute__((used)) const char tryonos_about[] = "TRYONOS-ABOUT:" usage "\t" text;
+int prog_init(EFI_HANDLE image, SYSTEM_TABLE *st);
+
+// Memory and strings
+void *malloc(UINTN n);
+void free(void *p);
+void *memset(void *d, int c, UINTN n);
+void *memcpy(void *d, const void *s, UINTN n);
+void *memmove(void *d, const void *s, UINTN n);
+int slen(const char *s);
+int seq(const char *a, const char *b);          // strings equal
+int scmp(const char *a, const char *b);         // <0, 0, >0 like strcmp
+int memeq(const void *a, const void *b, UINTN n);
+int sieq(const char *a, const char *b);         // equal, ignoring case
+void scpy(char *d, const char *s);
+void scat(char *d, const char *s);
+int upper(int c);
+
+// Console output. putch turns '\n' into a new line; print supports %d %u(64-bit) %s %S(UTF-16) %c and widths.
+void flush(void);
+void putch(int c);
+void putw(CHAR16 c);                            // any UTF-16 character, e.g. box drawing
+void puts_(const char *s);
+void print(const char *fmt, ...);
+void con_attr(int attr);                        // foreground | background << 4
+void con_clear(void);
+void con_goto(int col, int row);
+void con_size(int *cols, int *rows);
+void con_cursor(int on);
+int con_col(void);                              // the column the cursor is in
+
+// Keyboard. Printable and control characters come back as themselves (Ctrl+S = 19);
+// special keys as K_* values.
+enum { K_UP = 0x101, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_INS, K_DEL, K_PGUP, K_PGDN,
+       K_F1, K_F2, K_F3, K_F4, K_F5, K_F6, K_F7, K_F8, K_F9, K_F10, K_ESC = 0x117 };
+#define CTRL(c) ((c) & 0x1f)
+int getkey(void);                               // waits for a key
+int pollkey(void);                              // a key, or -1 if none is waiting
+// Direct input is scoped to a game/keytest. Shell input remains with the firmware.
+enum { K_LCTRL = 0x120, K_LSHIFT, K_LALT, K_LGUI, K_RCTRL, K_RSHIFT, K_RALT, K_RGUI };
+typedef struct { int key, down; } KEY_EVENT;     // canonical lowercase key, press=1 / release=0
+int keys_begin(const char *mode);               // auto, ps2, usb, firmware; idempotent
+void keys_end(void);                            // restore firmware ownership; idempotent
+void keys_poll(void);
+int keys_active(void);
+int keys_direct(void);
+const char *keys_backend(void);
+int key_held(int key);
+int key_event(KEY_EVENT *event);                // independent of pollkey's press queue
+int keys_read(void);                            // internal: press/repeat queue
+int firmware_key(void);                         // internal: never calls the direct reader
+void firmware_keys_reset(void);                 // discard buffered game input at handoff
+int readline(char *buf, int max);               // line input with echo; -1 if Ctrl+C
+
+// Arguments: splits s into words, in place (quotes keep spaces: "my notes.txt"). Returns how many.
+int split(char *s, char **words, int max);
+
+// Sizes as people read them: 512 bytes, 14.2 KB, 3.1 MB, 7.8 GB
+void print_size(u64 bytes);
+
+// The machine
+void cpuid(u32 leaf, u32 r[4]);                 // the CPU describes itself (see Intel's manuals)
+int cpu_count(void);                            // CPU cores the firmware has started
+void memory_info(u64 *total, u64 *free, u64 *largest_free);   // RAM, from the firmware's memory map
+int disk_info(u64 *size, u64 *free, char *label);             // the USB stick; label: 64 bytes
+
+// Big memory: whole 4 KB pages, for model weights and other large buffers. 0 if there isn't enough.
+void *alloc_big(UINTN bytes);
+void *alloc_big_below(UINTN bytes, u64 limit);   // ending below limit
+void free_big(void *p);                          // (big blocks are freed when the program ends anyway)
+void *config_table(EFI_GUID *id);                // a UEFI configuration table, 0 if there is none
+
+// All CPU cores. parallel(fn, n, arg) calls fn(0, arg) ... fn(n-1, arg), spread over every
+// core, and returns when all are done. Other cores only help between cores_start() and
+// cores_stop() (while stopped they rest and parallel uses this core alone), and a program
+// must call cores_stop() before it ends. Work run this way must not print or use files.
+int enable_avx2(void);                          // turn on AVX2 (fast vector math) if the CPU has it:
+                                                // 1 if on. Call it before cores_start.
+int cpu_turbo(char *report);                    // every core at full speed; report: what happened
+int cores_start(void);                          // returns how many cores will work
+void cores_stop(void);
+void parallel(void (*fn)(int i, void *arg), int n, void *arg);
+
+// Graphics: the screen as pixels. gfx_start gives a picture in memory, w x h pixels, each
+// 0xRRGGBB; draw into it, then gfx_show puts it on the screen. 0 if there is no graphics.
+// gfx_end clears the screen for text again.
+u32 *gfx_start(int *w, int *h);
+void gfx_show(void);
+void gfx_end(void);
+void gfx_size(int *w, int *h);                   // the picture's size, after gfx_start
+// Screen modes: a mode's size (0 if none), the mode in use outside games, and the mode games
+// switch to (-1: none). gfx_setting, when set, stands in for /home/.screen's game= value.
+int gfx_mode_info(int mode, int *w, int *h);
+int gfx_mode_now(void);
+int gfx_game_mode(void);
+int gfx_find_mode(const char *size);             // the mode that is "1920x1080", or -1
+int gfx_set_shell_mode(int mode);                // the shell's mode, now (screen size): 1 if set
+void gfx_apply_shell_mode(void);                 // at start: /home/.screen's shell= size
+void screen_fast(void);                          // make the screen's memory write-combining (fast)
+extern const char *gfx_setting;
+void gfx_clear(u32 color);
+void gfx_pixel(int x, int y, u32 color);
+void gfx_line(int x0, int y0, int x1, int y1, u32 color);
+void gfx_rect(int x, int y, int w, int h, u32 color);           // a filled box, clipped to the screen
+void gfx_circle(int cx, int cy, int r, u32 color);               // a filled circle
+void gfx_text(int x, int y, int scale, u32 color, const char *s);   // A-Z 0-9 : - . ! and space
+int gfx_text_width(const char *s, int scale);
+
+// Sound, from the PC speaker: one square-wave tone at a time, like old computers.
+// A tune is pairs of {pitch in Hz, length in ms}, ending with 0; pitch 0 is a rest.
+// sound_play starts one and returns at once; call sound_tick often (games do it every
+// frame) to move on to the next note. sound_wait plays the rest of it, sound_stop cuts it.
+void sound_play(const short *tune);
+void sound_tick(void);
+void sound_wait(void);
+void sound_stop(void);
+extern int sound_muted;
+
+// Time
+void sleep_ms(u64 ms);
+u64 ticks_ms(void);                             // milliseconds since midnight (from the clock)
+u64 time_us(void);                              // microseconds since the program started (CPU cycle counter)
+
+// Math (math.c): there is no C library, so these are our own.
+double m_floor(double x);
+double m_sqrt(double x);
+double m_exp(double x);
+double m_log(double x);                         // natural log, x > 0
+double m_sin(double x);
+double m_cos(double x);
+double m_ldexp(double x, int k);                // x * 2^k
+double m_pow(double x, double y);               // x > 0
+double m_atan2(double y, double x);             // the angle to (x, y), -pi..pi
+
+// Files, relative to the current directory. Names may be paths: games/x.bas, ../notes, /home/a. /EFI (what makes the stick boot) is protected:
+// opening anything there for writing fails.
+int is_protected(const char *name);             // would changing <name> touch /EFI?
+void full_path(const char *name, char *out);    // "../x" -> "\\home\\x": the full path, from the top
+int valid_path(const char *path);               // a name, or names joined with / (.. allowed)
+CHAR16 *mkpath(const char *name);
+FILE *fopen_(const char *name, u64 mode, u64 attr);
+FILE_INFO *finfo(FILE *f);                      // points to a shared buffer
+int kind(const char *name);                     // 0 = missing, 1 = file, 2 = directory
+int valid_name(const char *name);
+char *read_file(const char *name, UINTN *len);  // malloc'd copy, 0 if it fails
+int write_file(const char *name, const void *data, UINTN len);
+void page(const char *text, UINTN len);       // show text a screenful at a time (Space, Enter, q)
+
+// Files by their full path from the top of the stick, e.g. "/models/qwen3.gguf".
+i64 file_size_abs(const char *path);            // -1 if it doesn't exist
+int read_abs(const char *path, void *buf, u64 size, void (*progress)(u64 bytes_done));
+int list_dir_abs(const char *path, char names[][64], int max);   // names of the entries; returns how many
+
+// Runs /bin/<name>.efi with arguments, in the current directory. Returns 0 if there is
+// no such program. If capture is given, what the program prints is also copied there.
+int run_program(const char *name, const char *args, char *capture, int capture_max);
+// Where program <name> is: "/bin/games/snake.efi" (1), or 0 if there's none. Aliases count.
+int find_program(const char *name, char *path);
+const char *real_name(const char *name);        // the program an alias stands for (rm -> del)
+extern const char *const program_aliases[][2];  // { alias, program }, ending with { 0, 0 }
+
+// Pipes: `help | grep game | more`. The shell runs each command in turn; what one prints is
+// caught (not shown) and handed to the next as its input.
+int run_piped(const char *name, const char *args, const char *input, UINTN input_len,
+              char *capture, int capture_max);  // capture 0: output goes to the screen
+void capture_begin(char *buf, int max, int quiet);   // catch what's printed from now on
+int capture_end(void);                          // stop; returns how many bytes were caught
+extern const char *piped;                       // the input piped into this program, or 0
+extern UINTN piped_len;
+extern int output_caught;                       // 1 if what this program prints is going into a pipe
+// The text a filter works on: the file named, or the piped input when none is named. Prints
+// the trouble ("no such file") and returns 0 if there's neither. Free it when done.
+char *read_input(const char *name, const char *prog, UINTN *len);

@@ -1,0 +1,9 @@
+SYSINFO - what this computer is
+
+  sysinfo
+
+Shows the TryonOS version, the CPU's name, its cores and features (AVX2
+makes chat faster), the memory, the firmware and which version of UEFI it
+follows, the screen size in characters, the USB stick and the clock.
+
+See also: mem, df, date

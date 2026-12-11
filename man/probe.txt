@@ -1,0 +1,29 @@
+PROBE - a report of all the hardware, for writing drivers
+
+  probe              everything, saved to /home/probe.txt
+  probe -noaudio     leave out the sound part
+  probe -noec        leave out the embedded controller
+
+Looks at every piece of hardware it can find and writes what it learns to
+/home/probe.txt, to bring back to the Mac. The file is saved after each
+part, so if the computer freezes it still shows how far it got.
+
+  system     maker, model, BIOS version, memory, battery (SMBIOS)
+  cpu        name, family and model, features
+  firmware   screen modes and the panel's EDID, disks, touchpad, network, TPM
+  acpi       every ACPI table, the devices they describe, and NHLT: how
+             the microphones are wired (to the sound chip, or digital
+             mics on Intel's audio DSP)
+  pci        every PCI device: IDs, what it is, power state, PCIe link
+  usb        every USB device the firmware found (camera, fingerprint
+             reader, Bluetooth ...)
+  ec         Lenovo only: the embedded controller's 256 bytes (battery,
+             fans). Run it plugged in and on battery to see which change
+  audio      each HD Audio controller and a full dump of its codecs: every
+             widget, pin, amplifier and connection
+
+It only reads, except: the sound part takes the sound controller out of
+reset if the firmware left it there, and the ec part sends the EC its read
+commands. Serial numbers are left out, so the report can be shared.
+
+See also: sysinfo, gpu, mem

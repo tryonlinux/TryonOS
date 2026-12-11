@@ -1,0 +1,13 @@
+DATE - show the date and time
+
+  date
+
+Shows the date and time from the PC's clock, which keeps running on a
+small battery while the computer is off. For example:
+
+  Sunday 6 December 2026  14:05:09
+
+The clock keeps whatever time it was last set to. PCs that also run
+Windows usually keep local time; Linux and Macs usually keep UTC (the
+time in London in winter). To change it, use the PC's firmware setup
+(press F1 or F2 while the computer starts).

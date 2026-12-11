@@ -1,0 +1,48 @@
+CREDITS - who made what's in TryonOS
+
+TryonOS
+  Copyright (c) 2026 Jordan Tryon. MIT license (below).
+
+llm.asm
+  gpuchat runs the AI on the GPU with llm.asm's hand-written GPU code,
+  by Alexey Fateev: github.com/alesha-pro/llm.asm. Its files are used
+  unchanged, and TryonOS's NVIDIA driver is ported from llm.asm's own
+  driver code. MIT license (below).
+
+TinyCC
+  The Tiny C Compiler, by Fabrice Bellard and others: bellard.org/tcc.
+  LGPL (GNU Lesser General Public License 2.1). It is tcc, which compiles
+  and runs C programs. Its source (version 0.9.27, unchanged) is at
+  download.savannah.gnu.org/releases/tinycc/tcc-0.9.27.tar.bz2, and how
+  TryonOS builds it is in TryonOS's src/tcc. Its licence is on the stick:
+  /bin/tcc/LICENSE.txt (and see /bin/tcc/README.txt).
+
+Also on the stick, downloaded by make fetch, not part of TryonOS:
+  Qwen3 models        by the Qwen team, Alibaba Cloud (Apache 2.0)
+  Bibles              King James, American Standard and Douay-Rheims:
+                      public domain, from scrollmapper/bible_databases
+  Super Star Trek     the 1978 BASIC game by Mike Mayfield and Bob Leedom,
+                      from David Ahl's BASIC Computer Games
+                      (examples/classic, if make fetch got it)
+  NVIDIA firmware     NVIDIA's own, under NVIDIA's licence (/nvidia):
+                      for personal use, never shared
+
+THE MIT LICENSE (TryonOS, and llm.asm: Copyright (c) 2026 Alexey Fateev)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

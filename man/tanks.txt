@@ -1,0 +1,26 @@
+TANKS - an artillery duel
+
+  tanks
+
+Two tanks on hilly ground take turns firing shells at each other. Choose
+1 to play against the computer or 2 for two players on one keyboard.
+Against the computer, pick how good it is: E easy, N normal (or Enter),
+H hard.
+
+  left/right    turn the barrel (left raises it toward the left)
+  up/down       more or less power (Page Up/Down: 10 at a time)
+  Space         fire
+  m             sound on/off
+  p             pause
+  q or Esc      quit
+
+The wind (the arrow at the top) pushes shells sideways, and it shifts a
+little every turn. Shells blow craters in the ground and the dirt above
+caves in. If the ground under a tank is blown away, it falls, and a long
+fall hurts. A tank with no health left (the bar above it) is out; the
+other one wins the round. Then a new round starts on new ground.
+
+The computer works out its shot by trying every angle and power, wind
+included, then misses on purpose by a bit less with each shot. On easy
+and normal it always misses by at least a few degrees, so it never gets
+perfect; on hard it soon stops missing at all.

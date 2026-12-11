@@ -1,0 +1,9 @@
+MEM - how much memory (RAM) there is
+
+  mem
+
+Shows all the memory, how much is in use (by the firmware, TryonOS and the
+running program) and how much is free. "Biggest free block" is the most
+memory one program can have in one piece: an AI model has to fit there.
+
+See also: sysinfo, df

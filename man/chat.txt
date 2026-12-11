@@ -1,0 +1,53 @@
+CHAT - talk with an AI that runs on this computer's own CPU
+
+  chat                 pick a model from a list (if there is more than one)
+  chat <name>          use the model with <name> in its file name: chat 8b
+  chat -list           list the models on the stick, with their sizes
+  chat -p <message>    ask one question, answer it, and stop
+  chat -c 8192         room for a longer conversation (tokens; default 4096)
+  chat -t 30           temperature 0.30: lower is steadier, higher more varied
+  chat -raw -p <text>  no chat: just continue the text (for testing)
+
+While chatting:
+  /think         let the model think before it answers (slower, smarter)
+  /reset         forget the conversation and start again
+  /tokens text   how many tokens a text is, and its pieces
+  /turbo         run the CPU at full speed (see man turbo)
+  /bye           leave
+  Ctrl+C         stop an answer early
+
+When the conversation fills its room (-c), the oldest part is forgotten
+(the AI's instructions stay) and chat says so; nothing to do.
+
+TOOLS
+  The AI can run commands (ls, cat, mkdir, del ...), read files and write
+  files. Before it runs a command or writes a file it asks you:
+  y = yes, n = no, a = yes to everything from now on.
+  It cannot change /EFI, and it cannot use programs that need a person
+  at the keyboard (texty, basic).
+  It can also write a BASIC program and run it (run_basic, with basic
+  -run): it sees what the program printed, or the error and its line,
+  and can fix it and run it again. A program still running after 20
+  seconds is stopped. If it uses INPUT, you type the answers.
+  And a C program (run_c, with tcc -t 20): the same, with the compiler's
+  errors when there are any. A C program can't read the keyboard there
+  (its input is empty); it's stopped after 20 seconds too.
+
+MODELS
+  Models are GGUF files (the format llama.cpp uses) in /models. TryonOS
+  reads Qwen2 and Qwen3 models stored as Q8_0, Q4_K_M (Q4_K and Q6_K),
+  F16 or F32, for example Qwen3-0.6B-Q8_0.gguf (small, for testing),
+  Qwen3-4B-Q4_K_M.gguf or Qwen3-8B-Q8_0.gguf. Q4_K_M files are about
+  half the size of Q8_0 ones, so about twice as fast, and a little less
+  accurate. A model file that was only partly copied gives an error
+  saying so (copy it again).
+  With several models in /models, chat lists them with their sizes and
+  asks which one to load; Enter takes the biggest that fits in memory.
+  FAT32 can't hold files over 4 GB, so big models are split into parts
+  called name.gguf.000, name.gguf.001 ... (make usb does this for you).
+
+SPEED
+  chat uses every core of the CPU. It needs as much memory as the model
+  file, plus about 1 GB for the conversation; it all comes back when chat
+  ends. If it's slow, try /turbo: the CPU may be running at its slow
+  base speed.

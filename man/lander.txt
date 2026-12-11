@@ -1,0 +1,28 @@
+LANDER - set a lander down gently on a pad
+
+  lander
+
+Your lander falls toward a strange planet. Use the engine to slow it down
+and land upright, slowly, with both feet on one of the pads.
+
+  up or W            more throttle (0 to 4; it stays where you leave it)
+  down or S          less throttle
+  X                  engine off
+  left/right, A/D    tip while held (firmware fallback: steps per press)
+  p                  pause
+  m                  sound on/off
+  q or Esc           quit
+
+The numbers in the top-left corner turn green when it is safe to land:
+down speed under 13, side speed under 8, and upright. Throttle 2 about
+holds you steady on the first planet. Tip the lander to slide sideways,
+then tip it back the other way to stop.
+
+The engine burns fuel faster the harder it pushes. When fuel is low the
+bar blinks and beeps; at zero the engine stops.
+
+Pads: the wide green one is worth 2X, the middling yellow one 3X, the narrow
+red one 5X. Each landing is worth 50 x the pad x the planet number, plus a
+bonus for the fuel you have left; then you get some fuel back and fly on to
+the next planet, which pulls harder and is rougher. 3 landers. The best
+score is kept in /home/.lander.

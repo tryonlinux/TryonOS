@@ -1,0 +1,51 @@
+DIARY - an encrypted diary
+
+  diary
+
+A journal kept in notebooks. Each entry has a title, the text, tags, the
+date and time, where you were, and your mood and the weather if you want.
+Browse by notebook, by tag or on a calendar, see what you wrote on this
+day in other years, and search everything.
+
+The first time, diary asks you to choose a passphrase and suggests one: 7
+random words. Nobody can read the diary without it, not even with the
+stick in their hands, and it can't be recovered if it's forgotten: write
+it down and keep it somewhere safe. It's never shown as you type.
+
+The list of entries:
+  n           a new entry (title, notebook, tags, location, mood,
+              weather, then the text: Esc when done)
+  Enter       read the entry (then e: edit it, d: delete it)
+  /           search titles, text, tags and the rest
+  b           notebooks: open one, a: add, r: rename, x: remove an empty one
+  t           tags, most used first
+  c           a calendar: * marks days you wrote; Enter shows that day
+  o           on this day, in every year
+  a           everything again (Esc does too)
+  p           change the passphrase
+  q           save and leave
+
+Writing: arrows, Home/End, PgUp/PgDn, Backspace, Delete. Esc keeps the
+text; Ctrl+X throws the changes away. For a location, type it or the
+number of one you used recently.
+
+After 5 minutes without a key, diary saves, wipes itself from memory and
+ends, so a diary left open doesn't stay open.
+
+How it's kept safe
+Everything is in one file, /home/diary.vault, encrypted, even the names
+of the notebooks and how many entries there are. The text is never
+written to the stick unencrypted. The passphrase is turned into keys by
+Argon2id, made to take about a second and 64 MB of memory each try, so
+guessing passphrases is slow. The diary is encrypted twice, with AES-256
+and then ChaCha20 with separate keys, and sealed with HMAC-SHA-512: a
+wrong passphrase or any change to the file is caught before anything is
+decrypted. Each save writes a new file, then swaps it in, so a crash
+can't lose the diary. When diary ends, the text and keys are wiped from
+memory.
+
+On a Mac or PC
+tools/diary.py (in TryonOS's source) opens the vault and prints the diary
+as JSON, plain text (--text) or Markdown (--markdown), so it never
+depends on TryonOS:
+  python3 tools/diary.py /Volumes/STICK/home/diary.vault --text

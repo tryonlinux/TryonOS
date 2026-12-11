@@ -1,0 +1,20 @@
+/build/
+.DS_Store
+__pycache__/
+/tests/corpus/
+/models/
+# NVIDIA firmware and this laptop's VBIOS: personal use only, never published
+/nvidia/
+/hw/
+# Downloaded by make fetch (tools/fetch.sh), each pinned and checked against tools/fetch.sha256
+/third_party/tinycc/*
+!/third_party/tinycc/COPYING
+/third_party/llm.asm/*
+!/third_party/llm.asm/README.md
+!/third_party/llm.asm/LICENSE
+/bible/
+/examples/classic/
+# this machine's build choices (see the Makefile: PROFILE, NVIDIA ...)
+/config.mk
+# Personal planning notes; the public overview lives in README.md.
+/TODO.md

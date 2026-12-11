@@ -1,0 +1,23 @@
+DEFEND - protect your cities from falling missiles
+
+  defend
+
+Missiles rain down on your six cities and three missile bases. Move the
+crosshair and fire: your shot flies to the crosshair and bursts into a
+fireball. Any missile that touches a fireball blows up too, so one good
+shot in the right place can set off a chain.
+
+  arrows        move the crosshair while held (firmware fallback glides
+                briefly after a press; the other way stops it)
+  A  S  D       fire from the left, middle or right base (1 2 3 work too)
+  Space         fire from the nearest base that has shots left
+  m             sound on/off
+  p             pause
+  q or Esc      quit
+
+Each base has 10 shots per wave; the dots under it show how many are
+left. A base that is hit can't fire until the next wave. Waves get
+faster, and from wave 3 some missiles split in three on the way down.
+After a wave you score points for every shot left and every city still
+standing. Every 10,000 points a lost city is rebuilt. The game ends when
+all six cities are gone. The best score is kept in /home/.defend.

@@ -1,0 +1,21 @@
+PLAY - a game for little kids
+
+  play
+
+Every key does something happy. There's no score, no timer and no losing.
+
+  a letter       the letter, big and bright, with a word for it
+                 (A APPLE, B BALL, C CAT ...) and its own note
+  a number       that many balloons float up, counted with beeps
+                 (0 makes 10)
+  Space          fireworks
+  left, right    Pip the penguin waddles
+  up             Pip hops
+  down           Pip blinks
+  anything else  a bright shape pops up
+
+Twinkling stars appear: steer Pip into them to catch them. Catch ten and
+the sky fills with fireworks.
+
+Little hands hit q and Esc all the time, so those don't quit. A grown-up
+quits by typing the word bye.

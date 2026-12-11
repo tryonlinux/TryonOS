@@ -1,0 +1,67 @@
+TCC                         TryonOS manual                         TCC
+
+NAME
+    tcc - compile a C program and run it
+
+SYNOPSIS
+    tcc [-I dir] [-D NAME[=value]] [-t seconds] <file.c> [more.c ...] [arguments]
+    tcc [-I dir] [-D NAME[=value]] <file.c> [more.c ...] -o <name.efi>
+
+DESCRIPTION
+    Compiles C and runs it at once, all in memory: no files are made.
+    The words after the .c files are the program's arguments (argv).
+    Errors show the file and line: hello.c:4: error: ';' expected.
+
+    With -o it makes a program file instead, a .efi like every program
+    in /bin. Put it in /bin (or /bin/games ...) and it runs by name,
+    from anywhere, and help lists it; anywhere else, run it by its path:
+    hello.efi, ./hello.efi, /home/hello.efi.
+
+    tcc is TinyCC, the Tiny C Compiler (Fabrice Bellard and others, LGPL),
+    running on TryonOS. It understands C99 (and most of C11).
+
+    In texty, F5 saves a .c file and runs it with tcc.
+
+WHAT A PROGRAM CAN USE
+    The standard C library: stdio.h (printf, files, scanf), stdlib.h
+    (malloc, qsort, rand), string.h, ctype.h, math.h, time.h, setjmp.h,
+    stdint.h, limits.h, assert.h. Files are on the stick, with paths
+    like the shell's: fopen("notes.txt", "r"), fopen("/home/x.txt", "w").
+
+    tryonos.h has TryonOS's own things:
+      getkey(), pollkey()                   keys (K_UP, K_ESC ...)
+      gfx_start(&w, &h), gfx_show(), gfx_end()   graphics
+      gfx_clear, gfx_pixel, gfx_line, gfx_rect, gfx_circle, gfx_text
+      sound_play(tune), sound_wait()        the PC speaker
+      sleep_ms(ms), time_us()               time
+      con_goto(col, row), con_attr(colour)  the text screen
+
+    The headers are in /bin/tcc/include. In a program you make with -o,
+    ABOUT("[usage]", "what it does") (from tryonos.h) is what help shows.
+
+OPTIONS
+    -I dir        look for #include files in dir too
+    -D NAME=v     #define NAME v (just -D NAME: #define NAME 1)
+    -o name.efi   make a program file (.efi is added if it's missing)
+    -t seconds    stop the program if it runs longer (chat uses -t 20)
+    --            the rest are the program's arguments, even .c names
+
+NOTES
+    long is 32 bits (as on Windows and UEFI); long long and pointers are
+    64. Programs run with the whole computer to themselves: a program
+    that writes through a bad pointer can crash TryonOS (restart it).
+    A program made with -o has the C library and TryonOS's library in it
+    (/bin/tcc/lib), so it runs without tcc; about 90 KB for hello.
+
+EXAMPLES
+    tcc hello.c
+    tcc hello.c Sam              hello.c's argv[1] is "Sam"
+    tcc bounce.c                 graphics: a bouncing ball
+    tcc hello.c -o /bin/hello    a program of its own: now type hello
+    tcc bounce.c -o /bin/games/bounce.efi
+    cat lines.txt | tcc count.c  a program's stdin can be a pipe
+
+    The examples are in /home/examples.
+
+SEE ALSO
+    texty, basic, chat, credits

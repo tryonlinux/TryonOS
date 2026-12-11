@@ -1,0 +1,51 @@
+BIBLE - read the Bible
+
+  bible                    opens where you left off
+  bible john 3:16          opens at a verse
+  bible asv psalm 23       in a chosen translation
+  bible love one another   finds the verses with all those words
+
+Three translations, all in the public domain:
+
+  KJV   King James Version (1769, Pure Cambridge Edition)
+  ASV   American Standard Version (1901)
+  DRC   Douay-Rheims, Challoner revision (1752), with Tobit, Judith,
+        Wisdom, Sirach, Baruch, 1 and 2 Maccabees and a few others
+
+THE MENU
+
+Down the left side, always on screen, are five lists:
+
+  BIBLE    the translation you are reading
+  BESIDE   a second translation, shown side by side (or off)
+  BOOK     the books, in order
+  CH       the chapters of the book
+  VS       the verses of the chapter
+
+  left / right    move between the lists, and on into the text
+  up / down       choose; the text follows at once
+  PgUp / PgDn     ten at a time        Home / End   first / last
+  typing          jumps: "jo" in BOOK finds John, "1 co" I Corinthians;
+                  "23" in CH finds chapter 23, in VS verse 23
+  Enter           start reading (into the text)
+
+READING
+
+  up / down, PgUp / PgDn, Space    scroll (on into the next chapter)
+  n / p           next / previous chapter
+  left            back to the menu
+  g               go to a verse: john 3:16, gen 1, 1 cor 13, ps 23
+  f or /          find verses with all the words you type ("love"
+                  also finds "loved"); choose one and press Enter
+  q               quit; you start there again next time
+
+Side by side, the two translations are lined up verse by verse. The
+Douay-Rheims numbers the Psalms the old Greek and Latin way, mostly one
+lower: its Psalm 22 is the KJV's Psalm 23. The two are paired up for you,
+and each side shows its own number. Verse numbers inside a psalm can
+still differ by one, since the DRC counts a psalm's title as verse 1.
+
+The texts are plain files in /bible, one verse a line ("#Genesis" starts a
+book, then "1:1 In the beginning ..."). Another file in the same form shows
+up as one more translation. They come from github.com/scrollmapper/
+bible_databases, turned into this form by tools/bible_convert.py.

@@ -1,0 +1,9 @@
+CAL - a calendar (also: calendar)
+
+  cal               this month, with today marked
+  cal 2027          the whole year 2027
+  cal 7 1969        July 1969
+
+Dates use the Gregorian calendar for every year.
+
+See also: date

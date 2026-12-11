@@ -1,0 +1,17 @@
+TURBO - run the CPU at full speed
+
+  turbo
+
+On a PC, the operating system asks the CPU to speed up when there's work
+to do and to slow down when there isn't. TryonOS never asked, so the CPU
+may stay at whatever speed the firmware left it: often its slow base
+speed, or slower. turbo asks every core for its highest speed, using
+Intel's HWP or SpeedStep, or AMD's P-states. It says how fast the CPU ran
+before and after, when the CPU can tell.
+
+It lasts until the computer is turned off or restarts. The CPU still
+protects itself: if it gets too hot it slows down by itself, and the
+fans are run by the laptop itself.
+
+Most useful before chat (the AI is limited by the CPU and memory), and
+for BASIC programs. chat and gpuchat have it too: /turbo.

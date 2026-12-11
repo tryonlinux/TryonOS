@@ -1,0 +1,6 @@
+HEAD - print the first lines of a file
+
+  head notes.txt          the first 10 lines
+  head -20 notes.txt      the first 20 lines (head -n 20 works too)
+
+See also: tail, more, cat

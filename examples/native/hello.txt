@@ -1,0 +1,28 @@
+HELLO                       TryonOS manual                       HELLO
+
+NAME
+    hello - example program
+
+SYNOPSIS
+    hello [name]
+
+DESCRIPTION
+    Says hello and shows which directory you are in. It exists to be
+    copied: it is the smallest complete TryonOS program, built on a Mac
+    (or Linux) with clang, like everything in /bin. For C you write and
+    run on TryonOS itself, see ../hello.c and "help tcc".
+
+WRITING YOUR OWN PROGRAM
+    1. Copy examples/native/hello.c to src/bin/<name>.c (or to
+       src/bin/apps, games or system), and change its #include to
+       "../lib.h" (or "../../lib.h")
+    2. Change the ABOUT(...) line: it is what "help" shows
+    3. Run make image: it builds /bin/<name>.efi onto the USB image
+    4. Optionally write man/<name>.txt: it is what "help <name>" shows
+
+    A program gets the shell's current directory in cwd and the rest
+    of the command line in args. lib.h lists everything it can use:
+    printing, the keyboard, reading and writing files, the clock.
+
+SEE ALSO
+    help

@@ -1,0 +1,31 @@
+SCREEN - the screen's resolution, and the one games use
+
+  screen                  this screen's size, the mode games use, every mode
+  screen size 1920x1080   the shell's own resolution: switches now and is
+                          kept for every start (one from the list). The
+                          text then fills the whole screen.
+  screen size auto        the firmware's own choice again (next start)
+  screen test             frames a second for games, in their mode and at
+                          full size (40 is what games want)
+  screen game auto        the default: on a big screen (over 1200 pixels
+                          high) games switch to a smaller mode of the same
+                          shape, about 800 pixels high, and switch back when
+                          they end. The shell, chat and the rest stay sharp.
+  screen game native      games use the screen as it is
+  screen game 1280x800    games use that mode (one from the list)
+  screen fast off         see below; screen fast on undoes it
+
+Why: a 4K laptop screen has 9 million pixels. Firmware usually marks the
+screen's memory "uncached", so the CPU writes it a few bytes at a time,
+and filling it can take a good part of a second. Two things fix that:
+
+  - fewer pixels: the smaller mode above, when the firmware has one of
+    the same shape (some laptops only offer their full size, or only
+    4:3 modes that would look stretched)
+  - write-combining: TryonOS marks the screen's memory so writes are
+    gathered into big bursts, often ten or more times faster. If the
+    picture ever looks wrong, screen fast off turns it off.
+
+Games also only copy the rows of the picture that changed.
+
+Settings are kept in /home/.screen.

@@ -1,0 +1,9 @@
+MV - move or rename a file or folder (also: rename, ren)
+
+  mv notes.txt todo.txt           rename
+  mv todo.txt archive             move into the folder archive
+  mv archive/todo.txt ..          move up one folder
+
+mv won't replace a file that already exists: del it first.
+
+See also: cp, del

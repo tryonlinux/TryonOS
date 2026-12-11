@@ -1,0 +1,278 @@
+CC    := $(shell brew --prefix llvm)/bin/clang
+OVMF  := $(shell brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd
+IMG   ?= build/usb.img
+IMG_SIZE ?= 2g
+MEM   ?= 4G
+QEMU_KEYS ?=
+# QEMU: CPUS emulated CPUs, each on its own Mac core (thread=multi), the newest emulated Intel
+# CPU (with AVX2), and a big cache of translated code. 4 keeps the Mac cool; for full speed
+# use every core: make run CPUS=12
+CPUS  ?= 4
+QEMU_FAST := -smp $(CPUS) -accel tcg,thread=multi,tb-size=2048 -cpu max
+MNT   := build/mnt
+
+CFLAGS  := --target=x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red-zone \
+           -fno-stack-protector -mno-stack-arg-probe -fno-math-errno -nostdlib -O2 -Wall -Wextra \
+           -ffunction-sections -fdata-sections $(TEST)
+# TEST=-DLANDER_TEST (with make -B) builds a program's test setup, for trying it in QEMU.
+TEST    ?=
+LDFLAGS := -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_application
+LIB     := src/keys.c src/lib.c src/lib.h src/efi.h src/math.c src/gfx.c src/gfx.h src/bin/games/game.h src/bin/games/pip.h
+
+OS    := build/EFI/BOOT/BOOTX64.EFI
+# Programs: src/bin/x.c is /bin/x.efi on the stick, src/bin/games/x.c is /bin/games/x.efi, and
+# so on (apps, system, games). Their second names (rm for del ...) are in lib.c's find_program.
+PROGS := $(patsubst src/bin/%.c,build/bin/%.efi,$(wildcard src/bin/*.c src/bin/*/*.c))
+
+# Hardware drivers are optional, each in its own folder under src/drivers: a plain `make` is
+# TryonOS for any PC. A profile turns on the ones a machine needs; put yours in config.mk
+# (git-ignored), e.g. PROFILE := thinkpad, or give it each time: make usb PROFILE=thinkpad
+#   NVIDIA=1   src/drivers/gpu/nvidia: the gpu and gpuchat programs (RTX 30 GPUs; needs nasm,
+#              and NVIDIA's firmware from make fetch on the stick)
+# tcc, the C compiler (src/tcc), if make fetch has downloaded TinyCC's source
+TINYCC   := third_party/tinycc
+TCC      := $(if $(wildcard $(TINYCC)/libtcc.c),build/bin/tcc/tcc.efi)
+
+-include config.mk
+PROFILE ?= pc
+ifeq ($(PROFILE),thinkpad)
+NVIDIA ?= 1
+endif
+NVIDIA ?= 0
+ifneq ($(NVIDIA),1)
+PROGS := $(filter-out build/bin/system/gpu.efi build/bin/apps/gpuchat.efi,$(PROGS))
+endif
+ifeq ($(shell command -v nasm),)
+PROGS := $(filter-out build/bin/apps/gpuchat.efi,$(PROGS))
+endif
+PAGES := $(patsubst man/%,build/man/%,$(wildcard man/*.txt))
+
+# build/ is laid out like the USB stick: EFI/BOOT/BOOTX64.EFI, bin/, man/
+BIOS  := build/bios/mbr.bin build/bios/boot.bin build/bios/bridge.efi
+all: $(OS) $(PROGS) $(PAGES) $(BIOS) $(TCC)
+
+# ---- booting on BIOS PCs (src/bios, src/drivers): the boot sector, the loader, and the bridge
+# (a small stand-in for UEFI). They go in the disk's first MB, before the FAT32 partition:
+# sector 0 (mbr.bin, its first 440 bytes), sectors 1-32 (boot.bin), sectors 64-703 (bridge.efi).
+LLD      := ld.lld
+DRIVERS  := $(wildcard src/drivers/*/*.c)
+build/bios/%.bin: src/bios/%.S
+	@mkdir -p build/bios
+	$(CC) --target=x86_64-elf -c -o build/bios/$*.o $<
+	$(LLD) -Ttext=$(if $(filter mbr,$*),0x7c00,0x8000) --image-base=0 --oformat=binary -e start -o $@ build/bios/$*.o
+	@size=$$(stat -f%z $@); max=$(if $(filter mbr,$*),440,16384); \
+	  [ $$size -le $$max ] || { echo "$@ is $$size bytes: more than $$max"; rm -f $@; exit 1; }
+build/bios/bridge.efi: src/bios/bridge.c $(DRIVERS) src/drivers/driver.h src/efi.h
+	@mkdir -p build/bios
+	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:bridge_main -Wl,-subsystem:efi_application \
+	  -Wl,-base:0x10000 -Wl,-fixed -Wl,-filealign:0x1000 -o $@ src/bios/bridge.c $(DRIVERS)
+	@size=$$(stat -f%z $@); [ $$size -le 327680 ] || { echo "bridge.efi is $$size bytes: more than 320 KB"; rm -f $@; exit 1; }
+# Writes them onto a disk image (or a disk) $(1); the partition table in sector 0 is kept.
+define install_bios
+	dd if=build/bios/mbr.bin of=$(1) bs=440 count=1 conv=notrunc 2>/dev/null
+	dd if=build/bios/boot.bin of=$(1) bs=512 seek=1 conv=notrunc 2>/dev/null
+	dd if=build/bios/bridge.efi of=$(1) bs=512 seek=64 conv=notrunc 2>/dev/null
+	printf '\200' | dd of=$(1) bs=1 seek=446 conv=notrunc 2>/dev/null
+endef
+
+$(OS): src/os.c src/con.c $(LIB)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ src/os.c src/con.c src/lib.c src/keys.c src/math.c
+
+# A program can use drivers too: EXTRA_name lists their files (gpu uses the NVIDIA driver)
+EXTRA_apps/diary := src/crypto.c
+build/bin/apps/diary.efi: src/crypto.c src/crypto.h
+EXTRA_gpu := $(wildcard src/drivers/gpu/nvidia/*.c)
+EXTRA_system/gpu := $(EXTRA_gpu)
+build/bin/system/gpu.efi: $(EXTRA_gpu) $(wildcard src/drivers/gpu/nvidia/*.h)
+# gpuchat: chat.c with the model run on the GPU by llm.asm's code (third_party/llm.asm), assembled by
+# NASM as Windows-style objects. Without NASM (brew install nasm), gpuchat is left out.
+LLM      := third_party/llm.asm/00-engine/kernels/sm86/dense
+LLM_OBJ  := $(patsubst %,build/llm/%.obj,gpu_model kernels_sm86 gguf_loader sampling math)
+LLM_SRC  := $(wildcard $(LLM)/*.asm $(LLM)/*.inc $(LLM)/q4k/* third_party/llm.asm/shared/*)
+build/llm/%.obj: $(LLM_SRC)
+	@mkdir -p build/llm
+	nasm -Werror -f win64 -I$(LLM)/ -Ithird_party/llm.asm/shared/ -o $@ $(firstword $(wildcard $(LLM)/$*.asm third_party/llm.asm/shared/$*.asm))
+EXTRA_apps/gpuchat := $(EXTRA_gpu) $(LLM_OBJ)
+build/bin/apps/gpuchat.efi: $(EXTRA_apps/gpuchat) src/bin/apps/chat.c $(wildcard src/drivers/gpu/nvidia/*.h)
+build/bin/%.efi: src/bin/%.c $(LIB)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
+
+build/man/%: man/%
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+# BooterLoad and the GSP's bootloader, from NVIDIA's open source (MIT), in one file
+nvidia/boot-ga10x.bin: tools/nvidia_boot.py $(wildcard nvidia/open/*.c)
+	python3 tools/nvidia_boot.py nvidia/open $@
+
+# Copies TryonOS onto a FAT32 disk mounted at $(1): the OS, /bin, /man, the examples and
+# any models in models/. Files you made in /home are kept. Models are copied when new or
+# changed; FAT32 can't hold files over 4 GB, so big ones are split into 1 GB parts
+# (name.gguf.000, .001 ...) that chat reads back as one.
+# ---- tcc (src/tcc): TinyCC, compiling and running C on TryonOS. /bin/tcc/ on the stick holds
+# tcc.efi, the headers C programs include, and TinyCC's licence. TinyCC's source comes from
+# make fetch; without it there's no tcc.
+TCC_HDRS := $(wildcard src/tcc/include/*.h src/tcc/include/sys/*.h)
+# TinyCC, built to make x86-64 PE code like ours (src/tcc/host.h), with our C library's headers
+build/tcc/libtcc.o: $(wildcard $(TINYCC)/*.c $(TINYCC)/*.h) src/tcc/host.h src/tcc/config.h $(TCC_HDRS)
+	@mkdir -p build/tcc
+	$(CC) $(CFLAGS) -nostdlibinc -U_WIN32 -U_WIN64 -U_MSC_VER -include src/tcc/host.h -Isrc/tcc \
+	  -Isrc/tcc/include -w -c -o $@ $(TINYCC)/libtcc.c
+# TryonOS's library, with its malloc and free renamed so the C library's can take their names
+build/tcc/lib.o: $(LIB) src/tcc/libc.c
+	@mkdir -p build/tcc
+	$(CC) $(CFLAGS) -Dmalloc=lib_malloc -Dfree=lib_free -c -o build/tcc/lib.o src/lib.c
+	$(CC) $(CFLAGS) -Dmalloc=lib_malloc -Dfree=lib_free -c -o build/tcc/keys.o src/keys.c
+	$(CC) $(CFLAGS) -Dmalloc=lib_malloc -Dfree=lib_free -c -o build/tcc/math.o src/math.c
+	$(CC) $(CFLAGS) -Dmalloc=lib_malloc -Dfree=lib_free -c -o build/tcc/gfx.o src/gfx.c
+	$(CC) $(CFLAGS) -fno-builtin -Wno-incompatible-library-redeclaration -Dmalloc=lib_malloc \
+	  -Dfree=lib_free -c -o build/tcc/libc.o src/tcc/libc.c
+build/bin/tcc/tcc.efi: build/tcc/libtcc.o build/tcc/lib.o build/bin/tcc/lib/tryonos.a src/tcc/main.c src/tcc/symbols.c $(TCC_HDRS) $(TINYCC)/COPYING src/tcc/README.txt
+	@mkdir -p build/bin/tcc/include/sys
+	$(CC) $(CFLAGS) $(LDFLAGS) -fno-builtin -Wno-incompatible-library-redeclaration -o $@ \
+	  src/tcc/main.c src/tcc/symbols.c build/tcc/libtcc.o build/tcc/lib.o build/tcc/math.o \
+	  build/tcc/gfx.o build/tcc/keys.o build/tcc/libc.o
+	cp $(TINYCC)/include/*.h src/tcc/include/*.h build/bin/tcc/include/
+	cp src/tcc/include/sys/*.h build/bin/tcc/include/sys/
+	cp $(TINYCC)/COPYING build/bin/tcc/LICENSE.txt
+	cp src/tcc/README.txt build/bin/tcc/README.txt
+
+# The library tcc -o links into the .efi programs it makes (/bin/tcc/lib): the C library and
+# TryonOS's own, compiled by TinyCC itself (so they're in its object format), with TinyCC
+# built for this Mac (cross). start.o is where those programs begin.
+AR        := $(shell brew --prefix llvm)/bin/llvm-ar
+CROSS     := build/tcc/cross
+TCC_LIBSRC := src/tcc/libc.c src/lib.c src/keys.c src/math.c src/gfx.c
+$(CROSS): src/tcc/cross.c $(wildcard $(TINYCC)/*.c $(TINYCC)/*.h) src/tcc/config.h
+	@mkdir -p build/tcc
+	cc -O1 -w -DTCC_TARGET_PE -DTCC_TARGET_X86_64 -DONE_SOURCE=1 -DCONFIG_TCC_STATIC -Isrc/tcc -o $@ src/tcc/cross.c $(TINYCC)/libtcc.c
+TCC_XFLAGS := -Isrc/tcc/include -I$(TINYCC)/include -Dmalloc=lib_malloc -Dfree=lib_free
+build/bin/tcc/lib/tryonos.a: $(CROSS) $(TCC_LIBSRC) src/tcc/start.c $(LIB) $(TCC_HDRS)
+	@mkdir -p build/bin/tcc/lib
+	for f in $(TCC_LIBSRC); do $(CROSS) $(TCC_XFLAGS) -c $$f -o build/tcc/$$(basename $$f .c).to || exit 1; done
+	$(CROSS) $(TCC_XFLAGS) -c src/tcc/start.c -o build/bin/tcc/lib/start.o
+	rm -f $@
+	$(AR) --format=gnu rcs $@ $(patsubst %.c,build/tcc/%.to,$(notdir $(TCC_LIBSRC)))
+
+define install
+	@case "$(1)" in ""|/) echo "install: no disk folder given"; exit 1;; esac
+	@# Older images used BIN and HOME in capitals: rename them (FAT ignores case, so via a temp name)
+	@cd "$(1)" && for d in BIN HOME MAN; do \
+	  if ls | grep -qx $$d; then l=$$(echo $$d | tr A-Z a-z); mv $$d $$l.tmp && mv $$l.tmp $$l; fi; done
+	mkdir -p "$(1)/EFI/BOOT" "$(1)/bin" "$(1)/man" "$(1)/home/examples" "$(1)/models"
+	cp -X $(OS) "$(1)/EFI/BOOT/"
+	@# Older sticks had every program in /bin, and copies for second names: remove those, or
+	@# an old copy in /bin would run instead of the new one in its folder
+	@cd "$(1)/bin" && rm -f nano.efi edit.efi rm.efi dir.efi cls.efi less.efi type.efi rename.efi ren.efi calendar.efi hello.efi \
+	  $(notdir $(filter build/bin/apps/% build/bin/system/% build/bin/games/%,$(PROGS)))
+	@cd "$(1)/man" && rm -f nano.txt edit.txt rm.txt dir.txt cls.txt less.txt type.txt rename.txt ren.txt calendar.txt
+	cp -X build/bin/*.efi "$(1)/bin/"
+	for d in apps system games; do mkdir -p "$(1)/bin/$$d" && cp -X build/bin/$$d/*.efi "$(1)/bin/$$d/"; done
+	@if [ -f build/bin/tcc/tcc.efi ]; then mkdir -p "$(1)/bin/tcc" && cp -RX build/bin/tcc/ "$(1)/bin/tcc/"; fi
+	cp -X build/man/*.txt "$(1)/man/"
+	cp -RX examples/ "$(1)/home/examples/"
+	rm -rf "$(1)/home/examples/native"    # built on the Mac with clang (needs src/lib.h): not for tcc
+	@if [ -d bible ]; then mkdir -p "$(1)/bible" && cp -X bible/*.txt "$(1)/bible/"; fi
+	@if [ -d tests/corpus ]; then mkdir -p "$(1)/home/games" && cp -X tests/corpus/* "$(1)/home/games/"; fi
+	@for f in models/*.gguf; do [ -f "$$f" ] || continue; b=$$(basename "$$f"); \
+	  size=$$(stat -f%z "$$f"); \
+	  have=$$(stat -f%z "$(1)/models/$$b" 2>/dev/null || echo 0); [ -f "$(1)/models/$$b.000" ] && have=$$size; \
+	  room=$$(df -k "$(1)" | awk 'NR==2 {print $$4 * 1024}'); \
+	  if [ $$have -ne $$size ] && [ $$size -gt $$room ]; then echo "skipping $$b: not enough room on $(1)"; continue; fi; \
+	  if [ $$size -lt 4000000000 ]; then \
+	    [ "$$(stat -f%z "$(1)/models/$$b" 2>/dev/null)" = "$$size" ] || { echo "copying $$b"; cp -X "$$f" "$(1)/models/"; }; \
+	  else \
+	    [ -f "$(1)/models/$$b.000" ] || { echo "splitting $$b into 1 GB parts"; split -b 1000m -a 3 -d "$$f" "$(1)/models/$$b."; }; \
+	  fi; done
+	@# NVIDIA's GPU firmware, if it's on this Mac (nvidia/, private: see nvidia/README.txt)
+	@if [ "$(NVIDIA)" = 1 ] && [ -f nvidia/firmware/gsp_ga10x.bin ] && [ -f nvidia/boot-ga10x.bin ]; then mkdir -p "$(1)/nvidia"; \
+	  for f in nvidia/firmware/gsp_ga10x.bin nvidia/boot-ga10x.bin; do \
+	    cmp -s "$$f" "$(1)/nvidia/$$(basename $$f)" || { echo "copying $$f"; cp -X "$$f" "$(1)/nvidia/"; }; done; fi
+	@# macOS leaves ._name files beside copies on FAT disks; TryonOS would list them
+	@# (skipping macOS's own folders there, like .Spotlight-V100, which it won't let us read)
+	find "$(1)/" \( -name '.Spotlight-V100' -o -name '.fseventsd' -o -name '.Trashes' \) -prune -o -type f -name '._*' -exec rm -f {} +
+endef
+
+# A FAT32 disk image ($(IMG_SIZE)) that acts like the USB stick, for testing in QEMU.
+# It is made once; after that `make image` only updates it, so the files you make in
+# /home are kept. `make clean` throws it away. (Edits in /home/examples are overwritten.)
+image: all $(wildcard nvidia/boot-ga10x.bin)
+	@if pgrep -f '[q]emu-system.*file=$(IMG)' >/dev/null; then echo 'QEMU is using $(IMG): close it first, then run make again.'; exit 1; fi
+	@if [ ! -f $(IMG) ]; then \
+	  hdiutil create -quiet -size $(IMG_SIZE) -fs "MS-DOS FAT32" -volname TRYONOS -layout MBRSPUD build/usb.dmg && \
+	  mv build/usb.dmg $(IMG); fi
+	@mkdir -p $(MNT)
+	hdiutil attach -quiet -imagekey diskimage-class=CRawDiskImage -mountpoint $(MNT) $(IMG)
+	$(call install,$(MNT))
+	hdiutil detach -quiet $(MNT)
+	$(call install_bios,$(IMG))
+
+# A real USB stick, formatted FAT32 (in Disk Utility: "MS-DOS (FAT)", scheme "Master Boot
+# Record" or "GUID"). Plug it in, then: make usb USB=/Volumes/<its name>
+usb: all $(wildcard nvidia/boot-ga10x.bin)
+	@case "$(USB)" in /Volumes/?*) ;; *) echo 'Usage: make usb USB=/Volumes/<your USB stick>'; exit 1;; esac
+	@[ -d "$(USB)" ] || { echo "$(USB) is not plugged in"; exit 1; }
+	$(call install,$(USB))
+	@sync; diskutil eject "$(USB)" >/dev/null && echo "Done, and ejected: unplug the stick, plug it into the PC and boot from it (F12 on most laptops)." \
+	  || echo "Done, but macOS couldn't eject $(USB) (a window or program using it?): eject it in Finder before unplugging."
+	@echo "(For PCs with a BIOS instead of UEFI, also: make usb-bios DISK=/dev/diskN)"
+
+# The same stick, made to boot on BIOS PCs too (see tools/usb_bios.sh; it checks a lot first).
+usb-bios: $(BIOS)
+	@sh tools/usb_bios.sh "$(DISK)"
+
+# Run in a window (full screen; Cmd+F to leave full screen, Ctrl+Option+G frees the mouse).
+run: image
+	qemu-system-x86_64 -m $(MEM) $(QEMU_FAST) $(QEMU_KEYS) -net none -display cocoa,zoom-to-fit=on,full-screen=on \
+	  -audiodev coreaudio,id=snd -machine pcspk-audiodev=snd \
+	  -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
+	  -drive format=raw,file=$(IMG)
+
+# The same disk on a PC with a BIOS instead of UEFI (QEMU's own firmware, SeaBIOS, is a BIOS).
+run-bios: image
+	qemu-system-x86_64 -m $(MEM) $(QEMU_FAST) $(QEMU_KEYS) -net none -display cocoa,zoom-to-fit=on \
+	  -audiodev coreaudio,id=snd -machine pcspk-audiodev=snd \
+	  -drive format=raw,file=$(IMG)
+
+# chat built as an ordinary program for this Mac, for fast testing (see tests/host.c).
+host: build/host/chat
+build/host/chat: src/bin/apps/chat.c src/math.c tests/host.c src/lib.h
+	@mkdir -p build/host build/hostroot/home
+	@ln -sfn ../../models build/hostroot/models
+	@ln -sfn ../bin build/hostroot/bin
+	cc -O2 -w -o $@ src/bin/apps/chat.c src/math.c tests/host.c
+
+# Downloads what isn't kept in git (TinyCC, llm.asm, the Bibles, NVIDIA's firmware, the models),
+# asking before each one. See tools/fetch.sh.
+fetch:
+	@tools/fetch.sh
+
+# The diary's cryptography checked on this Mac against hashlib, RFC/FIPS test vectors and OpenSSL.
+crypto-test: src/crypto.c src/crypto.h tests/crypto_test.c tests/crypto_test.py
+	@mkdir -p build
+	cc -O2 -Wall -o build/crypto_test tests/crypto_test.c src/crypto.c
+	python3 tests/crypto_test.py
+
+clean:
+	rm -rf build
+
+.PHONY: all image usb usb-bios run run-bios clean host crypto-test fetch
+
+# Hardware-independent keyboard parser, held-state and cleanup tests.
+keys-test: tests/keys_test.c src/keys.c src/lib.h src/efi.h
+	@mkdir -p build
+	cc -std=c11 -O1 -fno-builtin -Wall -Wextra tests/keys_test.c -o build/keys_test
+	build/keys_test
+
+.PHONY: keys-test
+
+# Instrumented graphical regression build; diagnostic output goes only to QEMU port 0xe9.
+keys-graphics-build:
+	@mkdir -p build/keys-graphics
+	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/BOOTX64.EFI src/os.c src/con.c src/lib.c src/keys.c src/math.c
+	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/keytest.efi src/bin/system/keytest.c src/lib.c src/keys.c src/math.c src/gfx.c
+	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/leap.efi src/bin/games/leap.c src/lib.c src/keys.c src/math.c src/gfx.c
+
+.PHONY: keys-graphics-build

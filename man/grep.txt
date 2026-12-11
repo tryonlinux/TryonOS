@@ -1,0 +1,21 @@
+GREP - print the lines of files that match a pattern
+
+  grep <pattern> <file or folder> ...
+
+  grep milk todo.txt            lines with "milk" in them
+  grep -i milk todo.txt         any case: Milk, MILK, milk
+  grep -n PRINT game.bas        with line numbers
+  grep -v milk todo.txt         lines WITHOUT "milk"
+  grep -c PRINT game.bas        just count the lines
+  grep -in todo /home           every file in /home (not folders inside it)
+  grep "buy milk" todo.txt      quotes keep spaces in a pattern
+
+Options can go together: -in is -i and -n.
+
+PATTERNS
+  Plain text matches anywhere in a line. A few characters are special:
+    .    any one character            c.t   matches cat, cut, c8t
+    *    the one before, any number   ab*c  matches ac, abc, abbbc
+    ^    the start of the line        ^10   lines starting with 10
+    $    the end of the line          ;$    lines ending with ;
+  .* means "anything": ^REM.*game  lines starting with REM that say game.

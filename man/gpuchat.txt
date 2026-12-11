@@ -1,0 +1,29 @@
+GPUCHAT - chat (see man chat) with the AI running on the NVIDIA GPU
+
+  gpuchat              the same as chat: pick a model, then talk
+  gpuchat <name>       use the model with <name> in its file name
+  gpuchat -list        list the models on the stick, with their sizes
+  gpuchat -p <message> ask one question, answer it, and stop
+  gpuchat -c 2048      room for a shorter or longer conversation (default 4096)
+
+Everything else (/think, /reset, /tokens, /turbo, /bye, tools) works as
+in chat.
+
+BEFORE STARTING
+  The GPU can be started once per power-on: turn the laptop fully off and
+  on (not restart) before the first gpuchat. After that TryonOS keeps it
+  running, so gpuchat (or gpu start) can be run again, with the same or
+  another model, without powering off: the second time it skips straight
+  to loading the model. After a restart, power off again.
+  It needs an Ampere GPU (RTX 30), NVIDIA's firmware in /nvidia (make usb
+  copies it), and the VBIOS readable (see man gpu). Starting takes a few
+  seconds; what it does goes to /home/gpu-log.txt.
+
+MODELS
+  Qwen3 models (GGUF files in /models). A model that fits in the GPU's
+  memory runs there entirely: on a 4 GB GPU, Qwen3-0.6B or Qwen3-4B as
+  Q4_K_M (qwen3-4b-q4_k_m.gguf, the best that fits). A bigger one is split:
+  its first layers run on the GPU and the rest on the CPU, which needs it
+  as Q8_0 (Qwen3-8B-Q8_0: about 16 of its 36 layers fit on a 4 GB GPU).
+  It says which it did when it starts. The model is run by llm.asm's GPU
+  code (third_party/llm.asm), started by TryonOS's own driver.

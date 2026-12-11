@@ -1,0 +1,12 @@
+HEXDUMP - show the bytes of a file
+
+  hexdump hello.txt
+
+Each line shows 16 bytes: where they are in the file (in hex), the bytes
+in hex, and the same bytes as text (a dot for bytes that aren't letters,
+digits or punctuation):
+
+  00000000  48 65 6c 6c 6f 0a                                |Hello.|
+
+Long output is shown a screenful at a time (Space, Enter, q). Only the
+first 1 MB of a big file is shown.

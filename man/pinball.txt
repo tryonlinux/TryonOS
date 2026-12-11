@@ -1,0 +1,39 @@
+PINBALL - a pinball table
+
+  pinball
+
+The table plays itself until you press Space. Then launch the ball, keep it
+in play with the flippers, and score.
+
+  left, Z or A       left flipper
+  right, L or /      right flipper
+  down               both flippers (Space too, once the ball is in play)
+  Space              launch: the bar beside the launch lane swings up and
+                     down; press Space when it's as high as you want
+  up                 nudge the table (4 nudges in a few seconds = TILT:
+                     the flippers go dead until the ball drains)
+  p                  pause
+  m or s             sound on/off
+  q or Esc           quit
+
+With direct keyboard input, a flipper stays up while held and drops on
+release. Firmware fallback estimates release, so it drops a moment later.
+Hold a flipper up to catch the ball and aim your shot. Use keytest to
+check which keyboard reader is available.
+
+What to shoot for:
+
+  top lanes       light all three to raise the multiplier (up to 5X);
+                  each flipper press moves the lit lanes over one
+  skill shot      right after a launch, one top lane blinks: roll
+                  through it first for 5000
+  pop bumpers     100 each, and they build up your bonus
+  left targets    hit all four for a jackpot: 5000 x the multiplier
+  drop targets    knock down all three to light the saucer
+  the saucer      1000 x the multiplier; when it's lit, MULTIBALL:
+                  three balls at once
+  ball save       a ball lost in the first 8 seconds comes back
+  extra ball      at 40000
+
+When the last ball in play drains you get the bonus times the multiplier.
+3 balls. The best score is kept in /home/.pinball.

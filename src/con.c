@@ -1,0 +1,338 @@
+// A fast text console. The firmware's own (UEFI's ConOut) is slow on many real PCs: it may
+// draw every character with a separate call and scroll by reading the screen back, and
+// reading the screen's memory is very slow. This one keeps the text area's pixels in
+// ordinary memory, draws characters there, scrolls there, and copies only the changed rows
+// to the screen. It uses the firmware's own font (fetched once through its HII font
+// protocol), the same columns and rows, and the same colours, so text looks the same.
+// The OS installs it in place of the firmware's (ST->ConOut) at start, so programs use it
+// too. Without the font protocol or the screen, the firmware's console stays.
+#include "lib.h"
+
+typedef struct { u16 Width, Height; u8 *Bitmap; } IMAGE_OUT;      // Bitmap: blue, green, red, 0
+typedef struct HII_FONT {
+    void *StringToImage, *StringIdToImage;
+    EFI_STATUS (*GetGlyph)(struct HII_FONT *, CHAR16, void *info, IMAGE_OUT **blt, UINTN *baseline);
+    void *GetFontInfo;
+} HII_FONT;
+static EFI_GUID HII_FONT_ID = { 0xe9ca4775, 0x8657, 0x47fc, { 0x97, 0xe7, 0x7e, 0xd6, 0x5a, 0x08, 0x43, 0x24 } };
+static EFI_GUID SCREEN_ID = { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
+#define UNSUPPORTED 0x8000000000000003ull
+
+// ---------------------------------------------------------------- the font
+enum { GW_MAX = 16, GH_MAX = 32, OTHERS = 64 };
+typedef struct { CHAR16 ch; u16 row[GH_MAX]; } GLYPH;          // row bit 15 = leftmost pixel
+static GLYPH ascii[95], others[OTHERS];
+static int nothers, gw, gh;                     // the character cell, in pixels
+static HII_FONT *font;
+
+static int fetch(CHAR16 c, GLYPH *g) {
+    IMAGE_OUT *img = 0;
+    if (ERR(font->GetGlyph(font, c, 0, &img, 0)) || !img || !img->Bitmap) return 0;
+    g->ch = c;
+    memset(g->row, 0, sizeof g->row);
+    const u8 *bg = img->Bitmap;                 // the top-left pixel is background (glyphs have room)
+    for (int y = 0; y < img->Height && y < GH_MAX; y++)
+        for (int x = 0; x < img->Width && x < GW_MAX; x++) {
+            const u8 *p = img->Bitmap + ((u64)y * img->Width + x) * 4;
+            if (p[0] != bg[0] || p[1] != bg[1] || p[2] != bg[2]) g->row[y] |= (u16)(0x8000 >> x);
+        }
+    if (!gw) { gw = img->Width < GW_MAX ? img->Width : GW_MAX; gh = img->Height < GH_MAX ? img->Height : GH_MAX; }
+    BS->FreePool(img->Bitmap);
+    BS->FreePool(img);
+    return 1;
+}
+static const GLYPH *glyph(CHAR16 c) {
+    if (c >= 32 && c < 127) return &ascii[c - 32];
+    for (int i = 0; i < nothers; i++) if (others[i].ch == c) return &others[i];
+    GLYPH *g = &others[nothers < OTHERS ? nothers : OTHERS - 1];
+    if (!fetch(c, g)) return &ascii['?' - 32];
+    if (nothers < OTHERS) nothers++;
+    return g;
+}
+
+// ---------------------------------------------------------------- the screen
+static GOP *screen;
+static int direct;                              // write the screen's memory (else through Blt)
+static int fw_cols, fw_rows;                    // the firmware's text mode
+static int cols, rows, ox, oy, tw, th;          // the text grid; its top-left pixel; its size
+static u32 *back;                               // the text area's pixels (tw x th), blue-green-red
+static int top;                                 // back holds text rows as a ring: row r is slot (top+r)
+static u64 present_us;                          // how long the last big update took
+static UINTN back_pages;
+static CHAR16 *cell_ch;                         // what's in each cell, to redraw it
+static u8 *cell_at;
+static int dirty0, dirty1;                      // pixel rows of the text area to copy out
+static TEXT_OUT fast, *firmware;
+static TEXT_MODE mode;
+static int cursor_on;                           // the cursor is drawn
+static u64 last_present;                        // when the screen was last updated (time_us)
+static volatile int busy;                       // a call is changing the text: the timer waits
+static u32 laid_mode;                           // the screen mode the grid was laid out for
+static u32 boot_mode;                           // the mode the firmware chose: its text grid fits it
+enum { THROTTLE_US = 40000 };                   // big updates at most this often (25 a second)
+
+// The firmware console's colours (EDK2's GraphicsConsole), as 0x00RRGGBB
+static const u32 palette[16] = {
+    0x000000, 0x000098, 0x009800, 0x009898, 0x980000, 0x980098, 0x989800, 0x989898,
+    0x303030, 0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff };
+
+static u32 *row_at(int r) { return back + (u64)((r + top) % rows) * gh * tw; }   // text row r's pixels
+static void dirty(int y0, int y1) {
+    if (y0 < dirty0) dirty0 = y0;
+    if (y1 > dirty1) dirty1 = y1;
+}
+static void present(void) {
+    if (dirty1 <= dirty0) return;
+    u64 t0 = time_us();
+    if (direct) {
+        GOP_MODE *m = screen->Mode;
+        u32 *fb = (u32 *)m->FrameBufferBase;
+        int bgr = m->Info->PixelFormat == 1;
+        for (int y = dirty0; y < dirty1; y++) {
+            u32 *to = fb + (u64)(oy + y) * m->Info->PixelsPerScanLine + ox, *from = row_at(y / gh) + (u64)(y % gh) * tw;
+            if (bgr) memcpy(to, from, (u64)tw * 4);
+            else for (int x = 0; x < tw; x++) { u32 p = from[x]; to[x] = (p >> 16 & 0xff) | (p & 0xff00) | (p & 0xff) << 16; }
+        }
+    } else for (int y = dirty0; y < dirty1; ) {            // one text row at a time (the ring)
+        int end = (y / gh + 1) * gh < dirty1 ? (y / gh + 1) * gh : dirty1;
+        screen->Blt(screen, row_at(y / gh) + (u64)(y % gh) * tw, 2, 0, 0, ox, oy + y, tw, end - y, (UINTN)tw * 4);
+        y = end;
+    }
+    if (dirty1 - dirty0 > 2 * gh) present_us = time_us() - t0;
+    dirty0 = th; dirty1 = 0;
+    last_present = time_us();
+}
+// Scrolling changes the whole text area, and copying all of it to the screen's memory (slow
+// to write, and millions of pixels on a big screen) for every line made a full screen crawl.
+// Small changes (typing, a line of text) go out now; big ones at most every THROTTLE_US,
+// and the timer below sends what's left when the text stops.
+static void update(void) {
+    // (and at most a quarter of the time on big updates, if the screen is that slow)
+    u64 wait = present_us * 3 > THROTTLE_US ? present_us * 3 : THROTTLE_US;
+    if (dirty1 - dirty0 <= 2 * gh || time_us() - last_present >= wait) present();
+}
+static void tick(void *event, void *context) {
+    (void)event; (void)context;
+    if (!busy && dirty1 > dirty0 && screen->Mode->Mode == laid_mode) present();
+}
+static void draw(int c, int r) {
+    const GLYPH *g = glyph(cell_ch[r * cols + c]);
+    u8 at = cell_at[r * cols + c];
+    u32 fg = palette[at & 15], bg = palette[at >> 4 & 7];
+    u32 *p = row_at(r) + (u64)c * gw;
+    for (int y = 0; y < gh; y++, p += tw) {
+        u16 bits = g->row[y];
+        for (int x = 0; x < gw; x++) p[x] = bits & (0x8000 >> x) ? fg : bg;
+    }
+    dirty(r * gh, r * gh + gh);
+}
+static void cursor(int show) {                  // an underline in the cell's colour
+    int c = mode.CursorColumn, r = mode.CursorRow;
+    if (c >= cols || r >= rows) return;
+    if (!show) { if (cursor_on) draw(c, r); cursor_on = 0; return; }
+    if (!mode.CursorVisible) return;
+    u32 fg = palette[mode.Attribute & 15];
+    for (int y = gh - 2; y < gh; y++) {
+        u32 *p = row_at(r) + (u64)y * tw + (u64)c * gw;
+        for (int x = 0; x < gw; x++) p[x] = fg;
+    }
+    dirty(r * gh + gh - 2, r * gh + gh);
+    cursor_on = 1;
+}
+static void scroll(void) {
+    top = (top + 1) % rows;                     // the old top row's slot becomes the bottom row
+    memcpy(cell_ch, cell_ch + cols, (u64)(rows - 1) * cols * 2);
+    memcpy(cell_at, cell_at + cols, (u64)(rows - 1) * cols);
+    for (int c = 0; c < cols; c++) { cell_ch[(rows - 1) * cols + c] = ' '; cell_at[(rows - 1) * cols + c] = (u8)mode.Attribute; draw(c, rows - 1); }
+    dirty(0, th);
+}
+static void newline(void) { if (mode.CursorRow == rows - 1) scroll(); else mode.CursorRow++; }
+
+// ---------------------------------------------------------------- what programs call
+static EFI_STATUS output(TEXT_OUT *self, CHAR16 *s) {
+    (void)self;
+    busy = 1;
+    cursor(0);
+    for (; *s; s++) {
+        CHAR16 ch = *s;
+        if (ch == '\r') mode.CursorColumn = 0;
+        else if (ch == '\n') newline();
+        else if (ch == '\b') { if (mode.CursorColumn > 0) mode.CursorColumn--; }
+        else {
+            int i = mode.CursorRow * cols + mode.CursorColumn;
+            cell_ch[i] = ch; cell_at[i] = (u8)mode.Attribute;
+            draw(mode.CursorColumn, mode.CursorRow);
+            if (++mode.CursorColumn >= cols) { mode.CursorColumn = 0; newline(); }
+        }
+    }
+    cursor(1);
+    update();
+    busy = 0;
+    return 0;
+}
+static EFI_STATUS clear(TEXT_OUT *self) {
+    (void)self;
+    busy = 1;
+    for (int i = 0; i < cols * rows; i++) { cell_ch[i] = ' '; cell_at[i] = (u8)mode.Attribute; }
+    u32 bg = palette[mode.Attribute >> 4 & 7];
+    top = 0;
+    for (u64 i = 0; i < (u64)tw * th; i++) back[i] = bg;
+    // The whole screen too, not just the text area: a game leaves its picture around it.
+    if (screen->Mode->Mode == laid_mode)
+        screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
+    dirty(0, th);
+    mode.CursorColumn = mode.CursorRow = 0;
+    cursor_on = 0;
+    cursor(1);
+    present();
+    busy = 0;
+    return 0;
+}
+static EFI_STATUS query(TEXT_OUT *self, UINTN m, UINTN *c, UINTN *r) {
+    (void)self;
+    if (m) return UNSUPPORTED;
+    *c = cols; *r = rows;
+    return 0;
+}
+static EFI_STATUS attribute(TEXT_OUT *self, UINTN a) { (void)self; mode.Attribute = (i32)(a & 0x7f); return 0; }
+static EFI_STATUS go(TEXT_OUT *self, UINTN c, UINTN r) {
+    (void)self;
+    if (c >= (UINTN)cols || r >= (UINTN)rows) return UNSUPPORTED;
+    busy = 1;
+    cursor(0);
+    mode.CursorColumn = (i32)c; mode.CursorRow = (i32)r;
+    cursor(1);
+    update();
+    busy = 0;
+    return 0;
+}
+static EFI_STATUS show_cursor(TEXT_OUT *self, u8 on) {
+    (void)self;
+    busy = 1;
+    cursor(0);
+    mode.CursorVisible = on;
+    cursor(1);
+    update();
+    busy = 0;
+    return 0;
+}
+static EFI_STATUS test_string(TEXT_OUT *self, CHAR16 *s) { (void)self; (void)s; return 0; }
+static EFI_STATUS reset(TEXT_OUT *self, u8 extended) { (void)extended; return clear(self); }
+
+// Fits the grid to the screen as it is now (a game may have changed its resolution).
+static int layout(void) {
+    GOP_MODE_INFO *info = screen->Mode->Info;
+    laid_mode = screen->Mode->Mode;
+    cols = fw_cols; rows = fw_rows;
+    if (laid_mode != boot_mode) { cols = info->Width / gw; rows = info->Height / gh; }   // screen size WxH
+    if (cols * gw > (int)info->Width) cols = info->Width / gw;
+    if (rows * gh > (int)info->Height) rows = info->Height / gh;
+    tw = cols * gw; th = rows * gh;
+    screen_fast();                              // writes in bursts: often 10x faster (lib.c)
+    ox = ((int)info->Width - tw) / 2; oy = ((int)info->Height - th) / 2;
+    direct = (info->PixelFormat == 0 || info->PixelFormat == 1) && screen->Mode->FrameBufferBase;
+    UINTN pages = ((u64)tw * th * 4 + 4095) / 4096;
+    if (pages > back_pages) {
+        if (back) BS->FreePages((u64)back, back_pages);
+        u64 a = 0;
+        if (ERR(BS->AllocatePages(0, 2, pages, &a))) { back = 0; back_pages = 0; return 0; }
+        back = (u32 *)a; back_pages = pages;
+    }
+    free(cell_ch); free(cell_at);
+    cell_ch = malloc((u64)cols * rows * 2);
+    cell_at = malloc((u64)cols * rows);
+    dirty0 = th; dirty1 = 0;
+    top = 0;
+    return cell_ch && cell_at;
+}
+static EFI_STATUS set_mode(TEXT_OUT *self, UINTN m) {
+    if (m) return UNSUPPORTED;
+    busy = 1;
+    int ok = layout();
+    busy = 0;
+    if (!ok) return UNSUPPORTED;
+    return clear(self);
+}
+
+// The boot logo: a T whose stem runs through an O, then "TryonOS" in the font made bigger.
+// Drawn into the console's own pixels below the cursor, on lines left blank for it, so it
+// scrolls up and away with the text like anything else. 0 (nothing drawn) without this console.
+static void dot(int y0, int x, int y, u32 c) {
+    if (x >= 0 && x < tw) { int p = y0 + y; row_at(p / gh)[(u64)(p % gh) * tw + x] = c; }
+}
+int con_logo(void) {
+    if (ST->ConOut != &fast) return 0;
+    int s = th >= 1400 ? 3 : th >= 560 ? 2 : 1, k = s + 1;  // the logo's scale; the name's
+    int lines = (gh + 94 * s + gh + gh * k + gh / 2 + gh - 1) / gh;
+    if (lines > rows - 4) return 0;
+    for (int i = 0; i < lines; i++) output(&fast, (CHAR16 *)L"\r\n");  // blank lines (scrolling if needed)
+    busy = 1;
+    int y0 = (mode.CursorRow - lines) * gh, cx = tw / 2;
+    const u32 blue = 0x68aaff;
+    for (int y = 0; y < 94 * s; y++)                        // the T and the O
+        for (int x = -32 * s; x < 32 * s; x++) {
+            int dy = y - 53 * s, r = x * x + dy * dy;
+            if (y < 11 * s || (x >= -7 * s && x < 7 * s) || (r <= 1024 * s * s && r >= 441 * s * s))
+                dot(y0, cx + x, gh + y, blue);
+        }
+    const char *name = "TryonOS";
+    int nx = cx - 7 * gw * k / 2, ny = gh + 94 * s + gh;
+    for (int i = 0; name[i]; i++) {
+        const GLYPH *g = glyph((CHAR16)name[i]);
+        for (int y = 0; y < gh * k; y++)
+            for (int x = 0; x < gw * k; x++)
+                if (g->row[y / k] & (0x8000 >> (x / k))) dot(y0, nx + i * gw * k + x, ny + y, blue);
+    }
+    dirty(y0, y0 + lines * gh);
+    present();
+    busy = 0;
+    return 1;
+}
+
+int con_fast_start(void) {
+    firmware = ST->ConOut;
+    if (ERR(BS->LocateProtocol(&SCREEN_ID, 0, (void **)&screen)) || !screen) return 0;
+    if (ERR(BS->LocateProtocol(&HII_FONT_ID, 0, (void **)&font)) || !font) return 0;
+    for (int c = 32; c < 127; c++) if (!fetch((CHAR16)c, &ascii[c - 32])) return 0;
+    if (gw < 4 || gh < 8) return 0;
+    UINTN c, r;
+    if (ERR(firmware->QueryMode(firmware, firmware->Mode->Mode, &c, &r))) return 0;
+    fw_cols = (int)c; fw_rows = (int)r;
+#ifdef CON_TEST_BIG     // QEMU test: the biggest screen mode, and text filling it (like a 4K laptop)
+    u32 best = screen->Mode->Mode; UINTN bw = 0;
+    for (u32 m = 0; m < screen->Mode->MaxMode; m++) {
+        UINTN size; GOP_MODE_INFO *info;
+        if (!ERR(((EFI_STATUS (*)(GOP *, u32, UINTN *, GOP_MODE_INFO **))screen->QueryMode)(screen, m, &size, &info)) && info->Width > bw) { bw = info->Width; best = m; }
+    }
+    ((EFI_STATUS (*)(GOP *, u32))screen->SetMode)(screen, best);
+    fw_cols = (int)(screen->Mode->Info->Width / gw); fw_rows = (int)(screen->Mode->Info->Height / gh);
+#endif
+    boot_mode = screen->Mode->Mode;
+    if (!layout()) return 0;
+    mode.MaxMode = 1; mode.Mode = 0;
+    mode.Attribute = firmware->Mode->Attribute;
+    mode.CursorVisible = 1;
+    fast.Reset = (void *)reset;
+    fast.OutputString = output;
+    fast.TestString = (void *)test_string;
+    fast.QueryMode = query;
+    fast.SetMode = set_mode;
+    fast.SetAttribute = attribute;
+    fast.ClearScreen = clear;
+    fast.SetCursorPosition = go;
+    fast.EnableCursor = show_cursor;
+    fast.Mode = &mode;
+    clear(&fast);
+    ST->ConOut = &fast;
+    EFI_EVENT ev;                               // timer, every 40 ms (in 100 ns units)
+    if (!ERR(BS->CreateEvent(0x80000200, 8, (void *)tick, 0, &ev)))
+        ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(ev, 1, THROTTLE_US * 10);
+#ifdef CON_TEST_BIG     // time 400 lines of scrolling text
+    u64 t0 = time_us();
+    for (int i = 0; i < 400; i++) print("line %d of 400: the quick brown fox jumps over the lazy dog, scrolling the whole screen\n", i);
+    u64 t1 = time_us();
+    print("%dx%d screen, %d x %d text: 400 lines in %d ms\n", (int)screen->Mode->Info->Width, (int)screen->Mode->Info->Height, cols, rows, (int)((t1 - t0) / 1000));
+    for (;;) BS->Stall(1000000);         // (the test stops here)
+#endif
+    return 1;
+}

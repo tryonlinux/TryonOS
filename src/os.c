@@ -1,0 +1,448 @@
+// TryonOS: a tiny OS that boots from a USB stick on any UEFI x86_64 PC.
+// The shell itself only knows `cd` and `help`. Every other command is a program in
+// /bin on the stick or a folder in it (ls.efi, apps/basic.efi, games/snake.efi ...). Your files live in /home, manual
+// pages in /man. /EFI, which makes the stick boot, is protected.
+#include "lib.h"
+
+// ---------------------------------------------------------------- built-in commands
+static void cmd_cd(const char *a) {
+    if (!*a || seq(a, "~")) { scpy(cwd, "\\home"); return; }
+    if (!valid_path(a) || kind(a) != 2) { print("no such directory: %s\n", a); return; }
+    char p[400];
+    full_path(a, p);
+    scpy(cwd, p);
+}
+
+// `help` lists the programs in /bin and its folders, in groups. Each program carries its own one-line description (see ABOUT in
+// lib.h), so the shell needs to know nothing about the programs in advance.
+static void about_of(const char *path, char *usage, char *text) {   // path: /bin/games/snake.efi
+    usage[0] = text[0] = 0;
+    CHAR16 w[120];
+    int i = 0;
+    for (; path[i] && i < 119; i++) w[i] = (u8)(path[i] == '/' ? '\\' : path[i]);
+    w[i] = 0;
+    FILE *f;
+    if (ERR(vol->Open(vol, &f, w, MODE_READ, 0))) return;
+    FILE_INFO *fi = finfo(f);
+    UINTN n = fi ? fi->FileSize : 0;
+    char *buf = n ? malloc(n + 1) : 0;
+    if (buf && !ERR(f->Read(f, &n, buf))) {
+        static const char key[] = "TRYONOS-ABOUT:";
+        for (UINTN j = 0; j + sizeof key < n; j++) {
+            if (buf[j] != 'T' || !memeq(buf + j, key, sizeof key - 1)) continue;
+            char *q = buf + j + sizeof key - 1;
+            int k = 0;
+            while (q < buf + n && *q && *q != '\t' && k < 79) usage[k++] = *q++;
+            usage[k] = 0;
+            if (q < buf + n && *q == '\t') q++;
+            k = 0;
+            while (q < buf + n && *q && k < 70) text[k++] = *q++;
+            text[k] = 0;
+            break;
+        }
+    }
+    free(buf);
+    f->Close(f);
+}
+
+// The list goes into a buffer, then out through the pager, a screenful at a time.
+static char help_text[24000];
+static void say(const char *s) { int n = slen(help_text); if (n + slen(s) < (int)sizeof help_text - 1) scpy(help_text + n, s); }
+
+// One group: the programs in /bin/<folder> (folder "": /bin itself), with what each does.
+static void group(const char *folder, const char *title) {
+    static char names[128][64];
+    char dir[80] = "/bin";
+    if (folder[0]) { scat(dir, "/"); scat(dir, folder); }
+    int n = list_dir_abs(dir, names, 128), count = 0;
+    for (int i = 0; i < n; i++) {
+        int len = slen(names[i]);
+        for (char *c = names[i]; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+        if (len > 4 && sieq(names[i] + len - 4, ".efi")) scpy(names[count++], names[i]);
+    }
+    if (!count) return;
+    for (int i = 1; i < count; i++)                 // sort by name
+        for (int j = i; j > 0 && scmp(names[j - 1], names[j]) > 0; j--) {
+            char t[64]; scpy(t, names[j]); scpy(names[j], names[j - 1]); scpy(names[j - 1], t);
+        }
+    say(title); say(":\n");
+    for (int i = 0; i < count; i++) {
+        char usage[80], text[72], cmd[100], path[160];
+        scpy(path, dir); scat(path, "/"); scat(path, names[i]);
+        about_of(path, usage, text);
+        names[i][slen(names[i]) - 4] = 0;
+        scpy(cmd, names[i]);
+        if (usage[0]) { scat(cmd, " "); scat(cmd, usage); }
+        char line[300] = "  ";
+        scat(line, cmd);
+        for (int k = slen(cmd); k < 20; k++) scat(line, " ");   // the descriptions line up
+        scat(line, " "); scat(line, text);
+        int first = 1;                              // its other names
+        for (int a = 0; program_aliases[a][0]; a++)
+            if (seq(program_aliases[a][1], names[i])) { scat(line, first ? " (also " : ", "); scat(line, program_aliases[a][0]); first = 0; }
+        if (!first) scat(line, ")");
+        int cols, rows;                             // one screen line each
+        con_size(&cols, &rows);
+        if (slen(line) > cols - 1 && cols > 4) { line[cols - 4] = 0; scat(line, "..."); }
+        say(line); say("\n");
+    }
+}
+
+static void help(void) {
+    help_text[0] = 0;
+    say("Built into the shell:\n"
+        "  cd <dir>             change directory  (cd .. up, cd / top, cd home)\n"
+        "  help [command]       this list, or a command's manual (also: man)\n"
+        "  a | b                pipe: a's output goes into b (help | grep game | more)\n"
+        "  a > file, a >> file  save a's output in a file, or add it to the end\n");
+    group("", "Commands");
+    group("apps", "Apps");
+    group("system", "System");
+    group("games", "Games");
+    group("tcc", "Programming");
+    static char dirs[32][64];                       // any other folders someone added to /bin
+    int n = list_dir_abs("/bin", dirs, 32);
+    for (int i = 0; i < n; i++) {
+        int dot = 0;
+        for (char *c = dirs[i]; *c; c++) dot |= *c == '.';
+        if (!dot && !sieq(dirs[i], "apps") && !sieq(dirs[i], "system") && !sieq(dirs[i], "games") && !sieq(dirs[i], "tcc")) group(dirs[i], dirs[i]);
+    }
+    say("Programs are in /bin and its folders: add more by copying .EFI files there.\n"
+        "Type help <command> for more about one of them.\n");
+    page(help_text, (UINTN)slen(help_text));
+}
+
+// `help <command>` (or `man <command>`): shows /man/<command>.txt one screen at a time.
+static char *read_whole(const char *path, UINTN *len) {    // a whole file, by its path from the top of the stick
+    CHAR16 w[200];
+    int i = 0;
+    for (; path[i] && i < 199; i++) w[i] = (u8)path[i];
+    w[i] = 0;
+    FILE *f;
+    if (ERR(vol->Open(vol, &f, w, MODE_READ, 0))) return 0;
+    FILE_INFO *fi = finfo(f);
+    if (!fi || (fi->Attribute & ATTR_DIR)) { f->Close(f); return 0; }
+    UINTN n = fi->FileSize;
+    char *buf = malloc(n + 1);
+    if (buf && ERR(f->Read(f, &n, buf))) { free(buf); buf = 0; }
+    f->Close(f);
+    if (buf) { buf[n] = 0; *len = n; }
+    return buf;
+}
+
+
+static void man(const char *name) {
+    if (!valid_name(name)) { print("help: bad name: %s\n", name); return; }
+    name = real_name(name);                         // help rm: del's page
+    char path[160];
+    UINTN n;
+    scpy(path, "\\man\\"); scat(path, name); scat(path, ".txt");
+    char *t = read_whole(path, &n);
+    if (t) { page(t, n); free(t); return; }
+    if (!find_program(name, path)) { print("help: no such command: %s\n", name); return; }
+    char usage[80], text[72];
+    about_of(path, usage, text);
+    print("No manual page for %s (it would be /man/%s.txt).\n", name, name);
+    if (text[0]) print("  %s %s    %s\n", name, usage, text);
+}
+
+// ---------------------------------------------------------------- running programs
+// A program is /bin/<name>.efi or /bin/<folder>/<name>.efi on the USB stick (lib.c's
+// find_program). It gets "<cwd>|<arguments>"
+// as its load options and returns to the shell when it exits.
+
+// ---------------------------------------------------------------- line input: history and Tab completion
+// tryonos:~>  where ~ is /home, as on Linux (/home/games shows as ~/games)
+static void prompt(void) {
+    print("tryonos:");
+    const char *p = cwd;
+    if (memeq(p, "\\home", 5) && (p[5] == 0 || p[5] == '\\')) { putch('~'); p += 5; }
+    else if (!p[0] || !p[1]) { putch('/'); p = ""; }
+    for (; *p; p++) putch(*p == '\\' ? '/' : *p);
+    print("> ");
+}
+
+#define NHIST 32
+static char hist[NHIST][300];
+static int nhist;
+
+static const char *builtins[] = {"help", "man", "cd"};
+#define NCAND 256
+static char cand[NCAND][100];
+static u8 cand_dir[NCAND];
+static int ncand;
+
+static int starts_with_nocase(const char *pre, const char *s) {
+    while (*pre) if (upper(*pre++) != upper(*s++)) return 0;
+    return 1;
+}
+static void add_cand(const char *name, int dir, const char *pre) {
+    if (ncand == NCAND || !starts_with_nocase(pre, name)) return;
+    for (int i = 0; i < ncand; i++) if (sieq(cand[i], name)) return;
+    scpy(cand[ncand], name);
+    cand_dir[ncand++] = (u8)dir;
+}
+// Adds the names in directory d (closing it). Programs: only *.efi, without the extension.
+static void add_dir_cands(FILE *d, const char *pre, int programs) {
+    static union { FILE_INFO fi; u8 raw[1024]; } e;
+    for (;;) {
+        UINTN n = sizeof e;
+        if (ERR(d->Read(d, &n, &e)) || n == 0) break;
+        CHAR16 *nm = e.fi.Name;
+        if (nm[0] == '.') continue;                         // ., .., and macOS ._ files
+        char name[100];
+        int len = 0;
+        for (; nm[len] && len < 99; len++) name[len] = nm[len] < 127 ? (char)nm[len] : '?';
+        name[len] = 0;
+        int dir = (e.fi.Attribute & ATTR_DIR) != 0;
+        if (programs) {
+            if (dir || len < 5 || !sieq(name + len - 4, ".efi")) continue;
+            name[len - 4] = 0;
+            for (char *c = name; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+        }
+        add_cand(name, dir, pre);
+    }
+    d->Close(d);
+}
+
+static void show(const char *s, int n) { for (int i = 0; i < n; i++) putch(s[i]); }
+static void erase(int n) { for (int i = 0; i < n; i++) puts_("\b \b"); }
+
+// Tab: completes the word before the cursor. A second Tab lists the choices.
+static void complete(char *b, int *n, int max, int again) {
+    int ws = *n;
+    while (ws > 0 && b[ws - 1] != ' ') ws--;
+    int first = 1;
+    for (int i = 0; i < ws; i++) if (b[i] != ' ') first = 0;
+    char pre[100];
+    int plen = *n - ws < 99 ? *n - ws : 99;
+    memcpy(pre, b + ws, plen); pre[plen] = 0;
+
+    ncand = 0;
+    if (first) {
+        for (int i = 0; i < (int)(sizeof builtins / sizeof *builtins); i++) add_cand(builtins[i], 0, pre);
+        static char dirs[32][64];                   // programs in /bin and its folders, and aliases
+        int nd = list_dir_abs("/bin", dirs, 32);
+        for (int i = -1; i < nd; i++) {
+            CHAR16 w[80] = L"\\bin";
+            if (i >= 0) {
+                int dot = 0;
+                for (char *c = dirs[i]; *c; c++) dot |= *c == '.';
+                if (dot) continue;
+                int k = 4;
+                w[k++] = '\\';
+                for (char *c = dirs[i]; *c && k < 78; c++) w[k++] = (u8)*c;
+                w[k] = 0;
+            }
+            FILE *d;
+            if (!ERR(vol->Open(vol, &d, w, MODE_READ, 0))) add_dir_cands(d, pre, 1);
+        }
+        for (int i = 0; program_aliases[i][0]; i++) add_cand(program_aliases[i][0], 0, pre);
+    } else {
+        FILE *d = fopen_("", MODE_READ, 0);
+        if (d) add_dir_cands(d, pre, 0);
+    }
+    if (!ncand) return;
+
+    int common = slen(cand[0]);                             // how far all the choices agree
+    for (int i = 1; i < ncand; i++) {
+        int j = 0;
+        while (j < common && cand[i][j] && upper(cand[i][j]) == upper(cand[0][j])) j++;
+        common = j;
+    }
+    if (ncand == 1 || common > plen) {
+        // Replace the typed word with the choice, so its capitals match the real name.
+        char add[110];
+        memcpy(add, cand[0], common); add[common] = 0;
+        if (ncand == 1) scat(add, cand_dir[0] ? "/" : " ");
+        int alen = slen(add);
+        if (ws + alen >= max) return;
+        erase(plen);
+        memcpy(b + ws, add, alen);
+        *n = ws + alen;
+        show(add, alen);
+    } else if (again) {
+        putch('\n');
+        int w = 0;
+        for (int i = 0; i < ncand; i++) {
+            int len = slen(cand[i]) + (cand_dir[i] ? 1 : 0);
+            if (w + len + 2 > 78) { putch('\n'); w = 0; }
+            print("%s%s  ", cand[i], cand_dir[i] ? "/" : "");
+            w += len + 2;
+        }
+        putch('\n');
+        prompt();
+        show(b, *n);
+    }
+}
+
+// The shell's line editor: Up/Down go through earlier commands, Tab completes.
+static int shell_readline(char *b, int max) {
+    int n = 0, h = nhist, last_tab = 0;
+    static char draft[300];               // what you were typing before pressing Up
+    for (;;) {
+        int c = getkey();
+        int tab = c == '\t';
+        if (c == '\r' || c == '\n') {
+            putch('\n');
+            b[n] = 0;
+            int blank = 1;
+            for (int i = 0; i < n; i++) if (b[i] != ' ') blank = 0;
+            if (!blank && (nhist == 0 || !seq(hist[nhist - 1], b))) {
+                if (nhist == NHIST) { memmove(hist[0], hist[1], sizeof hist - sizeof hist[0]); nhist--; }
+                scpy(hist[nhist++], b);
+            }
+            return n;
+        }
+        if (c == '\b' || c == 127) { if (n) { n--; erase(1); } }
+        else if (c == CTRL('c')) { puts_("^C\n"); b[0] = 0; return -1; }
+        else if (c == K_UP || c == K_DOWN) {
+            if (c == K_UP && h == 0) continue;
+            if (c == K_DOWN && h == nhist) continue;
+            if (h == nhist) { memcpy(draft, b, n); draft[n] = 0; }
+            h += c == K_UP ? -1 : 1;
+            const char *s = h == nhist ? draft : hist[h];
+            erase(n);
+            n = slen(s) < max - 1 ? slen(s) : max - 1;
+            memcpy(b, s, n);
+            show(b, n);
+        }
+        else if (tab) complete(b, &n, max, last_tab);
+        else if (c >= 32 && c <= 126 && n < max - 1) { b[n++] = (char)c; putch(c); }
+        last_tab = tab;
+    }
+}
+
+// ---------------------------------------------------------------- command lines
+// Splits "grep  -i milk notes/ " into the command and its arguments, tidied.
+static void split_command(char *s, char **cmd, char **arg) {
+    while (*s == ' ') s++;
+    *cmd = s;
+    while (*s && *s != ' ') s++;
+    if (*s) *s++ = 0;
+    while (*s == ' ') s++;
+    *arg = s;
+    int e = slen(s);
+    while (e > 0 && s[e - 1] == ' ') s[--e] = 0;
+    if (e > 1 && s[e - 1] == '/') s[--e] = 0;      // "notes/" from Tab completion
+}
+
+// One command: built in, or a program. in: text piped into it (or 0); out: where what it
+// prints goes instead of the screen (or 0). Returns 0 if there's no such command.
+static int run_one(char *cmd, char *arg, const char *in, UINTN in_len, char *out, int max) {
+    if (seq(cmd, "help") || seq(cmd, "man")) {
+        if (out) capture_begin(out, max, 1);
+        if (*arg) man(arg); else help();
+        if (out) capture_end();
+        return 1;
+    }
+    if (seq(cmd, "cd")) { cmd_cd(arg); return 1; }
+    return run_piped(cmd, arg, in, in_len, out, max);
+}
+
+// A whole line: commands joined by | (each one's output is the next one's input), and at the
+// end maybe > file (save the output in it) or >> file (add it to the end). Text in "quotes"
+// may hold | and >.
+enum { PIPE_MAX = 4 << 20, STAGES = 8 };
+static void run_line(char *line) {
+    char *stage[STAGES], *to = 0;
+    int n = 1, append = 0, quoted = 0;
+    stage[0] = line;
+    for (char *p = line; *p; p++) {
+        if (*p == '"') quoted = !quoted;
+        if (quoted) continue;
+        if (*p == '|') {
+            if (n == STAGES) { print("too many |s (at most %d commands)\n", STAGES); return; }
+            *p = 0; stage[n++] = p + 1;
+        } else if (*p == '>') {
+            append = p[1] == '>';
+            *p = 0; to = p + 1 + append;
+            break;
+        }
+    }
+    char *cmd, *arg;
+    if (n == 1 && !to) {                    // the usual case: one command, to the screen
+        split_command(line, &cmd, &arg);
+        if (*cmd && !run_one(cmd, arg, 0, 0, 0, 0)) print("unknown command: %s  (type 'help')\n", cmd);
+        return;
+    }
+    char name[300];
+    if (to) {                               // check where it goes before running anything
+        while (*to == ' ') to++;
+        int e = slen(to);
+        while (e > 0 && to[e - 1] == ' ') to[--e] = 0;
+        if (!*to) { print("> needs a file name: help > commands.txt\n"); return; }
+        if (!valid_path(to) || is_protected(to)) { print("can't write to %s\n", to); return; }
+        scpy(name, to);
+    }
+    char *buf[2] = { malloc(PIPE_MAX), malloc(PIPE_MAX) };
+    if (!buf[0] || !buf[1]) { print("not enough memory for a pipe\n"); free(buf[0]); free(buf[1]); return; }
+    const char *in = 0;
+    UINTN in_len = 0;
+    int ok = 1;
+    for (int i = 0; i < n && ok; i++) {
+        char *out = i == n - 1 && !to ? 0 : buf[i & 1];   // the last one prints, unless saved
+        split_command(stage[i], &cmd, &arg);
+        if (!*cmd) { print("a | with no command %s it\n", i ? "after" : "before"); ok = 0; break; }
+        if (!run_one(cmd, arg, in, in_len, out, PIPE_MAX)) { print("unknown command: %s  (type 'help')\n", cmd); ok = 0; break; }
+        if (out) { in = out; in_len = (UINTN)slen(out); }
+    }
+    if (ok && to) {
+        UINTN old_len = 0;
+        char *old = append ? read_file(name, &old_len) : 0;
+        char *all = old ? malloc(old_len + in_len + 1) : 0;
+        int saved;
+        if (all) {                          // >>: what was there, then the new
+            memcpy(all, old, old_len);
+            memcpy(all + old_len, in, in_len);
+            saved = write_file(name, all, old_len + in_len);
+        } else saved = write_file(name, in, in_len);
+        if (!saved) print("can't write to %s\n", name);
+        free(old); free(all);
+    }
+    free(buf[0]); free(buf[1]);
+}
+
+// ---------------------------------------------------------------- shell
+int con_fast_start(void);
+int con_logo(void);
+static void centred(const char *s, int attr) {
+    int cols, rows;
+    con_size(&cols, &rows);
+    for (int i = (cols - slen(s)) / 2; i > 0; i--) putch(' ');
+    con_attr(attr); print("%s\n", s); con_attr(0x07);
+}
+EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
+    if (!lib_init(image, st)) {
+        st->ConOut->OutputString(st->ConOut, (CHAR16 *)L"TryonOS: cannot open the boot drive's file system.\r\n");
+        for (;;) getkey();
+    }
+    con_fast_start();                       // our own console: much faster than the firmware's (con.c)
+    gfx_apply_shell_mode();                 // the screen size chosen with screen size, if any
+    con_attr(0x07);
+    con_clear();
+    con_cursor(1);
+    if (!con_logo()) centred("TryonOS", 0x0b);   // the logo (con.c), or the name in text
+    centred("Built from the metal up.", 0x07);
+    print("\n");
+
+    FILE *home;
+    if (ERR(vol->Open(vol, &home, (CHAR16 *)L"\\home", MODE_READ | MODE_WRITE | MODE_CREATE, ATTR_DIR))) {
+        print("TryonOS: cannot create /home on the boot drive (write-protected?).\n");
+        for (;;) getkey();
+    }
+    home->Close(home);
+    scpy(cwd, "\\home");                  // start in /home, like logging in on Linux
+
+    con_attr(0x08);
+    print("TryonOS v" TRYONOS_VERSION ", Copyright (c) 2026 Jordan Tryon (MIT license)\n"
+          "With llm.asm by Alexey Fateev (MIT) and TinyCC by Fabrice Bellard (LGPL): help credits\n");
+    con_attr(0x07);
+    print("Type 'help' to see what you can do.\n\n");
+    char line[300];
+    for (;;) {
+        prompt();
+        if (shell_readline(line, sizeof line) < 0) continue;
+        run_line(line);
+    }
+}

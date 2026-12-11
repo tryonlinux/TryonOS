@@ -1,0 +1,6 @@
+TAIL - print the last lines of a file
+
+  tail notes.txt          the last 10 lines
+  tail -20 notes.txt      the last 20 lines (tail -n 20 works too)
+
+See also: head, more, cat

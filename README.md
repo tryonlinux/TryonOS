@@ -1,0 +1,306 @@
+<p align="center">
+  <img src="docs/assets/tryonos.svg" alt="TryonOS — built from the metal up." width="760">
+</p>
+
+<p align="center">
+  <strong>A little operating system with a shell, an arcade, a C compiler, and an AI that runs right on the machine.</strong>
+</p>
+
+<p align="center">
+  x86-64 · UEFI + legacy BIOS bridge · C + assembly · Local AI · MIT
+</p>
+
+<p align="center">
+  <a href="#take-it-for-a-spin">Get started</a> ·
+  <a href="#the-programs">Every program</a> ·
+  <a href="#the-llmasm-connection">The llm.asm connection</a> ·
+  <a href="#under-the-hood">Under the hood</a>
+</p>
+
+Boot a USB stick. Get a prompt. Write some C, run an old BASIC program, play pinball,
+or ask a local model to help make something new.
+
+**TryonOS is a hobby operating system for the joy of having a whole computer to play with.**
+It boots directly into its own environment, uses firmware services to get things done,
+and adds its own hardware support where the interesting problems begin. The shell,
+applications, games, graphics, and CPU inference code are mostly C, with assembly for
+booting and the low-level pieces.
+
+## A computer you can make things on
+
+- **A real prompt.** Files and directories, command history, Tab completion, pipes,
+  redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
+- **Programming on the machine itself.** Edit with `texty`; press F5 to run C or BASIC.
+  TinyCC can run C immediately or produce a standalone `.efi` program.
+- **An arcade in the box.** Fourteen games, from text-mode snake and falling blocks to
+  pixel pinball, a penguin platformer, and a wireframe tank battle.
+- **Local AI.** `chat` runs supported Qwen2/Qwen3 GGUF models on the CPU. `gpuchat` adds
+  an experimental NVIDIA Ampere path. The chat tools can work with files, shell commands,
+  C, and BASIC, with prompts before commands and file writes.
+- **Small everyday tools.** An encrypted diary, calendar, Bible reader, text editor,
+  and the file utilities a little OS should have.
+- **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
+  Games can read PS/2 and USB boot keyboards directly for held keys and releases.
+
+## The llm.asm connection
+
+TryonOS was inspired by **[llm.asm](https://github.com/alesha-pro/llm.asm)**, Alexey Fateev's
+exploration of an AI operating system and GPU inference close to the hardware. Seeing
+that project bring up a machine and run a model directly helped spark this one.
+
+That connection goes beyond inspiration. TryonOS's optional NVIDIA driver includes C
+ports and adaptations of llm.asm's GPU startup and communication code, and `gpuchat`
+uses selected llm.asm assembly kernels for inference. TryonOS builds its own shell,
+apps, games, and runtime around that work.
+
+**Credit where it's due:** the GPU path owes a great deal to llm.asm. Its MIT copyright
+and permission notice is preserved in [third_party/llm.asm/LICENSE](third_party/llm.asm/LICENSE), with a
+[file-by-file driver attribution](src/drivers/gpu/nvidia/README.md). Downloaded sources
+are pinned to a specific upstream commit by [`make fetch`](tools/fetch.sh).
+
+
+
+## Take it for a spin
+
+The current build workflow is for **macOS with Homebrew**. It uses Clang/LLD to build
+x86-64 EFI programs, NASM for the optional GPU kernels, and QEMU for emulation.
+
+```sh
+git clone https://github.com/tryonlinux/tryonos.git
+cd tryonos
+brew install llvm lld qemu nasm python zstd
+
+# Ask which optional dependencies/data to download.
+make fetch
+
+# Build and boot a disk image in QEMU.
+make run
+```
+
+`make fetch` asks before each download and verifies the selected files against pinned
+SHA-256 hashes. You can skip models, Bible texts, classic BASIC games, and NVIDIA firmware.
+Choose TinyCC if you want the C compiler. The default PC build does not need NVIDIA or
+llm.asm's GPU kernels.
+
+Useful host commands:
+
+| Command | What it does |
+| --- | --- |
+| `make` | Build the shell, programs, manuals, and BIOS boot files. |
+| `make image` | Create or update `build/usb.img`. |
+| `make run` | Boot the image with UEFI in QEMU. |
+| `make run-bios` | Boot it with QEMU's legacy BIOS. |
+| `make run QEMU_KEYS='-device qemu-xhci -device usb-kbd'` | Add an emulated USB keyboard. |
+| `make run CPUS=2 MEM=2G` | Use fewer emulated CPUs and less RAM. |
+
+In the QEMU window, **⌘F** toggles fullscreen; **Control–Option–G** releases the mouse.
+Close QEMU before updating the disk image it is using.
+
+At the TryonOS prompt:
+
+```text
+help
+help leap
+leap
+pinball
+texty hello.c
+tcc /home/examples/hello.c
+basic /home/examples/test1.bas
+chat -list
+```
+
+`help` lists the programs actually installed in your build. `help <name>` or `man <name>`
+opens a program's manual. Most games use arrows or WASD, Space, **P** to pause, **M** for
+sound, and **Q** or **Esc** to quit; each game's manual has the exact controls.
+
+### Boot a real PC
+
+Use a FAT32 USB stick and copy the build onto its mounted volume:
+
+```sh
+make usb USB=/Volumes/TRYONOS
+```
+
+Eject it, plug it into the PC, and choose it from the firmware's boot menu. The EFI
+executables are unsigned, so Secure Boot must permit them. For a legacy BIOS machine,
+the additional `make usb-bios DISK=/dev/diskN` step installs boot sectors; check the
+device carefully, since that command writes to the selected disk.
+
+The optional ThinkPad/NVIDIA build is:
+
+```sh
+make usb PROFILE=thinkpad USB=/Volumes/TRYONOS
+```
+
+This enables `gpu` and, when NASM is available, `gpuchat`. Fetch their llm.asm sources
+and NVIDIA firmware first. The GPU work targets Ampere/RTX 30 hardware and has been
+developed around a ThinkPad X1 Extreme Gen 5 with an RTX 3050 Ti. It is not a general
+NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.txt).
+
+## The programs
+
+### Make things, read things, talk to the machine
+
+| Program | What it does |
+| --- | --- |
+| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C or BASIC files. |
+| [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
+| [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features; loads text, C64 PRG, and tokenized GW-BASIC files. |
+| [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools. Requires model files. |
+| [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels. Optional hardware build and downloads. |
+| [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, and “on this day.” |
+| [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
+| [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |
+
+### The arcade
+
+| Game | What you're playing |
+| --- | --- |
+| [`aliens`](man/aliens.txt) | Shoot the marching invaders before they land. |
+| [`blocks`](man/blocks.txt) | Rotate falling shapes and clear complete lines. |
+| [`bricks`](man/bricks.txt) | Paddle, ball, and a wall waiting to be smashed. |
+| [`defend`](man/defend.txt) | Intercept falling missiles and protect your cities. |
+| [`flow`](man/flow.txt) | Lay a path of pipes through a garden before the water arrives. |
+| [`lander`](man/lander.txt) | Manage throttle, angle, and fuel for a gentle landing. |
+| [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
+| [`pinball`](man/pinball.txt) | Flippers, bumpers, drop targets, a saucer, and multiball. |
+| [`play`](man/play.txt) | A keyboard playground for little kids. Type `bye` to leave. |
+| [`rocks`](man/rocks.txt) | Fly, thrust, shoot, and break drifting rocks into smaller problems. |
+| [`snake`](man/snake.txt) | Eat, grow, and try not to become your own worst enemy. |
+| [`tanks`](man/tanks.txt) | Artillery duels with angle, power, and wind; computer or two-player. |
+| [`tennis`](man/tennis.txt) | A paddle duel against the computer, first to seven. |
+| [`tread`](man/tread.txt) | Drive and fight in a 3D wireframe tank battlefield. |
+
+### Files and the shell
+
+| Command | What it does |
+| --- | --- |
+| [`help`](man/help.txt), `man` | List commands or read a manual. Built into the shell. |
+| [`cd`](man/cd.txt) | Change directory; `cd ~` returns home. Built into the shell. |
+| [`ls`](man/ls.txt) | List files; `-l` includes sizes. |
+| [`cat`](man/cat.txt) | Print a file. |
+| [`more`](man/more.txt) | Read a file or piped text one screen at a time. |
+| [`head`](man/head.txt) | Show the first lines of a file. |
+| [`tail`](man/tail.txt) | Show the last lines of a file. |
+| [`grep`](man/grep.txt) | Find matching lines, with case, numbering, inversion, and count options. |
+| [`hexdump`](man/hexdump.txt) | Inspect a file's bytes in hexadecimal. |
+| [`cp`](man/cp.txt) | Copy a file. |
+| [`mv`](man/mv.txt) | Move or rename a file or folder. |
+| [`del`](man/del.txt) | Delete a file or empty directory. |
+| [`mkdir`](man/mkdir.txt) | Create a directory. |
+| [`df`](man/df.txt) | Show used and free space on the boot drive. |
+| [`clear`](man/clear.txt) | Clear the console. |
+| [`date`](man/date.txt) | Show the date and time. |
+
+Familiar aliases work too: `rm`, `dir`, `edit`, `cls`, `less`, `type`, `rename`, `ren`,
+and `calendar`. Use pipes and redirection to put the pieces together:
+
+```text
+help | more
+ls -l > files.txt
+cat files.txt | grep .c
+```
+
+### Hardware and system tools
+
+| Program | What it does |
+| --- | --- |
+| [`sysinfo`](man/sysinfo.txt) | CPU, memory, firmware, display, and boot-drive information. |
+| [`mem`](man/mem.txt) | Available RAM; `-v` shows the firmware memory map. |
+| [`screen`](man/screen.txt) | Choose shell and game resolutions, or test the display. |
+| [`keytest`](man/keytest.txt) | Highlight held keys and show press/release events for PS/2, USB, or firmware input. |
+| [`turbo`](man/turbo.txt) | Request higher CPU performance on supported hardware. |
+| [`gpu`](man/gpu.txt) | Inspect graphics hardware, save a VBIOS, and exercise NVIDIA GPU startup. Optional build. |
+| [`reboot`](man/reboot.txt) | Restart the computer. |
+| [`off`](man/off.txt) | Power off. |
+
+`help credits` shows the project's [credits and included license notices](man/credits.txt).
+
+## Under the hood
+
+TryonOS currently runs its programs one at a time in the firmware environment. On UEFI
+machines it uses boot services for files, memory, and devices. On BIOS machines, its
+bridge supplies the subset of those interfaces that the programs need. EFI applications
+share a small runtime for console output, graphics, sound, files, timing, and input.
+
+| Path | What's there |
+| --- | --- |
+| [`src/os.c`](src/os.c) | Shell, command editing, completion, and help. |
+| [`src/lib.c`](src/lib.c), [`src/lib.h`](src/lib.h) | Shared runtime and firmware interfaces. |
+| [`src/con.c`](src/con.c) | Fast pixel-backed text console and the original T-through-O boot logo. |
+| [`src/gfx.c`](src/gfx.c), [`src/gfx.h`](src/gfx.h) | Shared drawing and game helpers. |
+| [`src/keys.c`](src/keys.c) | Scoped direct keyboard input, held state, events, and firmware handoff. |
+| [`src/bin/`](src/bin/) | Standalone programs, including `apps/`, `games/`, and `system/`. |
+| [`src/bios/`](src/bios/) | Legacy boot code and the BIOS-to-UEFI-style bridge. |
+| [`src/drivers/`](src/drivers/) | BIOS, FAT32, console, PC hardware, and optional NVIDIA support. |
+| [`src/tcc/`](src/tcc/) | TinyCC integration, C library, headers, and program startup. |
+| [`third_party/llm.asm/`](third_party/llm.asm/) | Documentation/license for the GPU assembly fetched from upstream. |
+| [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
+| [`man/`](man/) | The manuals shown by `help`. |
+| [`examples/`](examples/) | C and BASIC programs to try and modify. |
+| [`tests/`](tests/) | Host tests, QEMU automation, and regression checks. |
+
+Host-side tools live in [`tools/`](tools/): `fetch.sh` downloads pinned dependencies;
+`diary.py` exports diary vaults; `gguf_info.py` inspects model files; `bible_convert.py`
+converts Bible texts; `vbios_info.py` inspects saved VBIOS data; `nvidia_boot.py` packages
+the GPU boot components; and `usb_bios.sh` installs the legacy boot code.
+
+### Checks you can run
+
+```sh
+make keys-test                 # keyboard parsing, state, repeat, and cleanup
+make crypto-test               # cryptographic checks against reference vectors/tools
+python3 tests/keys_qemu.py      # PS/2 and USB events, then restored shell input
+
+make keys-graphics-build
+python3 tests/keys_qemu.py auto --game  # movement, a real jump, release, and shell handoff
+```
+
+The QEMU keyboard tests use disposable disk directories under `build/`, not your normal
+`build/usb.img`. Cryptographic reference tests require their host tools, including OpenSSL;
+see [`tests/crypto_test.py`](tests/crypto_test.py). `make host` builds the CPU chat program
+as a native host executable for faster development outside QEMU.
+
+## Test machines
+
+| Machine | What we've tested |
+| --- | --- |
+| **Lenovo ThinkPad X1 Extreme Gen 5 — NVIDIA GeForce RTX 3050 Ti** | Physical hardware development machine. NVIDIA GPU startup, a test compute kernel, and Qwen3 0.6B chat have passed on this laptop. Direct keyboard press/release handling still needs its physical keyboard checks. |
+| **QEMU x86 PC — OVMF (UEFI)** | Development and game testing, including PS/2 and USB keyboard press/release events, movement and jumping, and clean keyboard handoff back to the shell. |
+| **QEMU x86 PC — SeaBIOS (legacy BIOS)** | Legacy boot path. |
+
+The Core 2 PC and Compaq Armada are planned hardware targets; physical boot testing is
+still pending. A successful test on one machine does not imply every feature works on it.
+
+## What's experimental
+
+This is a growing hobby OS. Programs run with full machine access: a bad pointer can
+crash the system. BASIC compatibility is a useful subset, not complete PC or C64 emulation.
+Sound currently uses the PC speaker, which many modern laptops cannot play through their
+built-in speakers. NVIDIA support is hardware-specific, and direct keyboard input still
+needs broader physical-machine testing.
+
+The diary's cryptography has reference tests, but that is not an independent security
+audit. Keep backups of anything you care about. Development and disk-image tooling are
+currently tailored to macOS; other host platforms need build-workflow changes.
+
+## Credits and licensing
+
+- **TryonOS:** Jordan Tryon, [MIT](LICENSE).
+- **llm.asm:** Alexey Fateev (alesha-pro), [MIT](third_party/llm.asm/LICENSE). Both an inspiration
+  and a source of adapted GPU driver code and inference kernels.
+- **TinyCC:** Fabrice Bellard and contributors, [LGPL 2.1](third_party/tinycc/COPYING).
+  Downloaded separately and built with the integration in `src/tcc/`.
+- **Qwen models:** the Qwen team at Alibaba Cloud. Downloaded separately; model licenses
+  apply to the selected weights.
+- **Optional texts, classic BASIC programs, and NVIDIA firmware:** fetched separately
+  from the sources listed in [`tools/fetch.sh`](tools/fetch.sh), under their respective terms.
+
+Build output, disk images, model weights, NVIDIA firmware, hardware dumps, downloaded
+third-party source trees, local build settings, and personal TODO notes are excluded from
+Git. This repository contains the source and instructions to build TryonOS; it does not
+bundle those external assets.
+
+---
+
+<p align="center"><strong>A prompt. A compiler. A penguin. A whole computer to figure out.</strong></p>

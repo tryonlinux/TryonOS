@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="340" viewBox="0 0 960 340" role="img" aria-labelledby="title desc">
+  <title id="title">TryonOS</title>
+  <desc id="desc">The blue TryonOS boot logo: a T whose stem runs through an O. Built from the metal up.</desc>
+  <!-- Geometry and color from con_logo in src/con.c. -->
+  <rect width="960" height="340" rx="16" fill="#090d14"/>
+  <g transform="translate(480 38) scale(1.5)" fill="#68aaff">
+    <circle cx="0" cy="53" r="26.5" fill="none" stroke="#68aaff" stroke-width="11"/>
+    <path d="M-32 0H32V11H7V94H-7V11H-32Z"/>
+  </g>
+  <text x="480" y="247" text-anchor="middle" fill="#68aaff" font-family="Menlo,Consolas,monospace" font-size="48" font-weight="700" letter-spacing="3">TryonOS</text>
+  <text x="480" y="289" text-anchor="middle" fill="#b5c2d6" font-family="Menlo,Consolas,monospace" font-size="16" letter-spacing="2">BUILT FROM THE METAL UP.</text>
+</svg>

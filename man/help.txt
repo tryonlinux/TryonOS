@@ -1,0 +1,32 @@
+HELP                        TryonOS manual                        HELP
+
+NAME
+    help, man - list commands, or show the manual for one
+
+SYNOPSIS
+    help
+    help <command>
+    man <command>
+
+DESCRIPTION
+    With no command, help lists everything you can type: the two
+    commands built into the shell (cd and help) and every program
+    in /bin on the USB stick, with a one-line description
+    that each program carries inside its own .EFI file.
+
+    With a command, help shows its manual page, one screen at a time:
+
+        Space       next page
+        Enter       one more line
+        q or Esc    stop reading
+
+MANUAL PAGES
+    Manual pages are plain text files in /man, named after the
+    command: /man/ls.txt is the page for ls. To write a page for your
+    own program, or fix one, edit it right here:
+
+        cd /man
+        texty mything.txt
+
+SEE ALSO
+    Every command has a page: try "help ls" or "help basic".

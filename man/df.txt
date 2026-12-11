@@ -1,0 +1,8 @@
+DF - how full the USB stick is
+
+  df
+
+Shows the stick's size, how much is used and how much is free, with a
+bar (red when it is over 90% full).
+
+See also: mem, sysinfo

@@ -1,0 +1,18 @@
+MKDIR                       TryonOS manual                       MKDIR
+
+NAME
+    mkdir - make a directory
+
+SYNOPSIS
+    mkdir <dir>
+
+DESCRIPTION
+    Makes a new, empty directory inside the current one. Names can't
+    contain / \ : * ? " < > or |.
+
+EXAMPLES
+    mkdir notes
+    cd notes
+
+SEE ALSO
+    cd, del

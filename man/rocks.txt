@@ -1,0 +1,20 @@
+ROCKS - shoot the drifting rocks to pieces
+
+  rocks
+
+Your ship floats in a field of rocks. Shoot them: a big rock breaks into
+two middle ones, a middle one into two small ones, and small ones vanish.
+Small rocks score the most (big 20, middle 50, small 100). Anything that
+leaves one side of the screen comes back on the other. Clear the screen
+and more rocks come. An extra ship every 10,000 points.
+
+  left/right or A/D   turn
+  up or W             thrust (you keep drifting: there is no air!)
+  Space               fire
+  down or S           jump to a random place, if you are about to be hit
+  p                   pause
+  q or Esc            quit
+
+After you lose a ship the new one blinks for a moment: it can't be hit
+yet. rocks draws in pixels with UEFI's graphics; the others use text.
+The best score is kept in /home/.rocks.

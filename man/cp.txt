@@ -1,0 +1,10 @@
+CP - copy a file
+
+  cp notes.txt notes-old.txt      a copy with a new name
+  cp notes.txt backup             a copy inside the folder backup
+  cp ../games/snake.bas .         a copy here (. is this folder)
+
+An existing file with the new name is replaced. cp copies files, not
+folders. Names with spaces go in quotes: cp "my notes.txt" old.txt
+
+See also: mv, del

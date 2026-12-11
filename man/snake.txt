@@ -1,0 +1,12 @@
+SNAKE - the snake game
+
+  snake
+
+Steer the snake with the arrow keys (or W A S D) and eat the red food.
+Each bite makes you longer, scores 10 and speeds you up a little. Don't
+hit the walls or yourself.
+
+  p          pause
+  q or Esc   quit
+
+The best score is kept in /home/.snake (ls hides names starting with a dot).

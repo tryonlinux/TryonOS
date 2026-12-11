@@ -1,0 +1,15 @@
+BRICKS - smash the bricks
+
+  bricks
+
+Bounce the ball off your paddle to smash the rows of bricks. Higher rows
+are worth more. Where the ball lands on the paddle sets where it goes:
+the ends send it off at an angle. Clear the wall and a faster one comes.
+You have 3 balls.
+
+  left/right or A/D   move the paddle (hold to keep moving)
+  Space               launch the ball
+  p                   pause
+  q or Esc            quit
+
+The best score is kept in /home/.bricks.

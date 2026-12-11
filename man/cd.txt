@@ -1,0 +1,36 @@
+CD                          TryonOS manual                          CD
+
+NAME
+    cd - change the current directory
+
+SYNOPSIS
+    cd <dir>
+    cd ..
+    cd /
+    cd
+
+DESCRIPTION
+    Moves you into another directory. The prompt shows where you are.
+    cd is built into the shell, because a program can't change the
+    shell's own current directory (the same reason it is built into
+    shells on Linux).
+
+    The USB stick looks like this:
+
+        /bin     programs (ls, texty, basic ...)
+        /man     these manual pages
+        /home    your files; you start here
+        /EFI     what makes the stick boot (protected: it can't be changed)
+
+    cd <dir>    go into <dir>, which must be inside the current one
+    cd ..       go up one level
+    cd /        go to the top of the stick
+    cd          go home to /home (so does "cd ~")
+
+EXAMPLES
+    mkdir notes
+    cd notes
+    cd ..
+
+SEE ALSO
+    ls, mkdir

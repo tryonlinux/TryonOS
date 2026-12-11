@@ -1,0 +1,37 @@
+TEXTY                       TryonOS manual                       TEXTY
+
+NAME
+    texty - edit a text file
+
+SYNOPSIS
+    texty <file>
+
+DESCRIPTION
+    A small full-screen text editor. If <file> doesn't exist
+    yet, it is created when you save. Files up to 512 KB can be edited.
+    Windows line endings (CRLF) are read fine and saved as plain LF.
+
+    edit is another name for texty.
+
+KEYS
+    Arrows, Home, End     move around
+    PgUp, PgDn            move a screen at a time
+    Backspace, Del        delete characters
+    Tab                   insert 4 spaces
+    Ctrl+S  (or F2)       save
+    Ctrl+X  (or F10, Esc) exit; asks first if there are unsaved changes
+    Ctrl+K                cut the current line
+    Ctrl+U                paste the last cut line
+    F5                    save, then run it: a .c file with tcc, a .bas
+                          file with BASIC (a key brings you back)
+
+    If your keyboard or emulator catches a Ctrl key before TryonOS sees
+    it, use F2 to save and F10 to exit.
+
+EXAMPLES
+    texty todo.txt
+    texty game.bas
+    texty hello.c         then F5 to run it
+
+SEE ALSO
+    cat, basic, tcc

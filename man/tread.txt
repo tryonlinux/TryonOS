@@ -1,0 +1,30 @@
+TREAD - a tank battle in 3D wireframe
+
+  tread
+
+Night on a violet plain under a ringed planet. Enemy crawler tanks hunt you
+and fire shells you can see coming; dodge them, or hide behind the crystal
+spires, obelisks and low walls. Later, drones fly in over everything, and
+rolling seekers come straight at you to ram.
+
+  up, W         faster (press again for more; it keeps that speed)
+  down, S       slower, then backwards
+  X             stop
+  left, A       turn left (hold to keep turning)
+  right, D      turn right
+  Space         fire (one shell in the air at a time)
+  p             pause
+  m             sound on/off
+  q or Esc      quit
+
+The radar at the top shows enemies around you (you're the arrow, facing
+up). A message says when one is behind you, to the side, or in range, and
+the sight turns bright when the shell path reaches an enemy's current
+position within range, without an obstacle in the way. Moving targets may
+still need a lead. Tap left/right for fine aim; hold to turn faster with
+direct keyboard input. Releasing stops the turn immediately. Firmware
+keyboard fallback uses small steps per key press/repeat.
+
+  crawler tank  1000      drone  2500      seeker  2000
+
+3 tanks; another every 25000 points. The best score is kept in /home/.tread.
