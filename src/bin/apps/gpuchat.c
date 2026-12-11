@@ -31,7 +31,7 @@ enum { fake = 1 };
 enum { fake = 0 };
 #endif
 static u64 fake_vram;                           // video memory the fake GPU handed out
-SYSV u64 sys_mmap_anon(u64 size);
+SYSV u64 sys_mmap_anon_c(u64 size);
 
 // ---------------------------------------------------------------- the log
 // What the driver says goes to /home/gpu-log.txt (saved after every line, so it survives a
@@ -61,7 +61,7 @@ void nv_val(const char *label, u64 v) {
 enum { ALLOC_SYSMEM = 1, ALLOC_CPU = 2 };
 __attribute__((aligned(64))) u8 g_gpu[208];     // its GPU state; it reads the SM version (+196)
 
-SYSV i64 gpu_init(u32 index) {
+SYSV i64 gpu_init_c(u32 index) {
     (void)index;
     *(u32 *)(g_gpu + 192) = 0xc7c0;             // compute class: Ampere
     *(u32 *)(g_gpu + 196) = 0x86;               // GPU programs for SM 8.6
@@ -69,59 +69,91 @@ SYSV i64 gpu_init(u32 index) {
 }
 // Memory: ours (the same address for CPU and GPU), or video memory, which the CPU can't
 // reach here (no BAR1 window): llm.asm then uploads through the copy engine instead.
-SYSV u64 gpu_alloc(u64 size, u64 flags) {
+SYSV u64 gpu_alloc_c(u64 size, u64 flags) {
     if (fake && !(flags & ALLOC_SYSMEM)) {
         if (flags & ALLOC_CPU) return 0;
         fake_vram += (size + 0x1fffff) & ~0x1fffffull;
     }
-    if (fake) return sys_mmap_anon(size);
+    if (fake) return sys_mmap_anon_c(size);
     if (flags & ALLOC_SYSMEM) return (u64)nv_sys_alloc(size);
     if (flags & ALLOC_CPU) return 0;
     return nv_vram_alloc(size);
 }
-SYSV void gpu_submit_compute(u64 va, u64 n) { if (!fake) nv_submit(va, (u32)n); }
-SYSV void gpu_submit_copy(u64 va, u64 n) { if (!fake) nv_submit(va, (u32)n); }
-SYSV void gpu_wait_u64(volatile u64 *p, u64 want) {
+SYSV void gpu_submit_compute_c(u64 va, u64 n) { if (!fake) nv_submit(va, (u32)n); }
+SYSV void gpu_submit_copy_c(u64 va, u64 n) { if (!fake) nv_submit(va, (u32)n); }
+SYSV void gpu_wait_u64_c(volatile u64 *p, u64 want) {
     if (fake) return;
     u64 t0 = time_us();
     int said = 0;
     for (u64 i = 0; *p < want; i++) {
         __asm__ volatile("pause");
-        if (!said && !(i & 0xfffff) && time_us() - t0 > 20000000) {
-            nv_say("the GPU hasn't finished after 20 seconds (still waiting; power off to give up)");
-            nv_val("  how far it read (GPGET)", nv_gpget());
-            said = 1;
+        if (said < 2 && !(i & 0xfffff) && time_us() - t0 > (said ? 60000000u : 20000000u)) {
+            nv_say(said ? "still not finished after 60 seconds" : "the GPU hasn't finished after 20 seconds (still waiting; power off to give up)");
+            nv_val("  waiting for semaphore value", want);
+            nv_val("  it holds", *p);
+            nv_val("  at", (u64)p);
+            nv_report_stuck();
+            said++;
         }
     }
 }
-SYSV void gpu_dma_copy(u64 dst, u64 src, u64 size) {
+SYSV void gpu_dma_copy_c(u64 dst, u64 src, u64 size) {
     if (fake) { memcpy((void *)dst, (void *)src, size); return; }
     if (!nv_copy(dst, src, size)) nv_val("  copying bytes", size);
 }
-SYSV void gpu_fill_qmd_base(u32 *qmd, u64 prog, u64 size, u64 cbuf0, u32 regs, u32 shmem) {
+SYSV void gpu_fill_qmd_base_c(u32 *qmd, u64 prog, u64 size, u64 cbuf0, u32 regs, u32 shmem) {
     nv_fill_qmd(qmd, prog, (u32)size, cbuf0, (u8 *)cbuf0, regs, shmem);
 }
-SYSV void sys_write_str(const char *s) { nv_say(s); }
-SYSV void sys_print_hex64(u64 v) { nv_val("llm.asm", v); }
+SYSV void sys_write_str_c(const char *s) { nv_say(s); }
+SYSV void sys_print_hex64_c(u64 v) { nv_val("llm.asm", v); }
 
 // ---------------------------------------------------------------- for llm.asm: Linux calls
 // It opens, measures and maps the model file: here it's already in memory (chat.c's file).
-SYSV i64 sys_openat_ro(const char *path) { (void)path; return 3; }
-SYSV i64 sys_close(i64 fd) { (void)fd; return 0; }
+SYSV i64 sys_openat_ro_c(const char *path) { (void)path; return 3; }
+SYSV i64 sys_close_c(i64 fd) { (void)fd; return 0; }
 static const u8 *gpu_file;                     // the model file as llm.asm sees it (see gpu_start)
 static u64 gpu_file_size;
-SYSV i64 sys_fstat(i64 fd, u8 *st) { (void)fd; *(u64 *)(st + 48) = gpu_file_size; return 0; }
-SYSV u64 sys_mmap_file(u64 size, i64 fd) { (void)size; (void)fd; return (u64)gpu_file; }
-SYSV u64 sys_mmap_anon(u64 size) {                // zeroed memory (freed when gpuchat ends)
+SYSV i64 sys_fstat_c(i64 fd, u8 *st) { (void)fd; *(u64 *)(st + 48) = gpu_file_size; return 0; }
+SYSV u64 sys_mmap_file_c(u64 size, i64 fd) { (void)size; (void)fd; return (u64)gpu_file; }
+SYSV u64 sys_mmap_anon_c(u64 size) {                // zeroed memory (freed when gpuchat ends)
     u8 *a = alloc_big(size);
     if (!a) return (u64)-12;
     memset(a, 0, (size + 4095) & ~4095ull);
     return (u64)a;
 }
-SYSV i64 sys_munmap(u64 a, u64 size) { (void)size; free_big((void *)a); return 0; }
-SYSV int gg_tokenizer_init(void) { return 0; }   // chat.c has its own tokenizer
-SYSV int str_eq(void) { return 0; }             // for llm.asm's command line: not used
-SYSV int parse_f32(void) { return 0; }
+SYSV i64 sys_munmap_c(u64 a, u64 size) { (void)size; free_big((void *)a); return 0; }
+SYSV int gg_tokenizer_init_c(void) { return 0; }   // chat.c has its own tokenizer
+SYSV int str_eq_c(void) { return 0; }             // for llm.asm's command line: not used
+SYSV int parse_f32_c(void) { return 0; }
+
+// llm.asm was written for its own GPU driver and for Linux system calls, which change no
+// register but rax, and it relies on that: it keeps values in r8-r11 across these calls
+// (e.g. the semaphore's address in r9 across gpu_submit_compute). C functions may change
+// those registers, so llm.asm calls each one through this: save every register it might
+// rely on (and xmm0-15), call the C version (name_c), restore, return with rax as it left.
+// (Found 2026-12-10: after nv_submit changed, r9 came back as 0x144 and gpuchat waited on
+// address 0x144 forever.)
+#define KEEP_REGS(name) __asm__(".text\n.globl " #name "\n" #name ":\n"                       \
+    "push %rcx\npush %rdx\npush %rsi\npush %rdi\npush %r8\npush %r9\npush %r10\npush %r11\n" \
+    "push %rbp\nmov %rsp, %rbp\nand $-16, %rsp\nsub $256, %rsp\n"                          \
+    "movdqa %xmm0, 0(%rsp)\nmovdqa %xmm1, 16(%rsp)\nmovdqa %xmm2, 32(%rsp)\nmovdqa %xmm3, 48(%rsp)\n"         \
+    "movdqa %xmm4, 64(%rsp)\nmovdqa %xmm5, 80(%rsp)\nmovdqa %xmm6, 96(%rsp)\nmovdqa %xmm7, 112(%rsp)\n"       \
+    "movdqa %xmm8, 128(%rsp)\nmovdqa %xmm9, 144(%rsp)\nmovdqa %xmm10, 160(%rsp)\nmovdqa %xmm11, 176(%rsp)\n"  \
+    "movdqa %xmm12, 192(%rsp)\nmovdqa %xmm13, 208(%rsp)\nmovdqa %xmm14, 224(%rsp)\nmovdqa %xmm15, 240(%rsp)\n" \
+    "call " #name "_c\n"                                                                      \
+    "movdqa 0(%rsp), %xmm0\nmovdqa 16(%rsp), %xmm1\nmovdqa 32(%rsp), %xmm2\nmovdqa 48(%rsp), %xmm3\n"         \
+    "movdqa 64(%rsp), %xmm4\nmovdqa 80(%rsp), %xmm5\nmovdqa 96(%rsp), %xmm6\nmovdqa 112(%rsp), %xmm7\n"       \
+    "movdqa 128(%rsp), %xmm8\nmovdqa 144(%rsp), %xmm9\nmovdqa 160(%rsp), %xmm10\nmovdqa 176(%rsp), %xmm11\n"  \
+    "movdqa 192(%rsp), %xmm12\nmovdqa 208(%rsp), %xmm13\nmovdqa 224(%rsp), %xmm14\nmovdqa 240(%rsp), %xmm15\n" \
+    "mov %rbp, %rsp\npop %rbp\n"                                                              \
+    "pop %r11\npop %r10\npop %r9\npop %r8\npop %rdi\npop %rsi\npop %rdx\npop %rcx\nret\n");
+KEEP_REGS(gpu_init) KEEP_REGS(gpu_alloc) KEEP_REGS(gpu_submit_compute) KEEP_REGS(gpu_submit_copy)
+KEEP_REGS(gpu_wait_u64) KEEP_REGS(gpu_dma_copy) KEEP_REGS(gpu_fill_qmd_base) KEEP_REGS(sys_write_str)
+KEEP_REGS(sys_print_hex64) KEEP_REGS(sys_openat_ro) KEEP_REGS(sys_close) KEEP_REGS(sys_fstat)
+KEEP_REGS(sys_mmap_file) KEEP_REGS(sys_mmap_anon) KEEP_REGS(sys_munmap) KEEP_REGS(gg_tokenizer_init)
+KEEP_REGS(str_eq) KEEP_REGS(parse_f32)
+SYSV void gpu_dma_copy(u64 dst, u64 src, u64 size);   // for the C code below
+SYSV u64 sys_mmap_anon(u64 size);
 
 // llm.asm's model code (gpu_model.asm)
 SYSV i64 gpu_model_init(const char *path, u64 max_seq, u32 gpu);

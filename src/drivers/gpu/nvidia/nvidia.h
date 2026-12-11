@@ -107,6 +107,7 @@ u8 *nv_sys_alloc(u64 size);                     // our memory, the same address 
 int nv_copy(u64 dst, u64 src, u64 size);        // by the copy engine, waiting for it
 void nv_submit(u64 va, u32 n);                  // run n words of pushbuffer at GPU address va
 u32 nv_gpget(void);                             // how far the GPU has read the channel's ring
+void nv_report_stuck(void);                     // log where the GPU stopped, and the firmware's messages
 // A launch description (QMD v3) for a GPU program at prog (size bytes), with its constants
 // (cbuf0) at GPU address cbuf, which the CPU writes at cbuf_cpu; regs registers per thread.
 void nv_fill_qmd(u32 *d, u64 prog, u32 size, u64 cbuf, u8 *cbuf_cpu, u32 regs, u32 shmem);

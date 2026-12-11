@@ -208,6 +208,34 @@ void nv_submit(u64 va, u32 n) {
 }
 u32 nv_gpget(void) { return *(volatile u32 *)(userd.p + USERD_GPGET); }
 
+// The GPU seems stuck: log how far it got, and every message the firmware has sent since
+// (a memory fault or channel error arrives as one, with the faulting address in its body).
+void nv_report_stuck(void) {
+    nv_val("  how far it read (GPGET)", nv_gpget());
+    nv_val("  how far we wrote (PUT)", put % GPFIFO_ENTRIES);
+    nv_val("  last semaphore number we asked for", sem_seq);
+    if (!q) { nv_say("  (no firmware queue to read)"); return; }
+    int n = 0;
+    for (u32 fn; n < 16 && (fn = nv_rpc_receive(q)); n++) {
+        nv_val("  message from the firmware", fn);
+        u32 len = *(u32 *)(q->msg + 16 + 8);                    // the whole message's length
+        u32 *body = (u32 *)(q->msg + 48);
+        u32 words = len > 32 ? (len - 32) / 4 : 0;
+        if (words > 48) words = 48;
+        for (u32 i = 0; i < words; i += 4) {
+            char line[80], *p = line;
+            for (u32 k = i; k < i + 4 && k < words; k++) {
+                for (int s = 28; s >= 0; s -= 4) *p++ = "0123456789abcdef"[body[k] >> s & 15];
+                *p++ = ' ';
+            }
+            *p = 0;
+            nv_say(line);
+        }
+        if (fn == EV_LOAD_EXEC_HS) nv_gsp_event(nv, q->msg + 16 + 32);
+    }
+    if (!n) nv_say("  no messages from the firmware");
+}
+
 // Adds "write the next number to our semaphore" to a pushbuffer; returns the number.
 static u64 release(u32 *w, u32 *n) {
     u64 va = VA_PB + 0x8000, v = ++sem_seq;
