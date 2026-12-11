@@ -530,6 +530,9 @@ static int run(const char *name, const char *a, const char *input, UINTN input_l
     u32 mark = big_mark();
     BS->StartImage(child, 0, 0);
     big_release(mark);                      // the big memory it didn't free
+#ifdef HDA
+    { void hda_quiet(void); hda_quiet(); }  // a note it left playing (src/drivers/sound/hda)
+#endif
     if (capture) capture_end();
     con_attr(0x07);
     con_cursor(1);
@@ -1230,7 +1233,14 @@ int sound_muted;
 static const short *tune_at;                // the note playing now, or 0
 static u64 note_end;
 
+#ifdef HDA
+// Real sound hardware (Intel HD Audio: laptops' speakers and headphones), when built with HDA=1
+#include "drivers/sound/hda/hda.c"
+#endif
 static void tone(int hz) {
+#ifdef HDA
+    if (hda_tone(sound_muted ? 0 : hz)) return;
+#endif
     if (hz <= 0 || sound_muted) { outb(0x61, inb(0x61) & ~3); return; }
     u32 count = 1193182 / (u32)hz;
     outb(0x43, 0xb6);                       // channel 2, low byte then high byte, square wave

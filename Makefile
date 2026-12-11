@@ -17,7 +17,7 @@ CFLAGS  := --target=x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red
 # TEST=-DLANDER_TEST (with make -B) builds a program's test setup, for trying it in QEMU.
 TEST    ?=
 LDFLAGS := -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_application
-LIB     := src/keys.c src/lib.c src/lib.h src/efi.h src/math.c src/gfx.c src/gfx.h src/bin/games/game.h src/bin/games/pip.h
+LIB     := src/drivers/sound/hda/hda.c src/keys.c src/lib.c src/lib.h src/efi.h src/math.c src/gfx.c src/gfx.h src/bin/games/game.h src/bin/games/pip.h
 
 OS    := build/EFI/BOOT/BOOTX64.EFI
 # Programs: src/bin/x.c is /bin/x.efi on the stick, src/bin/games/x.c is /bin/games/x.efi, and
@@ -29,6 +29,8 @@ PROGS := $(patsubst src/bin/%.c,build/bin/%.efi,$(wildcard src/bin/*.c src/bin/*
 # (git-ignored), e.g. PROFILE := thinkpad, or give it each time: make usb PROFILE=thinkpad
 #   NVIDIA=1   src/drivers/gpu/nvidia: the gpu and gpuchat programs (RTX 30 GPUs; needs nasm,
 #              and NVIDIA's firmware from make fetch on the stick)
+#   HDA=1      src/drivers/sound/hda: game sound through Intel HD Audio (speakers, headphones)
+#              instead of the PC speaker. Switching it needs a rebuild: make -B
 # tcc, the C compiler (src/tcc), if make fetch has downloaded TinyCC's source
 TINYCC   := third_party/tinycc
 TCC      := $(if $(wildcard $(TINYCC)/libtcc.c),build/bin/tcc/tcc.efi)
@@ -37,8 +39,13 @@ TCC      := $(if $(wildcard $(TINYCC)/libtcc.c),build/bin/tcc/tcc.efi)
 PROFILE ?= pc
 ifeq ($(PROFILE),thinkpad)
 NVIDIA ?= 1
+HDA ?= 1
 endif
 NVIDIA ?= 0
+HDA ?= 0
+ifeq ($(HDA),1)
+CFLAGS += -DHDA
+endif
 ifneq ($(NVIDIA),1)
 PROGS := $(filter-out build/bin/system/gpu.efi build/bin/apps/gpuchat.efi,$(PROGS))
 endif
