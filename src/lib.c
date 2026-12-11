@@ -1268,6 +1268,9 @@ void sound_play(const short *tune) {
     tone(tune[0]);
     note_end = time_us() + (u64)tune[1] * 1000;
 }
+int sound_stream(const short *lr, int frames) { return service() ? service()->stream(lr, frames) : -1; }
+int sound_stream_waiting(void) { return service() ? service()->stream_waiting() : -1; }
+void sound_stream_clear(void) { if (service()) service()->stream_clear(); }
 int sound_volume(int level) {
     SOUND_SERVICE *s = service();
     if (!s) return -1;

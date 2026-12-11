@@ -1,0 +1,15 @@
+LISTEN - play a .wav file
+
+  listen sermon.wav
+
+  Space or p   pause / play
+  left/right   back / ahead 10 seconds
+  PgUp/PgDn    back / ahead 1 minute
+  up/down      louder / quieter (the same as the volume command)
+  q or Esc     quit
+
+Any .wav plays: mono or stereo, 8 to 32-bit, any sample rate.
+It needs TryonOS's sound driver (HD Audio, in the ThinkPad build); the PC
+speaker can only beep.
+
+See also: volume, whisper

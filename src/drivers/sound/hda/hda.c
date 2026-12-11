@@ -46,7 +46,12 @@ static struct {
     i16 *ring;                                  // the sound, where the CPU sees it
     u32 wpos, serial;                           // the next frame to write
     VOICE v[VOICES];
+    volatile u32 srd, swr;                      // the stream: next frame to play, next to fill
 } H = { .ok = -1, .volume = 5 };
+// The stream: recorded sound a program hands over (48 kHz 16-bit stereo), 2 s of it waiting
+// at most, mixed in with the tunes
+#define STREAM_FRAMES 96000
+static i16 stream_buf[STREAM_FRAMES * 2];
 static const short loud[11] = { 0, 710, 1000, 1420, 2000, 2830, 4000, 5660, 8000, 11300, 16000 };
 
 #define HR16(o) (*(volatile u16 *)(H.base + (o)))
@@ -174,9 +179,17 @@ static void render(u32 count) {
             if (v->step) { sum += v->phase >> 31 ? -a : a; v->phase += v->step; }
             v->left--;
         }
-        if (sum > 32000) sum = 32000;
-        if (sum < -32000) sum = -32000;
-        H.ring[H.wpos * 2] = H.ring[H.wpos * 2 + 1] = (i16)sum;
+        int l = sum, r = sum;
+        if (H.srd != H.swr) {                                        // the stream, at the volume
+            u32 f = H.srd;
+            l += stream_buf[f * 2] * a / 16000;
+            r += stream_buf[f * 2 + 1] * a / 16000;
+            H.srd = (f + 1) % STREAM_FRAMES;
+        }
+        l = l > 32000 ? 32000 : l < -32000 ? -32000 : l;
+        r = r > 32000 ? 32000 : r < -32000 ? -32000 : r;
+        H.ring[H.wpos * 2] = (i16)l;
+        H.ring[H.wpos * 2 + 1] = (i16)r;
         if ((H.wpos & 15) == 15 || !count)                           // the controller may read memory
             __asm__ volatile("clflush (%0)" :: "r"(&H.ring[(H.wpos & ~15u) * 2]) : "memory");   // without the caches
         H.wpos = (H.wpos + 1) % RING_FRAMES;
@@ -298,6 +311,7 @@ static int svc_play(const short *tune) {
 static void svc_stop(void) {
     UINTN old = BS->RaiseTPL(8);
     for (int k = 0; k < VOICES; k++) H.v[k].on = 0;
+    H.swr = H.srd;                                                   // and the stream
     BS->RestoreTPL(old);
 }
 static int svc_busy(void) {
@@ -306,10 +320,32 @@ static int svc_busy(void) {
 }
 static void svc_set_volume(int level) { H.volume = level < 0 ? 0 : level > 10 ? 10 : level; }
 static int svc_get_volume(void) { return H.volume; }
+// The stream: takes what fits of frames (48 kHz stereo pairs); returns how many it took
+static int svc_stream(const short *lr, int frames) {
+    if (H.ok < 0) H.ok = hda_start();
+    if (!H.ok) return -1;
+    u32 w = H.swr, room = (H.srd + STREAM_FRAMES - w - 1) % STREAM_FRAMES;
+    int n = frames < (int)room ? frames : (int)room;
+    for (int i = 0; i < n; i++) {
+        stream_buf[w * 2] = lr[i * 2];
+        stream_buf[w * 2 + 1] = lr[i * 2 + 1];
+        w = (w + 1) % STREAM_FRAMES;
+    }
+    __asm__ volatile("" ::: "memory");
+    H.swr = w;                                                       // (the timer sees them now)
+    return n;
+}
+static int svc_stream_waiting(void) { return (int)((H.swr + STREAM_FRAMES - H.srd) % STREAM_FRAMES); }
+static void svc_stream_clear(void) {
+    UINTN old = BS->RaiseTPL(8);
+    H.swr = H.srd;
+    BS->RestoreTPL(old);
+}
 
 // At boot: offer the service (the hardware itself starts with the first sound)
 static void sound_service_install(void) {
-    static SOUND_SERVICE s = { SOUND_SERVICE_MAGIC, svc_play, svc_stop, svc_busy, svc_set_volume, svc_get_volume };
+    static SOUND_SERVICE s = { SOUND_SERVICE_MAGIC, svc_play, svc_stop, svc_busy, svc_set_volume, svc_get_volume,
+                               svc_stream, svc_stream_waiting, svc_stream_clear };
     UINTN len;
     char *v = read_file("/home/.volume", &len);
     if (v) {

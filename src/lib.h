@@ -165,7 +165,15 @@ typedef struct {
     int (*busy)(void);                          // 1 while any is playing
     void (*set_volume)(int level);              // 0-10
     int (*get_volume)(void);
+    int (*stream)(const short *lr, int frames); // recorded sound, 48 kHz stereo: how many it took
+    int (*stream_waiting)(void);                // frames handed over and not played yet
+    void (*stream_clear)(void);                 // forget them (pause, skip)
 } SOUND_SERVICE;
+// Recorded sound (a .wav, music) through the service: 48 kHz 16-bit stereo pairs. Returns how
+// many frames it took (it holds 2 s), or -1 with no sound hardware.
+int sound_stream(const short *lr, int frames);
+int sound_stream_waiting(void);                 // -1 with no sound hardware
+void sound_stream_clear(void);
 #define SOUND_SERVICE_MAGIC 0x6563697672657364ull
 static EFI_GUID SOUND_SERVICE_ID = { 0x2f8a6c41, 0x93d7, 0x4b52, { 0xae, 0x10, 0x6d, 0x2c, 0x84, 0xf9, 0x37, 0x5b } };
 

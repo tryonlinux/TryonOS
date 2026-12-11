@@ -1,0 +1,33 @@
+WHISPER - speech to text
+
+  whisper talk.wav                  the words appear as they're heard, saved in talk.txt
+  whisper -m large-v3 talk.wav      choose the model
+  whisper -o notes.txt talk.wav     save somewhere else
+  whisper -l es talk.wav            the language (large-v3 works it out itself)
+  whisper -translate talk.wav       into English (large-v3)
+  whisper -list                     the models in /models
+
+Esc or q stops; the text so far stays in the file. Each line shows where in
+the sound it was said:
+
+  [00:01:06.280 --> 00:01:12.780]  14 you can go there. We're gonna be there a lot today.
+
+Models (bigger: better, and slower), in /models as ggml-NAME.bin:
+  tiny.en     75 MB    fast, makes mistakes
+  base.en    140 MB
+  small.en   465 MB    the default: good for most talks
+  medium.en  1.5 GB
+  large-v3   2.9 GB    the best, every language, slow on a CPU
+The .en ones know only English (and are better at it than their size says).
+
+The .wav can be any kind (16-bit is usual); whisper makes it 16 kHz mono
+itself. An .mp3 has to be turned into a .wav first, on a Mac:
+  afconvert -f WAVE -d LEI16@16000 -c 1 talk.mp3 talk.wav
+
+These are OpenAI's Whisper models (MIT licence), in the files whisper.cpp
+uses, run by TryonOS's own code on every CPU core.
+
+  -gpu    the NVIDIA GPU (not ready yet: runs on the CPU)
+  -debug  show every window's tokens      -f16  round like whisper.cpp (tests)
+
+See also: listen, chat

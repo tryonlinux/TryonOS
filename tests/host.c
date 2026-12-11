@@ -98,6 +98,16 @@ int list_dir_abs(const char *path, char names[][64], int max) {
     closedir(d); return n;
 }
 int is_protected(const char *name) { (void)name; return 0; }
+int split(char *s, char **w, int max) {          // words, cut at spaces (as TryonOS's)
+    int n = 0;
+    while (*s && n < max) {
+        while (*s == ' ') *s++ = 0;
+        if (!*s) break;
+        w[n++] = s;
+        while (*s && *s != ' ') s++;
+    }
+    return n;
+}
 void full_path(const char *name, char *out) { if (name[0] == '/') out[0] = 0; else strcpy(out, cwd); if (*name) { strcat(out, "\\"); strcat(out, name[0] == '/' ? name + 1 : name); } }
 int valid_name(const char *n) { if (!*n) return 0; for (; *n; n++) if (*n == '/' || *n == '\\' || *n == ' ') return 0; return 1; }
 int kind(const char *name) {

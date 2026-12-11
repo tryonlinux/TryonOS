@@ -251,6 +251,13 @@ build/host/chat: src/bin/apps/chat.c src/math.c tests/host.c src/lib.h
 	@ln -sfn ../bin build/hostroot/bin
 	cc -O2 -w -o $@ src/bin/apps/chat.c src/math.c tests/host.c
 
+# whisper the same way: make host-whisper, then build/host/whisper -m tiny.en file.wav
+host-whisper: build/host/whisper
+build/host/whisper: src/bin/apps/whisper.c src/math.c tests/host.c src/lib.h
+	@mkdir -p build/host build/hostroot/home
+	@ln -sfn ../../models build/hostroot/models
+	cc -O2 -w -o $@ src/bin/apps/whisper.c src/math.c tests/host.c
+
 # Downloads what isn't kept in git (TinyCC, llm.asm, the Bibles, NVIDIA's firmware, the models),
 # asking before each one. See tools/fetch.sh.
 fetch:
