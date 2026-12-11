@@ -1,0 +1,50 @@
+GBC - a Game Boy and Game Boy Color
+
+  gbc              pick a game from /home/roms
+  gbc mygame.gb    play that one (.gb or .gbc)
+
+gbc is a whole Game Boy Color in software: its CPU, picture, sound, buttons
+and cartridges. Game Boy games run in green (or grey: see the menu), Color
+games in colour.
+
+The games are yours to bring: put .gb and .gbc files in /home/roms (on the
+Mac, the stick's home/roms folder). TryonOS comes with none.
+
+  arrows               the + pad
+  X or Space           A
+  Z                    B
+  Enter                Start
+  Backspace or Shift   Select
+  Tab (held)           fast forward
+  p                    pause
+  m                    sound on/off
+  Esc                  the menu
+
+The menu (Esc):
+  SPEED        0.5X, 1X (the real Game Boy's speed), 2X, 4X or MAX
+  COLOURS      green or grey, for Game Boy (not Color) games
+  SAVE STATE   remember this exact moment, in a .st file beside the game
+  LOAD STATE   go back to it
+  RESET        start the game again
+  QUIT         leave (Esc again goes back to the game)
+
+Saving: games that save on the cartridge (a battery inside it) save to a
+.sav file beside the game, a moment after the game saves and when you
+leave. Games with a clock in the cartridge (MBC3) keep counting time while
+gbc is off, by the PC's clock.
+
+Speed: gbc runs at the real Game Boy's 59.7 pictures a second, however fast
+the computer is. With sound hardware (the ThinkPad build) the sound keeps
+the time; without it, the clock does, and there is no sound: the PC speaker
+can't play it. At other speeds the sound follows, like a tape played fast
+or slow: higher and quicker at 2X, lower and slower at 0.5X.
+
+Cartridges: no MBC, MBC1, MBC2, MBC3 (with its clock) and MBC5: nearly every
+game. Not yet: the link cable, the Game Boy Camera, rumble, infrared.
+
+Written for TryonOS from the public hardware documentation (Pan Docs,
+gbdev.io); no Nintendo code and no boot ROM. It passes Blargg's cpu_instrs,
+instr_timing and mem_timing and Matt Currie's dmg-acid2 and cgb-acid2 tests
+(make gbc-test on the Mac).
+
+See also: volume

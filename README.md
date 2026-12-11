@@ -33,7 +33,8 @@ booting and the low-level pieces.
 - **Programming on the machine itself.** Edit with `texty`; press F5 to run C or BASIC.
   TinyCC can run C immediately or produce a standalone `.efi` program.
 - **An arcade in the box.** Fifteen games, from text-mode snake and falling blocks to
-  pixel pinball, a marble-chain shooter, a penguin platformer, and a wireframe tank battle.
+  pixel pinball, a marble-chain shooter, a penguin platformer, and a wireframe tank battle,
+  plus `gbc`, a Game Boy and Game Boy Color emulator for your own cartridges.
 - **Local AI.** `chat` runs supported Qwen2/Qwen3 GGUF models on the CPU. `gpuchat` adds
   an experimental NVIDIA Ampere path. The chat tools can work with files, shell commands,
   C, and BASIC, with prompts before commands and file writes.
@@ -170,6 +171,7 @@ NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.tx
 | [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
 | [`marbles`](man/marbles.txt) | Shoot marbles into a chain rolling down a spiral; three of a colour vanish, and gaps close into chain reactions. |
 | [`pinball`](man/pinball.txt) | Flippers, bumpers, drop targets, a saucer, and multiball. |
+| [`gbc`](man/gbc.txt) | A Game Boy and Game Boy Color for the games you own: put `.gb`/`.gbc` files in `/home/roms`. Battery saves, save states, speed from 0.5x to MAX. |
 | [`play`](man/play.txt) | A keyboard playground for little kids. Type `bye` to leave. |
 | [`rocks`](man/rocks.txt) | Fly, thrust, shoot, and break drifting rocks into smaller problems. |
 | [`snake`](man/snake.txt) | Eat, grow, and try not to become your own worst enemy. |
@@ -261,6 +263,7 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`src/tcc/`](src/tcc/) | TinyCC integration, C library, headers, and program startup. |
 | [`third_party/llm.asm/`](third_party/llm.asm/) | Documentation/license for the GPU assembly fetched from upstream. |
 | [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
+| [`src/gbc/`](src/gbc/) | The Game Boy: CPU, memory and cartridges, picture, and sound, in plain C that also builds on the Mac. |
 | [`man/`](man/) | The manuals shown by `help`. |
 | [`examples/`](examples/) | C and BASIC programs to try and modify. |
 | [`tests/`](tests/) | Host tests, QEMU automation, and regression checks. |
@@ -276,6 +279,7 @@ the GPU boot components; and `usb_bios.sh` installs the legacy boot code.
 ```sh
 make keys-test                 # keyboard parsing, state, repeat, and cleanup
 make crypto-test               # cryptographic checks against reference vectors/tools
+make gbc-test                  # gbc's emulator against Game Boy test ROMs (make fetch gets them)
 python3 tests/keys_qemu.py      # PS/2 and USB events, then restored shell input
 
 make keys-graphics-build

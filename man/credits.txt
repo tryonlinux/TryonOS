@@ -19,6 +19,14 @@ Whisper and whisper.cpp
   and the ggml authors: github.com/ggml-org/whisper.cpp. Its -gpu matmul
   is built on llm.asm's tensor-core GEMM code. Both MIT license (below).
 
+gbc (the Game Boy)
+  TryonOS's own code, written from Pan Docs, the Game Boy hardware
+  documentation kept by the gbdev community: gbdev.io/pandocs. Checked
+  with Blargg's Game Boy test ROMs and Matt Currie's dmg-acid2 and
+  cgb-acid2 (MIT), which make fetch can download for make gbc-test; they
+  are not on the stick. No Nintendo code, no boot ROM, no games: the
+  games you play are your own.
+
 TinyCC
   The Tiny C Compiler, by Fabrice Bellard and others: bellard.org/tcc.
   LGPL (GNU Lesser General Public License 2.1). It is tcc, which compiles

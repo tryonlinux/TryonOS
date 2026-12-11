@@ -26,3 +26,4 @@ __pycache__/
 /third_party/pocket-tts/ptts
 /third_party/pocket-tts/*.wav
 /third_party/pocket-tts/sample.mp4
+/tests/gbc-roms/

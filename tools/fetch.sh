@@ -15,6 +15,7 @@
 #                                          from their open-source driver (MIT)
 #   Super Star Trek      examples/classic/ the 1978 BASIC game (Mayfield, Leedom; from David Ahl's
 #                                          BASIC Computer Games), from coding-horror/basic-computer-games
+#   Game Boy tests       tests/gbc-roms/   for make gbc-test: Blargg's and Matt Currie's test ROMs
 #   Qwen3 models         models/           0.6B, 4B (Q4_K_M), 8B (Q8_0), from huggingface.co/Qwen
 #
 # Needs: curl, shasum, tar, python3; zstd for the NVIDIA firmware (brew install zstd).
@@ -155,6 +156,24 @@ if step "Super Star Trek" examples/classic/superstartrek.bas "24 KB" \
         "so it isn't kept in git; from github.com/coding-horror/basic-computer-games"; then
     mkdir -p examples/classic
     get "$SST_URL" examples/classic/superstartrek.bas && verify examples/classic/superstartrek.bas
+fi
+
+# ---------------------------------------------------------------- Game Boy test ROMs
+GBT_COMMIT=c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15
+GBT_URL=https://raw.githubusercontent.com/retrio/gb-test-roms/$GBT_COMMIT
+if step "Game Boy test ROMs" tests/gbc-roms/ "300 KB" \
+        "for make gbc-test (checking gbc's emulator on the Mac; not copied to the stick):" \
+        "Blargg's cpu_instrs, instr_timing and mem_timing (from github.com/retrio/gb-test-roms)," \
+        "Matt Currie's dmg-acid2 and cgb-acid2 (MIT) with their reference pictures"; then
+    mkdir -p tests/gbc-roms
+    get "$GBT_URL/cpu_instrs/cpu_instrs.gb" tests/gbc-roms/cpu_instrs.gb &&
+    get "$GBT_URL/instr_timing/instr_timing.gb" tests/gbc-roms/instr_timing.gb &&
+    get "$GBT_URL/mem_timing/mem_timing.gb" tests/gbc-roms/mem_timing.gb &&
+    get https://github.com/mattcurrie/dmg-acid2/releases/download/v1.0/dmg-acid2.gb tests/gbc-roms/dmg-acid2.gb &&
+    get https://github.com/mattcurrie/cgb-acid2/releases/download/v1.1/cgb-acid2.gbc tests/gbc-roms/cgb-acid2.gbc &&
+    get https://raw.githubusercontent.com/mattcurrie/dmg-acid2/master/img/reference-dmg.png tests/gbc-roms/dmg-acid2.png &&
+    get https://raw.githubusercontent.com/mattcurrie/cgb-acid2/master/img/reference.png tests/gbc-roms/cgb-acid2.png &&
+    verify tests/gbc-roms/
 fi
 
 # ---------------------------------------------------------------- models

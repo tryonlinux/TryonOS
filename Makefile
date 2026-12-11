@@ -114,6 +114,10 @@ CFLAGS_apps/whisper := -DWHISPER_GPU
 build/bin/apps/whisper.efi: $(EXTRA_apps/whisper) $(wildcard src/drivers/gpu/nvidia/*.h)
 endif
 endif
+# gbc: the Game Boy (src/gbc), and its test ROMs run on the Mac (make gbc-test)
+GBC_SRC := src/gbc/gb.c src/gbc/cpu.c src/gbc/ppu.c src/gbc/apu.c
+EXTRA_games/gbc := $(GBC_SRC)
+build/bin/games/gbc.efi: $(GBC_SRC) src/gbc/gb.h
 build/bin/%.efi: src/bin/%.c $(LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(CFLAGS_$*) $(LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
@@ -180,7 +184,7 @@ define install
 	@# Older images used BIN and HOME in capitals: rename them (FAT ignores case, so via a temp name)
 	@cd "$(1)" && for d in BIN HOME MAN; do \
 	  if ls | grep -qx $$d; then l=$$(echo $$d | tr A-Z a-z); mv $$d $$l.tmp && mv $$l.tmp $$l; fi; done
-	mkdir -p "$(1)/EFI/BOOT" "$(1)/bin" "$(1)/man" "$(1)/home/examples" "$(1)/models"
+	mkdir -p "$(1)/EFI/BOOT" "$(1)/bin" "$(1)/man" "$(1)/home/examples" "$(1)/home/roms" "$(1)/models"
 	cp -X $(OS) "$(1)/EFI/BOOT/"
 	@# Older sticks had every program in /bin, and copies for second names: remove those, or
 	@# an old copy in /bin would run instead of the new one in its folder
@@ -298,6 +302,21 @@ keys-test: tests/keys_test.c src/keys.c src/lib.h src/efi.h
 	build/keys_test
 
 .PHONY: keys-test
+
+# gbc's emulator (src/gbc) on the Mac with test ROMs (make fetch: "Game Boy test ROMs"): the
+# CPU and timing tests must say Passed, the acid2 pictures must match their references.
+GBC_ROMS := tests/gbc-roms
+gbc-test: $(GBC_SRC) src/gbc/gb.h tests/gbc_test.c tests/gbc_compare.py
+	@test -f $(GBC_ROMS)/cpu_instrs.gb || { echo "gbc-test: no test ROMs: make fetch (Game Boy test ROMs)"; exit 1; }
+	@mkdir -p build/gbc
+	cc -O2 -Wall -Wextra -o build/gbc/gbc_test tests/gbc_test.c $(GBC_SRC)
+	@for t in cpu_instrs instr_timing mem_timing; do \
+	  printf '%-14s ' $$t; build/gbc/gbc_test $(GBC_ROMS)/$$t.gb 4000 | grep -q Passed && echo passed || { echo FAILED; exit 1; }; done
+	@for t in dmg-acid2.gb cgb-acid2.gbc; do \
+	  build/gbc/gbc_test $(GBC_ROMS)/$$t 120 build/gbc/$$t.ppm >/dev/null; \
+	  printf '%-14s ' $${t%.*}; python3 -I tests/gbc_compare.py $(GBC_ROMS)/$${t%.*}.png build/gbc/$$t.ppm || exit 1; done
+
+.PHONY: gbc-test
 
 # Instrumented graphical regression build; diagnostic output goes only to QEMU port 0xe9.
 keys-graphics-build:
