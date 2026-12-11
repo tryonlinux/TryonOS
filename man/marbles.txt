@@ -1,0 +1,20 @@
+MARBLES - shoot marbles into the rolling chain
+
+  marbles
+
+A chain of glowing marbles rolls along a spiral groove toward the hole in
+the middle. Your launcher sits in the centre: shoot marbles into the chain.
+Three or more of a colour together vanish. When the marbles on both sides
+of a gap match, the front part rolls back to meet the rest, and if that
+makes three again they vanish too: a chain reaction, worth more each time.
+Clear every marble before any reaches the hole. You have 3 lives, and every
+level is a new spiral.
+
+  left/right or A/D   turn the launcher
+  Space, up or W      shoot
+  down, S or X        swap with the next marble
+  p                   pause
+  m                   sound on/off
+  q or Esc            quit
+
+The best score is kept in /home/.marbles.

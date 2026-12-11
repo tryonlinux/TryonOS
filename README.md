@@ -32,13 +32,15 @@ booting and the low-level pieces.
   redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
 - **Programming on the machine itself.** Edit with `texty`; press F5 to run C or BASIC.
   TinyCC can run C immediately or produce a standalone `.efi` program.
-- **An arcade in the box.** Fourteen games, from text-mode snake and falling blocks to
-  pixel pinball, a penguin platformer, and a wireframe tank battle.
+- **An arcade in the box.** Fifteen games, from text-mode snake and falling blocks to
+  pixel pinball, a marble-chain shooter, a penguin platformer, and a wireframe tank battle.
 - **Local AI.** `chat` runs supported Qwen2/Qwen3 GGUF models on the CPU. `gpuchat` adds
   an experimental NVIDIA Ampere path. The chat tools can work with files, shell commands,
   C, and BASIC, with prompts before commands and file writes.
-- **Small everyday tools.** An encrypted diary, calendar, Bible reader, text editor,
-  and the file utilities a little OS should have.
+- **Speech, offline.** `whisper` turns recordings into text; `say` speaks with a neural
+  voice that stays loaded from boot, and the chat programs can read their replies aloud.
+- **Small everyday tools.** An encrypted diary, calendar, Bible reader, WAV player, text
+  editor, and the file utilities a little OS should have.
 - **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
   Games can read PS/2 and USB boot keyboards directly for held keys and releases.
 
@@ -148,6 +150,9 @@ NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.tx
 | [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features; loads text, C64 PRG, and tokenized GW-BASIC files. |
 | [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools. Requires model files. |
 | [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels. Optional hardware build and downloads. |
+| [`whisper`](man/whisper.txt) | Speech to text from a `.wav` file with OpenAI's Whisper models: beam search, translation to English, and `-gpu` on the NVIDIA build. Requires model files. |
+| [`say`](man/say.txt) | Speak text offline with Kyutai's Pocket TTS and eight voices; `-default` sets the voice for `say`, `chat`, and `gpuchat`. Requires `make fetch-voice`. |
+| [`listen`](man/listen.txt) | Play a `.wav` file, with pause, skipping, and volume. |
 | [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, and “on this day.” |
 | [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
 | [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |
@@ -163,6 +168,7 @@ NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.tx
 | [`flow`](man/flow.txt) | Lay a path of pipes through a garden before the water arrives. |
 | [`lander`](man/lander.txt) | Manage throttle, angle, and fuel for a gentle landing. |
 | [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
+| [`marbles`](man/marbles.txt) | Shoot marbles into a chain rolling down a spiral; three of a colour vanish, and gaps close into chain reactions. |
 | [`pinball`](man/pinball.txt) | Flippers, bumpers, drop targets, a saucer, and multiball. |
 | [`play`](man/play.txt) | A keyboard playground for little kids. Type `bye` to leave. |
 | [`rocks`](man/rocks.txt) | Fly, thrust, shoot, and break drifting rocks into smaller problems. |
@@ -210,11 +216,30 @@ cat files.txt | grep .c
 | [`screen`](man/screen.txt) | Choose shell and game resolutions, or test the display. |
 | [`keytest`](man/keytest.txt) | Highlight held keys and show press/release events for PS/2, USB, or firmware input. |
 | [`turbo`](man/turbo.txt) | Request higher CPU performance on supported hardware. |
+| [`volume`](man/volume.txt) | Show or set how loud sound is, from 0 to 10; kept across restarts. |
+| [`probe`](man/probe.txt) | Report the hardware (PCI, USB, ACPI, sound codecs, and more) to `/home/probe.txt`. |
+| [`voiced`](man/voiced.txt) | Keeps the `say` voice loaded in the background; started at boot, so typing it just shows its progress. |
 | [`gpu`](man/gpu.txt) | Inspect graphics hardware, save a VBIOS, and exercise NVIDIA GPU startup. Optional build. |
 | [`reboot`](man/reboot.txt) | Restart the computer. |
 | [`off`](man/off.txt) | Power off. |
 
 `help credits` shows the project's [credits and included license notices](man/credits.txt).
+
+### Speech
+
+`say` speaks offline using Kyutai Pocket TTS, with eight selectable voices.
+`make fetch-voice` optionally downloads its weights and voices into git-ignored
+`models/`; normal builds do not download speech assets. `voiced` starts at boot and
+loads the voice in the background, so speaking starts quickly without holding up the
+shell; the speech maths runs on every core with AVX2, and playback begins while the rest
+of the sentence is still being made. Run `say -list`, then `say -default marius` to save
+the voice used by `say`, `chat`, and `gpuchat`. In either chat program, `/say on` enables
+spoken replies, `/say` reads the last reply, and `/voice NAME` selects a session override.
+
+`whisper talk.wav` transcribes a recording; any `.wav` works, and it converts to 16 kHz mono
+itself. Turn an `.mp3` into a `.wav` on a Mac first:
+`afconvert -f WAVE -d LEI16@16000 -c 1 talk.mp3 talk.wav`. Live microphone input is
+planned. See [setup, licenses, and limits](docs/voice.md).
 
 ## Under the hood
 
@@ -241,6 +266,7 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`tests/`](tests/) | Host tests, QEMU automation, and regression checks. |
 
 Host-side tools live in [`tools/`](tools/): `fetch.sh` downloads pinned dependencies;
+`fetch_voice.py` downloads the pinned speech model and voices (`make fetch-voice`);
 `diary.py` exports diary vaults; `gguf_info.py` inspects model files; `bible_convert.py`
 converts Bible texts; `vbios_info.py` inspects saved VBIOS data; `nvidia_boot.py` packages
 the GPU boot components; and `usb_bios.sh` installs the legacy boot code.
@@ -265,7 +291,7 @@ as a native host executable for faster development outside QEMU.
 
 | Machine | What we've tested |
 | --- | --- |
-| **Lenovo ThinkPad X1 Extreme Gen 5 — NVIDIA GeForce RTX 3050 Ti** | Physical hardware development machine. NVIDIA GPU startup, a test compute kernel, and Qwen3 0.6B chat have passed on this laptop. Direct keyboard press/release handling still needs its physical keyboard checks. |
+| **Lenovo ThinkPad X1 Extreme Gen 5 — NVIDIA GeForce RTX 3050 Ti** | Physical hardware development machine. NVIDIA GPU startup, a test compute kernel, and `gpuchat` with Qwen3 0.6B, 4B, and 8B (split between GPU and CPU) have passed on this laptop, along with CPU `chat` with Qwen3-8B, `tcc`, `turbo`, `screen size`, HD Audio sound through the speakers, `say`, and direct keyboard input on the internal PS/2 and an external USB keyboard. |
 | **QEMU x86 PC — OVMF (UEFI)** | Development and game testing, including PS/2 and USB keyboard press/release events, movement and jumping, and clean keyboard handoff back to the shell. |
 | **QEMU x86 PC — SeaBIOS (legacy BIOS)** | Legacy boot path. |
 
@@ -276,9 +302,10 @@ still pending. A successful test on one machine does not imply every feature wor
 
 This is a growing hobby OS. Programs run with full machine access: a bad pointer can
 crash the system. BASIC compatibility is a useful subset, not complete PC or C64 emulation.
-Sound currently uses the PC speaker, which many modern laptops cannot play through their
-built-in speakers. NVIDIA support is hardware-specific, and direct keyboard input still
-needs broader physical-machine testing.
+Sound plays through Intel HD Audio in the ThinkPad build and through the PC speaker
+elsewhere, which many modern laptops cannot play through their built-in speakers. There is
+no microphone input yet, so `whisper` works from recorded `.wav` files. NVIDIA support is
+hardware-specific, and direct keyboard input has been checked on one laptop so far.
 
 The diary's cryptography has reference tests, but that is not an independent security
 audit. Keep backups of anything you care about. Development and disk-image tooling are
@@ -294,6 +321,11 @@ currently tailored to macOS; other host platforms need build-workflow changes.
 - **whisper.cpp:** Georgi Gerganov and the ggml authors,
   [MIT](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE). `whisper` reads its
   `ggml-*.bin` model files and was checked against it word for word.
+- **Pocket TTS C engine:** the PocketTTS C contributors,
+  [MIT](third_party/pocket-tts/LICENSE). `say` uses it, ported to TryonOS; the changes are listed in
+  [TRYONOS.md](third_party/pocket-tts/TRYONOS.md).
+- **Pocket TTS model and voices:** Kyutai. Downloaded separately by `make fetch-voice`; CC BY 4.0
+  for the model, and per-voice licences (two voices are non-commercial). See `help credits`.
 - **TinyCC:** Fabrice Bellard and contributors, [LGPL 2.1](third_party/tinycc/COPYING).
   Downloaded separately and built with the integration in `src/tcc/`.
 - **Qwen models:** the Qwen team at Alibaba Cloud. Downloaded separately; model licenses
@@ -309,13 +341,3 @@ bundle those external assets.
 ---
 
 <p align="center"><strong>A prompt. A compiler. A penguin. A whole computer to figure out.</strong></p>
-
-## Neural speech
-
-`say` speaks offline using Kyutai Pocket TTS, with eight selectable voices.
-`make fetch-voice` optionally downloads its weights and voices into git-ignored
-`models/`; normal builds do not download speech assets. Run
-`say -list`, then `say -default marius` to save the voice used by `say`, `chat` and
-`gpuchat`. In either chat program, `/say on` enables spoken replies, `/say` reads
-the last reply, and `/voice NAME` selects a session override. Voice input is planned
-with the separate transcriber work. See [setup, licenses and limits](docs/voice.md).
