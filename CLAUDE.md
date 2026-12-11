@@ -1,0 +1,103 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+TryonOS is a hobby x86-64 OS. It is a shell plus standalone programs that run one at a time as
+UEFI applications. Freestanding C, plus some assembly. The host is macOS with Homebrew: llvm/lld,
+qemu, nasm and python3.
+
+## Commands
+
+```sh
+make                         # build everything into build/ (laid out like the USB stick)
+make build/bin/games/gbc.efi # build one program
+make -B build/bin/games/x.efi TEST=-DX_TEST   # build a program's #ifdef X_TEST setup; rebuild with -B, no TEST, after
+make image IMG=build/test.img                 # update a disk image (made once, keeps /home)
+make run                     # make image + boot build/usb.img in QEMU (OVMF/UEFI)
+make run-bios                # same disk under SeaBIOS
+make usb USB=/Volumes/NAME   # copy onto a real FAT32 stick
+make fetch                   # interactive, pinned (tools/fetch.sha256) downloads of everything not in git
+```
+
+Tests run on the Mac, not in QEMU:
+
+```sh
+make keys-test               # keyboard parser (tests/keys_test.c)
+make crypto-test             # diary crypto vs reference vectors / hashlib / OpenSSL
+make gbc-test                # Game Boy core vs test ROMs (needs make fetch → tests/gbc-roms)
+build/gbc/gbc_test ROM [frames] [out.ppm]   # one ROM; stops on Passed/Failed
+make host / make host-whisper                # chat / whisper as native Mac programs (tests/host.c)
+python3 tests/keys_qemu.py   # headless QEMU keyboard tests on disposable images under build/
+```
+
+There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
+
+## Architecture
+
+- **Programs:** `src/bin/**/x.c` becomes `/bin/**/x.efi`. The Makefile picks them up by wildcard,
+  so there is no list to edit. Folders: `bin/` holds file tools, plus `apps/`, `games/` and
+  `system/`.
+  - Each program links with `src/lib.c src/keys.c src/math.c src/gfx.c`, plus any `EXTRA_<dir/name>`
+    sources set in the Makefile. For example, gbc gets `src/gbc/*.c`.
+  - A program starts with `efi_main` → `prog_init(image, st)`. It declares `ABOUT("usage", "text")`,
+    which the shell reads out of the .efi file for `help`.
+  - Aliases (rm→del and so on) live in `find_program`/`real_name` in `src/lib.c`.
+- **Docs:** every program needs `man/<name>.txt`, which is what `help <name>` shows. Also add it to
+  README.md's program tables, and add third-party code to `man/credits.txt`.
+- **Runtime (`src/lib.h`):** the only interface programs use. It covers console, files (UEFI
+  SimpleFS on the boot stick, `vol`/`cwd`), `gfx_*` framebuffer, `sound_*`/`sound_stream`,
+  `keys_*`/`key_held` and `time_us`. It also has multicore (`cores_start`/`parallel`) and
+  `alloc_big`. Nothing else has to talk to hardware.
+- **Shell:** `src/os.c` and `src/con.c` (pixel console) build `EFI/BOOT/BOOTX64.EFI`. It runs
+  programs with LoadImage/StartImage.
+- **Games:**
+  - Include `src/bin/games/game.h`, which wraps `efi_main` so that `keys_end()` always gives the
+    keyboard back to firmware. It also has the board/timing/high-score helpers.
+  - `src/keys.c` reads PS/2 or USB directly for held keys and releases.
+- **BIOS boot:** `src/bios/` holds the MBR, a loader, and `bridge.efi`. The bridge provides
+  UEFI-style services from the drivers in `src/drivers/` (shapes in `driver.h`; see
+  `src/drivers/README.md`). Size limits are enforced in the Makefile.
+- **Profiles:**
+  - `PROFILE=thinkpad` (usually set in the git-ignored `config.mk`) turns on `NVIDIA=1`,
+    which builds `gpu` and `gpuchat` (llm.asm NASM kernels). It also turns on `HDA=1`
+    (`-DHDA`: Intel HD Audio instead of the PC speaker). Changing HDA needs `make -B`.
+  - The plain PC build and QEMU have only PC-speaker sound, so gbc and streamed audio are
+    silent there.
+- **tcc:** `src/tcc/` is TinyCC (fetched into `third_party/tinycc`) built as a PE-targeting
+  `.efi`. It has its own libc (`src/tcc/libc.c`), and lib is recompiled with
+  `malloc→lib_malloc`. `say` and `voiced` link through those same `build/tcc/*.o` objects.
+- **Portable cores:** `src/gbc/` (Game Boy emulator) and `src/crypto.c` are plain C with no
+  lib.h dependency. That's what lets them build on the Mac for tests. Keep them that way.
+- **gbc:**
+  - The core is cycle-stepped. Each CPU memory access calls `gb_cycle`, which steps the timer,
+    PPU, APU and HDMA.
+  - Save states are the raw `Gb` struct bytes between `version` and `state_end`. Changing those
+    fields means bumping `STATE_VERSION`.
+  - The frontend is `src/bin/games/gbc.c`. ROMs go in `/home/roms` on the stick.
+
+## Rules for this repo
+
+- **Disks:**
+  - Never write to the Mac's internal drive as a target disk. `usb-bios DISK=` writes raw
+    sectors, so check the device.
+  - The user's QEMU window (`make run` on `build/usb.img`) may be in use by their kid, so don't
+    kill or restart it. Test on a separate image (`IMG=build/test.img`, or similar) and run
+    headless.
+  - `make image` refuses while QEMU holds the image. Tell the user to close it and `make run`.
+- **Content:**
+  - Games must be original designs, not recreations of existing games.
+  - Emulators run only the user's own ROMs, and none are bundled.
+  - The OS has no networking, by design.
+- **NVIDIA:** `nvidia/` (NVIDIA firmware) and `hw/` (hardware dumps) are git-ignored and
+  private. They are for personal use only: never commit, distribute or modify them.
+  `TODO.md`, `config.mk`, `build/`, `models/`, `third_party/` sources and test ROMs are
+  ignored too.
+- **Git:**
+  - Commit and push only when asked.
+  - The GitHub repo uses SHA-256 objects, so any fresh clone or `git init` must use
+    `--object-format=sha256`.
+- **Tool use:**
+  - Keep Bash calls short and simple.
+  - Edit sources with Edit rather than sed or python scripts.
+  - Use `/bin/ls` and `/bin/cat`.
+  - Run `rm` only with literal absolute paths.
