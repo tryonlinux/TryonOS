@@ -17,6 +17,19 @@ TinyCC
   TryonOS builds it is in TryonOS's src/tcc. Its licence is on the stick:
   /bin/tcc/LICENSE.txt (and see /bin/tcc/README.txt).
 
+Pocket TTS C engine
+  say uses taf2/pocket-tts.c, by the PocketTTS C contributors (MIT).
+  github.com/taf2/pocket-tts.c, commit d7c7fe975bb88b8cfa1362719223826e74e97aa0.
+  Ported to TryonOS's file, math and audio services; changes are documented.
+  Installed attribution and license: /bin/apps/say-credits/.
+
+Optional Pocket TTS speech model and voices (make fetch-voice)
+  Kyutai's neural model and stock voice embeddings are separate downloads,
+  not part of this repository. Model: CC BY 4.0. Voices: Alba MacKenna and
+  VCTK (CC BY 4.0); Unmute donations (CC0); Expresso/Cosette and EARS/Jean
+  (CC BY-NC 4.0, non-commercial). See help say and the downloaded model's
+  /models/pocket-tts/ATTRIBUTION.md for the names, source links and licenses.
+
 Also on the stick, downloaded by make fetch, not part of TryonOS:
   Qwen3 models        by the Qwen team, Alibaba Cloud (Apache 2.0)
   Bibles              King James, American Standard and Douay-Rheims:

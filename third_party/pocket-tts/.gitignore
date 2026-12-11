@@ -1,0 +1,5 @@
+*.o
+flux2.c
+pocket-tts
+ptts
+pocket-tts-model/

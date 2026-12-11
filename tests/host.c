@@ -138,6 +138,12 @@ int run_program(const char *name, const char *a, char *cap, int max) {
     return pclose(p) != 127 << 8;
 }
 
+// EFI child-image piping is unavailable in the CPU-only host chat harness.
+int run_piped(const char *name, const char *args, const char *input, u64 len, char *cap, int max) {
+    (void)name; (void)args; (void)input; (void)len; (void)cap; (void)max;
+    return 0;
+}
+
 // TryonOS passes the arguments as one line; join the Mac's back together.
 unsigned long long efi_main(void *image, void *st);
 int main(int argc, char **argv) {

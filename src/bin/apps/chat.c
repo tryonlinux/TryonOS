@@ -17,6 +17,7 @@
 // and repeat. While reading, the model keeps notes about every token so far (the "KV cache")
 // so it never has to re-read the conversation.
 #include "../../lib.h"
+#include "../../voice/settings.h"
 
 // gpuchat (gpuchat.c) is this same program with the model run on the NVIDIA GPU instead: it
 // defines GPU_CHAT and FORWARD, and the parts marked GPU_CHAT below change.
@@ -1217,6 +1218,17 @@ static void feed(const char *text, int specials_ok, int show_progress) {
 
 static int thinking;                        // let the model think before it answers (slower, smarter)
 static char reply[32768];
+static int spoken_replies;
+static char speech_voice[32];
+static void speak_reply(void) {
+    if (!reply[0]) { print("No reply to speak yet.\n"); return; }
+    // A child image keeps speech allocations separate from the live LLM cache.
+    char options[80]="";
+    if (speech_voice[0]) { scpy(options,"-voice "); scat(options,speech_voice); scat(options," "); }
+    scat(options,"-stdin");
+    if (!run_piped("say", options, reply, slen(reply), 0, 0))
+        print("chat: install say to enable spoken replies (help say).\n");
+}
 
 
 // Shows the part of the reply that is new since last time, except tool calls: those are kept
@@ -1302,7 +1314,10 @@ static void turn(const char *text) {
             feed(out, 0, 0);
             feed("\n</tool_response>", 1, 0);
         }
-        if (!calls) break;
+        if (!calls) {
+            if (spoken_replies) speak_reply();
+            break;
+        }
         feed("<|im_end|>\n<|im_start|>assistant\n", 1, 0);
         if (!thinking) feed(NO_THINK, 1, 0);
     }
@@ -1623,8 +1638,18 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         if (readline(line, sizeof line) < 0) { putch('\n'); break; }
         if (!line[0]) continue;
         if (seq(line, "/bye") || seq(line, "/exit") || seq(line, "/quit")) break;
+        if (seq(line, "/voices")) { run_program("say", "-list", 0, 0); continue; }
+        if (seq(line, "/voice default")) { speech_voice[0]=0; print("Using the shared default voice.\n"); continue; }
+        if (memeq(line,"/voice ",7)) {
+            if (voice_known(line+7)) { scpy(speech_voice,line+7); print("Voice: %s (this session)\n",speech_voice); }
+            else print("Unknown voice; use /voices.\n");
+            continue;
+        }
+        if (seq(line, "/say on")) { spoken_replies = 1; print("Spoken replies on.\n"); continue; }
+        if (seq(line, "/say off")) { spoken_replies = 0; print("Spoken replies off.\n"); continue; }
+        if (seq(line, "/say")) { speak_reply(); continue; }
         if (seq(line, "/think")) { thinking = !thinking; print(thinking ? "thinking on\n" : "thinking off\n"); continue; }
-        if (seq(line, "/reset")) { pos = 0; full = 0; make_instructions(); feed(instructions, 1, 1); kept = pos; print("starting over\n"); continue; }
+        if (seq(line, "/reset")) { pos = 0; full = 0; reply[0]=0; make_instructions(); feed(instructions, 1, 1); kept = pos; print("starting over\n"); continue; }
         if (seq(line, "/turbo")) { static char r[400]; cpu_turbo(r); print("%s\n", r); continue; }
         if (line[0] == '/' && line[1] == 't' && line[2] == 'o' && line[3] == 'k' && line[4] == 'e' && line[5] == 'n' && line[6] == 's') {
             const char *s = line + 7;
@@ -1642,7 +1667,11 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
             continue;
         }
         if (line[0] == '/') {
-            print("  /think        let the model think before answering (slower, smarter), or not\n"
+            print("  /say          speak the last reply\n"
+                  "  /say on|off   enable or disable spoken replies\n"
+                  "  /voices       list voices and the shared default\n"
+                  "  /voice NAME   override voice for this session; default restores shared setting\n"
+                  "  /think        let the model think before answering (slower, smarter), or not\n"
                   "  /reset        start the conversation again\n"
                   "  /tokens text  how many tokens a text is (the model reads tokens: word pieces)\n"
                   "  /turbo        run the CPU at full speed (it may stay slow without an OS asking)\n"

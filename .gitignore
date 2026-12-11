@@ -18,3 +18,11 @@ __pycache__/
 /config.mk
 # Personal planning notes; the public overview lives in README.md.
 /TODO.md
+
+# Downloaded speech engine sources
+/third_party/flite/
+
+/third_party/pocket-tts/*.o
+/third_party/pocket-tts/ptts
+/third_party/pocket-tts/*.wav
+/third_party/pocket-tts/sample.mp4

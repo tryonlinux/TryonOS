@@ -27,3 +27,11 @@ MODELS
   as Q8_0 (Qwen3-8B-Q8_0: about 16 of its 36 layers fit on a 4 GB GPU).
   It says which it did when it starts. The model is run by llm.asm's GPU
   code (third_party/llm.asm), started by TryonOS's own driver.
+
+SPOKEN REPLIES
+  /say             speak the last reply with Pocket TTS
+  /say on|off      automatic spoken replies
+  /voices          list available voices
+  /voice NAME      use a voice for this session
+  /voice default   use the shared default (set with say -default NAME)
+  Requires the say command, its model files and HD Audio. See help say.

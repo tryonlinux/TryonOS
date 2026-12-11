@@ -304,3 +304,13 @@ bundle those external assets.
 ---
 
 <p align="center"><strong>A prompt. A compiler. A penguin. A whole computer to figure out.</strong></p>
+
+## Neural speech
+
+`say` speaks offline using Kyutai Pocket TTS, with eight selectable voices.
+`make fetch-voice` optionally downloads its weights and voices into git-ignored
+`models/`; normal builds do not download speech assets. Run
+`say -list`, then `say -default marius` to save the voice used by `say`, `chat` and
+`gpuchat`. In either chat program, `/say on` enables spoken replies, `/say` reads
+the last reply, and `/voice NAME` selects a session override. Voice input is planned
+with the separate transcriber work. See [setup, licenses and limits](docs/voice.md).

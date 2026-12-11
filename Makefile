@@ -101,7 +101,7 @@ build/llm/%.obj: $(LLM_SRC)
 	@mkdir -p build/llm
 	nasm -Werror -f win64 -I$(LLM)/ -Ithird_party/llm.asm/shared/ -o $@ $(firstword $(wildcard $(LLM)/$*.asm third_party/llm.asm/shared/$*.asm))
 EXTRA_apps/gpuchat := $(EXTRA_gpu) $(LLM_OBJ)
-build/bin/apps/gpuchat.efi: $(EXTRA_apps/gpuchat) src/bin/apps/chat.c $(wildcard src/drivers/gpu/nvidia/*.h)
+build/bin/apps/gpuchat.efi: $(EXTRA_apps/gpuchat) src/bin/apps/chat.c src/voice/settings.h $(wildcard src/drivers/gpu/nvidia/*.h)
 build/bin/%.efi: src/bin/%.c $(LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
@@ -179,8 +179,13 @@ define install
 	for d in apps system games; do mkdir -p "$(1)/bin/$$d" && cp -X build/bin/$$d/*.efi "$(1)/bin/$$d/"; done
 	@if [ -f build/bin/tcc/tcc.efi ]; then mkdir -p "$(1)/bin/tcc" && cp -RX build/bin/tcc/ "$(1)/bin/tcc/"; fi
 	cp -X build/man/*.txt "$(1)/man/"
+	mkdir -p "$(1)/bin/apps/say-credits"
+	cp -X third_party/pocket-tts/LICENSE "$(1)/bin/apps/say-credits/LICENSE.txt"
+	cp -X third_party/pocket-tts/TRYONOS.md "$(1)/bin/apps/say-credits/PORT.md"
+	cp -X docs/voice.md "$(1)/bin/apps/say-credits/README.md"
 	cp -RX examples/ "$(1)/home/examples/"
 	rm -rf "$(1)/home/examples/native"    # built on the Mac with clang (needs src/lib.h): not for tcc
+	@if [ -d models/pocket-tts ]; then mkdir -p "$(1)/models/pocket-tts" && cp -RX models/pocket-tts/ "$(1)/models/pocket-tts/"; fi
 	@if [ -d bible ]; then mkdir -p "$(1)/bible" && cp -X bible/*.txt "$(1)/bible/"; fi
 	@if [ -d tests/corpus ]; then mkdir -p "$(1)/home/games" && cp -X tests/corpus/* "$(1)/home/games/"; fi
 	@for f in models/*.gguf models/ggml-*.bin; do [ -f "$$f" ] || continue; b=$$(basename "$$f"); \
@@ -290,3 +295,20 @@ keys-graphics-build:
 	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/leap.efi src/bin/games/leap.c src/lib.c src/keys.c src/math.c src/gfx.c
 
 .PHONY: keys-graphics-build
+
+build/bin/apps/chat.efi: src/voice/settings.h
+
+# Neural speech: pinned Pocket TTS C port, with the existing freestanding libc.
+VOICE_SRC := ptts ptts_audio ptts_safetensors ptts_spm ptts_kernels ptts_flowlm ptts_mimi
+VOICE_OBJ := $(addprefix build/voice/,$(addsuffix .o,$(VOICE_SRC)))
+build/voice/%.o: third_party/pocket-tts/%.c src/voice/compat.h
+	@mkdir -p build/voice
+	$(CC) $(CFLAGS) -DTRYONOS_VOICE -U_WIN32 -U_WIN64 -U_MSC_VER -Isrc/tcc/include -include src/voice/compat.h -c $< -o $@
+build/bin/apps/say.efi: build/bin/apps/%.efi: src/bin/apps/%.c $(VOICE_OBJ) build/tcc/lib.o src/voice/voice.c src/voice/voice.h src/voice/settings.h
+	@mkdir -p build/bin/apps
+	$(CC) $(CFLAGS) $(LDFLAGS) -Dmalloc=lib_malloc -Dfree=lib_free -o $@ $< src/voice/voice.c $(VOICE_OBJ) build/tcc/lib.o build/tcc/keys.o build/tcc/math.o build/tcc/gfx.o build/tcc/libc.o
+
+# Optional speech assets: no downloads during a normal build.
+.PHONY: fetch-voice
+fetch-voice:
+	python3 tools/fetch_voice.py

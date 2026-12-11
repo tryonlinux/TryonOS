@@ -1,0 +1,47 @@
+SAY - offline neural speech with Pocket TTS
+
+  say Hello from TryonOS
+  say -list                      list voices, installed status and default
+  say -default marius            save the shared default in /home/.voice
+  say -voice alba Hello          override it for this invocation
+  cat notes.txt | say -stdin     speak piped text (up to 32 KB)
+
+Eight English voices: alba, azelma, cosette, eponine, fantine, javert,
+jean, marius. The stock default is alba. /home/.voice is plain text with
+one voice name; invalid settings fall back to alba with a message.
+
+In chat AND gpuchat:
+  /say             speak the last reply
+  /say on          speak subsequent replies automatically
+  /say off         stop automatic speech
+  /voices          list voices and shared default
+  /voice marius    override the voice for this chat session
+  /voice default   return to the shared default from /home/.voice
+
+Thinking, tool-call markup and fenced code are skipped. Esc or Ctrl+C
+cancels synthesis at the next FlowLM frame or cancels playback. Model
+loading and the audio decoder may take time before cancellation is checked.
+Speech is generated in bounded chunks; this is not realtime streaming.
+
+SETUP (on your build computer, in this worktree)
+  make fetch-voice
+  make HDA=1
+  make usb HDA=1 USB=/Volumes/YOUR_STICK
+
+The fetch script installs checksum-verified, pinned weights, tokenizer and
+all eight voice embeddings in models/pocket-tts (about 230 MB). Models
+stay git-ignored. USB installation copies this directory. Needs HD Audio
+speakers/headphones, extra memory alongside your LLM, and a modern CPU.
+QEMU needs -device intel-hda -device hda-duplex in addition to an audio backend.
+The speech engine runs on the CPU even with gpuchat. No network at runtime.
+
+LICENSES
+Pocket TTS C engine: MIT. Pinned no-cloning model: Kyutai, CC BY 4.0.
+Alba: Alba MacKenna, CC BY 4.0. Azelma, Eponine, Fantine: VCTK, CC BY 4.0.
+Javert and Marius: Unmute voice donations, CC0.
+Cosette: Expresso; Jean: EARS. Both are CC BY-NC 4.0 voice sources:
+non-commercial use only. Installed notices: /bin/apps/say-credits/.
+The optional model folder also includes ATTRIBUTION.md. See docs/voice.md
+in the source tree for source and license links.
+
+Voice input is planned separately with the microphone/transcriber project.

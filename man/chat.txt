@@ -51,3 +51,11 @@ SPEED
   file, plus about 1 GB for the conversation; it all comes back when chat
   ends. If it's slow, try /turbo: the CPU may be running at its slow
   base speed.
+
+SPOKEN REPLIES
+  /say             speak the last reply with Pocket TTS
+  /say on|off      automatic spoken replies
+  /voices          list available voices
+  /voice NAME      use a voice for this session
+  /voice default   use the shared default (set with say -default NAME)
+  Requires the say command, its model files and HD Audio. See help say.
