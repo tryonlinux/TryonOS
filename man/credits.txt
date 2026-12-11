@@ -9,6 +9,16 @@ llm.asm
   unchanged, and TryonOS's NVIDIA driver is ported from llm.asm's own
   driver code. MIT license (below).
 
+Whisper and whisper.cpp
+  whisper (speech to text) runs OpenAI's Whisper speech models, by Alec
+  Radford and others at OpenAI: github.com/openai/whisper. TryonOS's
+  whisper is written again from Whisper's published design and follows
+  how OpenAI's code decodes (its time stamp rules, beam search and
+  fallbacks). It reads the models in whisper.cpp's file format (ggml-*.bin)
+  and was checked word for word against whisper.cpp, by Georgi Gerganov
+  and the ggml authors: github.com/ggml-org/whisper.cpp. Its -gpu matmul
+  is built on llm.asm's tensor-core GEMM code. Both MIT license (below).
+
 TinyCC
   The Tiny C Compiler, by Fabrice Bellard and others: bellard.org/tcc.
   LGPL (GNU Lesser General Public License 2.1). It is tcc, which compiles
@@ -32,6 +42,7 @@ Optional Pocket TTS speech model and voices (make fetch-voice)
 
 Also on the stick, downloaded by make fetch, not part of TryonOS:
   Qwen3 models        by the Qwen team, Alibaba Cloud (Apache 2.0)
+  Whisper models      OpenAI's, as whisper.cpp's ggml-*.bin files (MIT)
   Bibles              King James, American Standard and Douay-Rheims:
                       public domain, from scrollmapper/bible_databases
   Super Star Trek     the 1978 BASIC game by Mike Mayfield and Bob Leedom,
@@ -40,7 +51,9 @@ Also on the stick, downloaded by make fetch, not part of TryonOS:
   NVIDIA firmware     NVIDIA's own, under NVIDIA's licence (/nvidia):
                       for personal use, never shared
 
-THE MIT LICENSE (TryonOS, and llm.asm: Copyright (c) 2026 Alexey Fateev)
+THE MIT LICENSE (TryonOS; llm.asm: Copyright (c) 2026 Alexey Fateev;
+Whisper: Copyright (c) 2022 OpenAI; whisper.cpp: Copyright (c) 2023-2026
+The ggml authors)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

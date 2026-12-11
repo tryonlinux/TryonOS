@@ -1,6 +1,8 @@
 // whisper: speech to text, on this computer. It runs OpenAI's Whisper speech models (MIT
 // licence) from the files whisper.cpp uses (ggml-*.bin in /models), written again from the
-// model's published design, the same way chat runs language models.
+// model's published design, the same way chat runs language models. Thanks to OpenAI (Whisper,
+// MIT, Copyright (c) 2022 OpenAI) and to Georgi Gerganov and the ggml authors (whisper.cpp,
+// MIT, Copyright (c) 2023-2026 The ggml authors), whose file format and output it matches.
 //
 //   whisper talk.wav                 the text appears as it's heard, and goes into talk.txt
 //   whisper -m large-v3 talk.wav     which model: tiny.en base.en small.en medium.en large-v3
@@ -8,6 +10,7 @@
 //   whisper -l es talk.wav           the language (large-v3 finds it itself), -translate: into English
 //   whisper -o notes.txt talk.wav    where the text goes        whisper -list   the models
 //   whisper -gpu talk.wav            on the NVIDIA GPU (the ThinkPad build)
+//   whisper -greedy talk.wav         quick: no beam search (-beam N: 1 to 5 versions; 5 is the default)
 // Esc or q stops it; the text so far stays in the file.
 //
 // How it works:
@@ -133,7 +136,7 @@ static const char *lname(const char *part, int l, const char *what) {   // "enco
 }
 
 // A weight table used as a matrix: rows of `cols` numbers (16-bit floats, or 32-bit)
-typedef struct { const u8 *w; int type, cols, rows; } Mat;
+typedef struct { const u8 *w; int type, cols, rows; u64 gva; int gpu; } Mat;  // gpu: its matmuls on the GPU, its copy at gva (-gpu)
 static Mat mat(const char *name) {
     Mat m = { 0 };
     Tensor *t = get(name);
@@ -329,7 +332,7 @@ static void mm_part(int part, void *unused) {
 // compared word for word. Normally everything stays in 32-bit floats, which is more exact.
 static int emu16;
 static float *emu_x;
-static float r16(float f) {
+static u16 to_f16(float f) {          // the nearest 16-bit float
     union { float f; u32 u; } v = { f };
     u32 sign = v.u >> 16 & 0x8000, e = v.u >> 23 & 255, man = v.u & 0x7fffff;
     int ex = (int)e - 127 + 15;
@@ -351,11 +354,15 @@ static float r16(float f) {
         if (rest > 0x1000 || (rest == 0x1000 && (hm & 1))) r++;
         h = (u16)(sign | r);
     }
-    return f16[h];
+    return h;
 }
+static float r16(float f) { return f16[to_f16(f)]; }
 static void round16(float *x, u64 n) { if (emu16) for (u64 i = 0; i < n; i++) x[i] = r16(x[i]); }
 
+static int gpu_mode;                        // 0: the CPU; 1: matmuls on the GPU; 2: the GPU's math, on the CPU
+static int gpu_matmul(float *out, const Mat *m, const float *b, const float *x, int n);
 static void matmul(float *out, const Mat *m, const float *b, const float *x, int n) {
+    if (gpu_mode && m->gpu && gpu_matmul(out, m, b, x, n)) return;
     if (emu16 && m->type == 1) {
         for (u64 i = 0; i < (u64)n * m->cols; i++) emu_x[i] = r16(x[i]);
         x = emu_x;
@@ -420,6 +427,149 @@ static void attention(float *out, const float *q, const float *k, const float *v
     at.out = out; at.q = q; at.k = k; at.v = v; at.nq = nq; at.nk = nk; at.heads = heads;
     at.d = d; at.hd = d / heads; at.causal = causal;
     parallel(attn_part, heads * ((nq + QB - 1) / QB), 0);
+}
+
+// ================================================================ 2b. the GPU (-gpu)
+// The matrix multiplies, nearly all of the work, run on the NVIDIA GPU with our tensor-core
+// program k_gemm_f16_hmma (src/drivers/gpu/nvidia/whisper_sm86.asm, built on llm.asm's GEMM):
+// the model's own 16-bit weights times the inputs rounded to 16 bits, summed in 32 bits, which
+// is what whisper.cpp does on the CPU too. Everything else stays on our CPU. The weights are
+// copied into video memory once, the encoder's first; any that don't fit stay on the CPU.
+// -gpu-cpu does the same rounding on the CPU, to test without the GPU.
+//   A row of weights, as the program wants it: K 16-bit numbers, K padded to a multiple of 32
+//   with zeros; the rows padded to a multiple of 64. The inputs: B rows of K 32-bit floats.
+static int kp32(int k) { return (k + 31) & ~31; }
+static int mpad(int m) { return (m + 63) & ~63; }
+static u64 wstride(int k) { return (u64)kp32(k) * 2; }
+static u64 wbytes(const Mat *m) { return ((u64)mpad(m->rows) * wstride(m->cols) + 255) & ~255ull; }
+static double gpu_secs;                     // time spent in matmuls on the GPU
+static float *x_cpu;                        // (-gpu-cpu) the inputs, rounded to 16 bits
+
+#ifdef WHISPER_GPU
+#include "../../drivers/gpu/nvidia/nvidia.h"
+extern u8 whisper_kernels_start[], whisper_kernels_end[], k_gemm_f16_hmma[];
+static char logbuf[32768];                  // the driver's log: /home/gpu-log.txt
+static UINTN loglen;
+static int log_quiet;
+void nv_say(const char *s) {
+    if (!log_quiet) { con_attr(0x08); print("  %s\n", s); con_attr(0x07); }
+    while (*s && loglen < sizeof logbuf - 2) logbuf[loglen++] = *s++;
+    if (loglen < sizeof logbuf - 1) logbuf[loglen++] = '\n';
+    write_file("/home/gpu-log.txt", logbuf, loglen);
+}
+void nv_val(const char *label, u64 v) {
+    char line[200];
+    int n = 0;
+    while (*label && n < 170) line[n++] = *label++;
+    line[n++] = ':'; line[n++] = ' '; line[n++] = '0'; line[n++] = 'x';
+    int sh = 60;
+    while (sh && !(v >> sh & 15)) sh -= 4;
+    for (; sh >= 0; sh -= 4) line[n++] = "0123456789abcdef"[v >> sh & 15];
+    line[n] = 0;
+    nv_say(line);
+}
+static u64 prog_va, prog_size;              // the GEMM program, in video memory
+static u8 *g_stage, *g_state;               // our memory the GPU reads and writes
+static float *g_x, *g_y;
+static u64 v_x, v_w, v_used, v_cap;         // video memory: the inputs; the weights
+static u64 stage_bytes;
+// Starts the GPU; room for the inputs and outputs, and for up to `weights` bytes of weights
+static int gpu_start_hw(u64 weights, u64 max_x, u64 max_y) {
+    static NV nv;
+    static MSGQ q;
+    con_attr(0x0f); print("Starting the NVIDIA GPU (log: /home/gpu-log.txt)\n"); con_attr(0x07);
+    log_quiet = 1;
+    nv_say("TryonOS whisper");
+    if (!nv_open(&nv) || !nv_start(&nv, &q)) {
+        print("whisper: the GPU didn't start (see /home/gpu-log.txt); turn the laptop fully off and on to try again\n");
+        return 0;
+    }
+    u64 code = (u64)(whisper_kernels_end - whisper_kernels_start);
+    stage_bytes = 64 << 20;
+    g_stage = nv_sys_alloc(stage_bytes); g_state = nv_sys_alloc(4096);
+    g_x = (float *)nv_sys_alloc(max_x); g_y = (float *)nv_sys_alloc(max_y);
+    u64 v_code = nv_vram_alloc((code + 4095) & ~4095ull);
+    v_x = nv_vram_alloc(max_x);
+    if (!g_stage || !g_state || !g_x || !g_y || !v_code || !v_x) {
+        print("whisper: not enough memory for the GPU's buffers\n");
+        return 0;
+    }
+    u64 room = nv_vram_free(), spare = 64 << 20;  // (some left over, for the driver)
+    v_cap = room > spare ? room - spare : 0;
+    if (v_cap > weights) v_cap = weights;
+    v_cap &= ~0xffffull;
+    v_w = v_cap ? nv_vram_alloc(v_cap) : 0;
+    if (!v_w) { print("whisper: the GPU has no memory left for the model\n"); return 0; }
+    v_used = 0;
+    memcpy(g_stage, whisper_kernels_start, code);
+    if (!nv_copy(v_code, (u64)g_stage, (code + 255) & ~255ull)) return 0;
+    u64 off = (u64)(k_gemm_f16_hmma - whisper_kernels_start);
+    prog_va = v_code + off;
+    prog_size = code - off < 16384 ? code - off : 16384;
+    return 1;
+}
+// Rows r0..r1 of m as the program wants them, into dst
+static void pack_rows(const Mat *m, int r0, int r1, u8 *dst) {
+    u64 st = wstride(m->cols), rb = (u64)m->cols * (m->type ? 2 : 4);
+    for (int r = r0; r < r1; r++) {
+        u8 *row = dst + (u64)(r - r0) * st;
+        memset(row, 0, st);
+        if (r >= m->rows) continue;
+        const u8 *src = m->w + (u64)r * rb;
+        if (m->type == 1) { memcpy(row, src, (u64)m->cols * 2); continue; }
+        for (int c = 0; c < m->cols; c++) { float w; memcpy(&w, src + c * 4, 4); u16 h = to_f16(w); memcpy(row + c * 2, &h, 2); }
+    }
+}
+// m into video memory, through g_stage; 0 if it doesn't fit (then it stays on the CPU)
+static int gpu_upload(Mat *m) {
+    u64 st = wstride(m->cols), rows_per = stage_bytes / st;
+    int mp = mpad(m->rows);
+    if (v_used + wbytes(m) > v_cap) return 0;
+    u64 at = v_w + v_used;
+    for (int r = 0; r < mp; r += (int)rows_per) {
+        int r1 = r + (int)rows_per < mp ? r + (int)rows_per : mp;
+        pack_rows(m, r, r1, g_stage);
+        if (!nv_copy(at + (u64)r * st, (u64)g_stage, (u64)(r1 - r) * st)) return 0;
+    }
+    m->gva = at; m->gpu = 1;
+    v_used += wbytes(m);
+    return 1;
+}
+#endif
+
+static int gpu_matmul(float *out, const Mat *m, const float *b, const float *x, int n) {
+    u64 t0 = time_us();
+    if (gpu_mode == 2) {                    // -gpu-cpu: the GPU's rounding, our CPU's math
+        for (u64 i = 0; i < (u64)n * m->cols; i++) x_cpu[i] = r16(x[i]);
+        gpu_mode = 0; matmul(out, m, b, x_cpu, n); gpu_mode = 2;
+        gpu_secs += (time_us() - t0) / 1e6;
+        return 1;
+    }
+#ifdef WHISPER_GPU
+    int kp = kp32(m->cols), mp = mpad(m->rows);
+    if (kp == m->cols) memcpy(g_x, x, (u64)n * kp * 4);
+    else for (int t = 0; t < n; t++) {
+        memcpy(g_x + (u64)t * kp, x + (u64)t * m->cols, (u64)m->cols * 4);
+        memset(g_x + (u64)t * kp + m->cols, 0, (u64)(kp - m->cols) * 4);
+    }
+    if (!nv_copy(v_x, (u64)g_x, ((u64)n * kp * 4 + 255) & ~255ull)) goto fail;
+    *(volatile u32 *)(g_state + 16) = (u32)n;
+    struct { u64 y, w, x, state; u32 m, k, stride, add, ldy, swizzle; } a = {
+        (u64)g_y, m->gva, v_x, (u64)g_state, (u32)mp, (u32)kp, (u32)wstride(m->cols), 0, 0, 0 };
+    if (!nv_launch(prog_va, (u32)prog_size, (u32)(mp / 64), (u32)((n + 63) / 64), 128, 128, 0x4000, 17, &a, sizeof a)) goto fail;
+    for (int t = 0; t < n; t++) {
+        const float *y = g_y + (u64)t * mp;
+        float *o = out + (u64)t * m->rows;
+        if (b) for (int r = 0; r < m->rows; r++) o[r] = y[r] + b[r];
+        else memcpy(o, y, (u64)m->rows * 4);
+    }
+    gpu_secs += (time_us() - t0) / 1e6;
+    return 1;
+fail:
+    print("\nwhisper: the GPU stopped answering (see /home/gpu-log.txt); going on with the CPU\n");
+    gpu_mode = 0;
+#endif
+    return 0;
 }
 
 // ================================================================ 3. sound -> mel picture
@@ -630,7 +780,8 @@ static double rnd(void) { seed = seed * 6364136223846793005ull + 144269504088896
 
 // The rules about time stamps (as OpenAI's and whisper.cpp's code have them), then the best
 // token, or one picked by chance at temperature > 0. *lp: how sure it was (log of its chance).
-static int pick(float *l, const int *got, int ngot, double temp, int window_end_ts, double *lp) {
+// (applies the rules to l; the log of the sum of the chances, before text was ruled out)
+static double rules(float *l, const int *got, int ngot) {
     int nv = hp.vocab;
     l[t_not] = l[t_sot] = l[t_solm] = l[t_prev] = l[t_nosp] = l[t_translate] = l[t_transcribe] = NEG_INF;
     if (multilingual) for (int i = 0; i < nlangs; i++) l[t_sot + 1 + i] = NEG_INF;
@@ -648,7 +799,6 @@ static int pick(float *l, const int *got, int ngot, double temp, int window_end_
         for (int j = t_beg; j < got[i]; j++) l[j] = NEG_INF;
         break;
     }
-    (void)window_end_ts;
     // When time stamps are likelier, all together, than any one text token: a time stamp
     float big = NEG_INF;
     for (int i = 0; i < nv; i++) if (l[i] > big) big = l[i];
@@ -659,6 +809,12 @@ static int pick(float *l, const int *got, int ngot, double temp, int window_end_
     for (int i = t_beg; i < nv; i++) ts_sum += l[i] > NEG_INF / 2 ? fast_exp(l[i] - big) : 0;
     for (int i = 0; i < t_beg; i++) if (l[i] > text_best) text_best = l[i];
     if (ts_sum > 0 && big + m_log(ts_sum) > text_best) for (int i = 0; i < t_beg; i++) l[i] = NEG_INF;
+    return lse;
+}
+static int pick(float *l, const int *got, int ngot, double temp, int window_end_ts, double *lp) {
+    int nv = hp.vocab;
+    (void)window_end_ts;
+    double lse = rules(l, got, ngot);
     int best = 0;
     for (int i = 1; i < nv; i++) if (l[i] > l[best]) best = i;
     if (temp > 0) {                         // by chance, sharper the lower temp is
@@ -673,6 +829,160 @@ static int pick(float *l, const int *got, int ngot, double temp, int window_end_
     }
     *lp = l[best] - lse;
     return best;
+}
+
+// ================================================================ 7b. beam search
+// The default (-greedy turns it off): 5 versions of the window's text grow side by side; at
+// each step the 5 likeliest go on, and the finished ones with the best average chance of their
+// tokens wins. At temperature > 0 (when a window went wrong): 5 tries by chance, the best kept.
+// Each version has its own self-attention cache; all are at the same position, so one decoder
+// pass reads the 5 next tokens together.
+enum { MAXB = 5, MAXT = 232 };
+typedef struct { int tok[MAXT]; int n, last_ts, cache, parent, failed; double sum; } Seq;
+static float *kcs[MAXB], *vcs[MAXB], *lgs;  // the caches; the scores for each version's next token
+static int beam_size = MAXB;
+
+// Reads token tok[i] of version i (cache cache[i]), all at position pos: scores into lgs
+static void decode_multi(const int *tok, const int *cache, int ns, int pos) {
+    int D = hp.text_state, C = hp.text_ctx;
+    u64 rb = (u64)D * (tok_emb.type ? 2 : 4);
+    for (int i = 0; i < ns; i++) {
+        const u8 *row = tok_emb.w + (u64)tok[i] * rb;
+        for (int c = 0; c < D; c++) {
+            float w;
+            if (tok_emb.type) { u16 h; memcpy(&h, row + c * 2, 2); w = f16[h]; } else memcpy(&w, row + c * 4, 4);
+            d_x[(u64)i * D + c] = w + dec_pos[(u64)pos * D + c];
+        }
+    }
+    for (int l = 0; l < hp.text_layer; l++) {
+        Layer *L = &dec[l];
+        u64 lo = (u64)l * C * D, at = lo + (u64)pos * D;
+        layer_norm(d_h, d_x, &L->attn_ln, D, ns);
+        linear(d_q, &L->q, d_h, ns);
+        linear(d_a, &L->k, d_h, ns);
+        for (int i = 0; i < ns; i++) { memcpy(kcs[cache[i]] + at, d_a + (u64)i * D, (u64)D * 4); round16(kcs[cache[i]] + at, D); }
+        linear(d_a, &L->v, d_h, ns);
+        for (int i = 0; i < ns; i++) { memcpy(vcs[cache[i]] + at, d_a + (u64)i * D, (u64)D * 4); round16(vcs[cache[i]] + at, D); }
+        for (int i = 0; i < ns; i++)
+            attention(d_a + (u64)i * D, d_q + (u64)i * D, kcs[cache[i]] + lo, vcs[cache[i]] + lo, 1, pos + 1, hp.text_head, D, pos);
+        linear(d_h, &L->o, d_a, ns);
+        for (u64 i = 0; i < (u64)ns * D; i++) d_x[i] += d_h[i];
+        layer_norm(d_h, d_x, &L->cross_ln, D, ns);
+        linear(d_q, &L->cq, d_h, ns);
+        attention(d_a, d_q, cross_k[l], cross_v[l], ns, hp.audio_ctx, hp.text_head, D, -1);
+        linear(d_h, &L->co, d_a, ns);
+        for (u64 i = 0; i < (u64)ns * D; i++) d_x[i] += d_h[i];
+        layer_norm(d_h, d_x, &L->mlp_ln, D, ns);
+        linear(d_m, &L->m0, d_h, ns);
+        gelu_all(d_m, (u64)ns * 4 * D);
+        linear(d_h, &L->m2, d_m, ns);
+        for (u64 i = 0; i < (u64)ns * D; i++) d_x[i] += d_h[i];
+    }
+    layer_norm(d_last, d_x, &dec_ln, D, ns);
+    matmul(lgs, &tok_emb, 0, d_last, ns);
+}
+static void copy_cache(int to, int from, int rows) {
+    int D = hp.text_state, C = hp.text_ctx;
+    for (int l = 0; l < hp.text_layer; l++) {
+        memcpy(kcs[to] + (u64)l * C * D, kcs[from] + (u64)l * C * D, (u64)rows * D * 4);
+        memcpy(vcs[to] + (u64)l * C * D, vcs[from] + (u64)l * C * D, (u64)rows * D * 4);
+    }
+}
+// Where the window's sentences end: result (tokens kept), delta (how far the window moves)
+static void settle(const int *g, int n, int *result, int *delta) {
+    *result = 0; *delta = WINDOW;
+    for (int j = 0; j < n; j++) if (g[j] >= t_beg) { *delta = 2 * (g[j] - t_beg); *result = j + 1; }
+    // text after the last time stamp with no sentence closed at all: keep it, as one sentence
+    // to the end of the window
+    int closed = 0;
+    for (int j = 1; j < *result; j++) if (g[j] >= t_beg && g[j - 1] < t_beg) closed = 1;
+    if (!closed && n > *result) { *result = n; *delta = WINDOW; }
+}
+// One window's text, by beam search (temp 0) or the best of 5 tries (temp > 0), after the
+// prompt (np tokens, in cache 0, its scores in logits). 0: a key stopped it.
+static Seq live_a[MAXB], live_b[MAXB], fin[16];
+static int search(double temp, int np, int seek, int *got, int *ngot, double *sum_lp, int *failed) {
+    int C = hp.text_ctx, nv = hp.vocab, max = C / 2 - 4, nb = beam_size, sample = temp > 0;
+    Seq *live = live_a, *next = live_b;
+    int nl = sample ? nb : 1, nf = 0;
+    for (int s = 1; s < nl; s++) copy_cache(s, 0, np);
+    for (int s = 0; s < nl; s++) { live[s].n = 0; live[s].last_ts = -1; live[s].cache = s; live[s].sum = 0; live[s].failed = 0; }
+    for (int i = 0; i < max && nl > 0; i++) {
+        int k = pollkey();
+        if (k == K_ESC || k == 'q' || k == CTRL('c')) return 0;
+        int pos = np + i;
+        if (i == 0) for (int s = 0; s < nl; s++) memcpy(lgs + (u64)s * nv, logits, (u64)nv * 4);
+        else {
+            int tk[MAXB], ca[MAXB];
+            for (int s = 0; s < nl; s++) { tk[s] = live[s].tok[live[s].n - 1]; ca[s] = live[s].cache; }
+            decode_multi(tk, ca, nl, pos - 1);
+        }
+        struct { double score; int parent, tok; } cand[MAXB * (MAXB + 1)];
+        int nc = 0;
+        for (int s = 0; s < nl; s++) {
+            float *l = lgs + (u64)s * nv;
+            if (sample) {
+                double lp;
+                int t = pick(l, live[s].tok, live[s].n, temp, 0, &lp);
+                cand[nc].score = live[s].sum + lp; cand[nc].parent = s; cand[nc].tok = t; nc++;
+                continue;
+            }
+            double lse = rules(l, live[s].tok, live[s].n);
+            for (int j = 0; j < nb + 1; j++) {           // its nb + 1 likeliest tokens
+                int best = -1;
+                for (int t = 0; t < nv; t++) if (l[t] > NEG_INF / 2 && (best < 0 || l[t] > l[best])) best = t;
+                if (best < 0) break;
+                cand[nc].score = live[s].sum + (l[best] - lse); cand[nc].parent = s; cand[nc].tok = best; nc++;
+                l[best] = NEG_INF;
+            }
+        }
+        if (!sample)                                     // likeliest first
+            for (int a = 1; a < nc; a++)
+                for (int b = a; b > 0 && cand[b].score > cand[b - 1].score; b--) {
+                    double sc = cand[b].score; int p = cand[b].parent, t = cand[b].tok;
+                    cand[b] = cand[b - 1]; cand[b - 1].score = sc; cand[b - 1].parent = p; cand[b - 1].tok = t;
+                }
+        int nn = 0;
+        for (int c = 0; c < nc && nn < nb; c++) {
+            Seq *p = &live[cand[c].parent];
+            int t = cand[c].tok, last = t >= t_beg ? t : p->last_ts;
+            int end_eot = t == t_eot, end_audio = last >= 0 && seek + 2 * (last - t_beg) + 10 >= n_len_org;
+            int end_max = i == max - 1 || pos + 1 >= C;
+            Seq *q = end_eot || end_audio || end_max ? (nf < 16 ? &fin[nf++] : 0) : &next[nn++];
+            if (!q) continue;
+            memcpy(q->tok, p->tok, (u64)p->n * 4);
+            q->n = p->n;
+            if (!end_eot) q->tok[q->n++] = t;
+            q->last_ts = last; q->sum = cand[c].score; q->failed = end_max; q->parent = cand[c].parent;
+        }
+        // The caches: a version keeps its parent's, or a copy if its parent has another child
+        int claimed[MAXB] = { 0 };
+        for (int s = 0; s < nn; s++) {
+            int pc = live[next[s].parent].cache;
+            if (!claimed[pc]) { claimed[pc] = 1; next[s].cache = pc; } else next[s].cache = -1;
+        }
+        for (int s = 0; s < nn; s++) if (next[s].cache < 0) {
+            int f = 0;
+            while (claimed[f]) f++;
+            claimed[f] = 1;
+            copy_cache(f, live[next[s].parent].cache, pos);
+            next[s].cache = f;
+        }
+        Seq *sw = live; live = next; next = sw;
+        nl = nn;
+        if (!sample && nf >= nb) break;
+    }
+    if (!nf) for (int s = 0; s < nl && nf < 16; s++) { fin[nf] = live[s]; fin[nf++].failed = 1; }
+    if (!nf) { *ngot = 0; *sum_lp = 0; *failed = 1; return 1; }
+    int best = 0;
+    double best_score = 0;
+    for (int f = 0; f < nf; f++) {                       // the best average, the finished ones first
+        double sc = fin[f].sum / (fin[f].n ? fin[f].n : 1) - (fin[f].failed ? 1e9 : 0);
+        if (f == 0 || sc > best_score) { best = f; best_score = sc; }
+    }
+    memcpy(got, fin[best].tok, (u64)fin[best].n * 4);
+    *ngot = fin[best].n; *sum_lp = fin[best].sum; *failed = fin[best].failed;
+    return 1;
 }
 
 // ================================================================ 8. reading the .wav
@@ -843,6 +1153,86 @@ static void list_models(void) {
 }
 static void progress(u64 done) { (void)done; static int dots; if (++dots % 8 == 0) putch('.'); }
 
+// -gpu: the weight matrices into video memory (the encoder's first: it does the most work), or
+// just marked (-gpu-cpu); then one real layer's matmul on both, compared, so a GPU that gets it
+// wrong can't spoil the text
+static Mat *all_mats[600];
+static int nmats;
+static void add_mat(Mat *m) { if (nmats < 600) all_mats[nmats++] = m; }
+static int gpu_setup(void) {
+    nmats = 0;                              // (not the convolutions: as whisper.cpp, they stay on the CPU)
+    for (int l = 0; l < hp.audio_layer; l++) {
+        Layer *L = &enc[l];
+        add_mat(&L->q.w); add_mat(&L->k.w); add_mat(&L->v.w); add_mat(&L->o.w); add_mat(&L->m0.w); add_mat(&L->m2.w);
+    }
+    for (int l = 0; l < hp.text_layer; l++) {
+        Layer *L = &dec[l];
+        add_mat(&L->q.w); add_mat(&L->k.w); add_mat(&L->v.w); add_mat(&L->o.w); add_mat(&L->m0.w); add_mat(&L->m2.w);
+        add_mat(&L->cq.w); add_mat(&L->ck.w); add_mat(&L->cv.w); add_mat(&L->co.w);
+    }
+    add_mat(&tok_emb);
+    u64 weights = 0;
+    for (int i = 0; i < nmats; i++) weights += wbytes(all_mats[i]);
+    // the biggest inputs and outputs: the encoder's MLP, the decoder's, the vocabulary (1 row)
+    int A = hp.audio_ctx, E = hp.audio_state, D = hp.text_state, C = hp.text_ctx;
+    u64 x = (u64)A * kp32(4 * E), y = (u64)A * mpad(4 * E);
+    if ((u64)C * kp32(4 * D) > x) x = (u64)C * kp32(4 * D);
+    if ((u64)C * mpad(4 * D) > y) y = (u64)C * mpad(4 * D);
+    if ((u64)mpad(hp.vocab) > y) y = (u64)mpad(hp.vocab);
+    x *= 4; y *= 4;
+    int on = 0;
+    if (gpu_mode == 2) {
+        x_cpu = alloc_big(x);
+        if (!x_cpu) return 0;
+        for (int i = 0; i < nmats; i++) all_mats[i]->gpu = 1;
+        on = nmats;
+    }
+#ifdef WHISPER_GPU
+    else {
+        if (!gpu_start_hw(weights, x, y)) return 0;
+        print("putting the model in the GPU's memory (%u MB)...", weights >> 20);
+        for (int i = 0; i < nmats; i++) {
+            if (!gpu_upload(all_mats[i])) {
+                if (v_used + wbytes(all_mats[i]) <= v_cap) { print("\nwhisper: couldn't copy the model to the GPU\n"); return 0; }
+                continue;                   // (didn't fit: this one stays on the CPU)
+            }
+            on++;
+        }
+        print("\r                                                            \r");
+        if (on < nmats) print("whisper: %u MB of the model fit in the GPU's memory; the rest runs on the CPU\n", v_used >> 20);
+    }
+#else
+    else { print("whisper: this TryonOS was built without the NVIDIA driver (make NVIDIA=1)\n"); return 0; }
+#endif
+    // The check: encoder layer 0's first MLP matmul, 70 rows (two blocks of 64, one part used)
+    Mat *m = &enc[0].m0.w;
+    if (!m->gpu) return 0;
+    int n = 70;
+    float *xs = alloc_big((u64)n * m->cols * 4), *want = alloc_big((u64)n * m->rows * 4), *got = alloc_big((u64)n * m->rows * 4);
+    if (!xs || !want || !got) return 0;
+    for (u64 i = 0; i < (u64)n * m->cols; i++) xs[i] = (float)(rnd() * 2 - 1);
+    int mode = gpu_mode;
+    gpu_mode = 0; matmul(want, m, 0, xs, n);
+    gpu_mode = mode;
+    if (!gpu_matmul(got, m, 0, xs, n)) return 0;
+    float bg = 0, diff = 0;
+    for (u64 i = 0; i < (u64)n * m->rows; i++) {
+        float a = want[i] < 0 ? -want[i] : want[i], d = want[i] - got[i];
+        if (d < 0) d = -d;
+        if (!(d == d)) d = 1e30f;                                 // (NaN: certainly wrong)
+        if (a > bg) bg = a;
+        if (d > diff) diff = d;
+    }
+    int per_10k = bg > 0 ? (int)(diff / bg * 10000) : 10000;
+    free_big(xs); free_big(want); free_big(got);
+    con_attr(0x08);
+    print("GPU check: its answers are within %d.%02d%% of the CPU's", per_10k / 100, per_10k % 100);
+    if (per_10k > 100) { con_attr(0x0c); print(": wrong; using the CPU instead\n"); con_attr(0x07); return 0; }
+    print("\n");
+    con_attr(0x07);
+    return 1;
+}
+
 static void *big(u64 bytes, int *ok) { void *p = alloc_big(bytes ? bytes : 4); if (!p) *ok = 0; return p; }
 
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
@@ -859,8 +1249,11 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         else if (seq(w[i], "-o") && i + 1 < nw) { if (slen(w[++i]) < 390) scpy(outname, w[i]); }
         else if (seq(w[i], "-translate")) translate = 1;
         else if (seq(w[i], "-gpu")) gpu = 1;
+        else if (seq(w[i], "-gpu-cpu")) gpu = 2;
         else if (seq(w[i], "-debug")) debug = 1;
         else if (seq(w[i], "-f16")) emu16 = 1;
+        else if (seq(w[i], "-greedy")) beam_size = 1;
+        else if (seq(w[i], "-beam") && i + 1 < nw) { int b = 0; for (const char *c = w[++i]; *c >= '0' && *c <= '9'; c++) b = b * 10 + *c - '0'; beam_size = b < 1 ? 1 : b > MAXB ? MAXB : b; }
         else if (w[i][0] == '-') { print("whisper: I don't know %s\n", w[i]); return 1; }
         else if (slen(w[i]) < 190) scpy(wav, w[i]);
     }
@@ -869,7 +1262,6 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         print("models (whisper -list): tiny.en base.en small.en medium.en large-v3\n");
         return 1;
     }
-    if (gpu) { print("whisper: -gpu isn't ready yet; running on the CPU\n"); }
     if (!outname[0]) {                      // talk.wav -> talk.txt
         scpy(outname, wav);
         int l = slen(outname);
@@ -920,20 +1312,26 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     cross_k = big(sizeof(float *) * hp.text_layer, &ok); cross_v = big(sizeof(float *) * hp.text_layer, &ok);
     for (int l = 0; ok && l < hp.text_layer; l++) { cross_k[l] = big((u64)A * D * 4, &ok); cross_v[l] = big((u64)A * D * 4, &ok); }
     d_x = big((u64)C * D * 4, &ok); d_h = big((u64)C * D * 4, &ok); d_q = big((u64)C * D * 4, &ok);
-    d_a = big((u64)C * D * 4, &ok); d_m = big((u64)C * 4 * D * 4, &ok); d_last = big((u64)D * 4, &ok);
+    d_a = big((u64)C * D * 4, &ok); d_m = big((u64)C * 4 * D * 4, &ok); d_last = big((u64)MAXB * D * 4, &ok);
     kc = big((u64)hp.text_layer * C * D * 4, &ok); vc = big((u64)hp.text_layer * C * D * 4, &ok);
+    kcs[0] = kc; vcs[0] = vc;               // (beam search: a cache for each version)
+    for (int b = 1; ok && b < beam_size; b++) { kcs[b] = big((u64)hp.text_layer * C * D * 4, &ok); vcs[b] = big((u64)hp.text_layer * C * D * 4, &ok); }
+    lgs = big((u64)MAXB * hp.vocab * 4, &ok);
     logits = big((u64)hp.vocab * 4, &ok); logits_sot = big((u64)hp.vocab * 4, &ok);
     int heads = hp.audio_head > hp.text_head ? hp.audio_head : hp.text_head;
     scratch = big((u64)heads * ((A + QB - 1) / QB) * (A + C + 16) * 4, &ok);
     outbuf = big(64 << 20, &ok); emu_x = big((u64)A * 4 * E * 4, &ok);
     if (!ok) { cores_stop(); print("whisper: not enough memory\n"); return 1; }
+    if (gpu) { gpu_mode = gpu; if (!gpu_setup()) gpu_mode = 0; }
+    if (gpu_mode) emu16 = 1;                // (round the rest as whisper.cpp does too, as the GPU does its part)
 
     if (!make_mel(samples, nsamples)) { cores_stop(); print("whisper: not enough memory for the sound\n"); return 1; }
     {
         char t[16]; stamp(t, wav_seconds);
         const char *name = path; for (const char *p = path; *p; p++) if (*p == '\\') name = p + 1;
         con_attr(0x08);
-        print("%s, %s of sound, %d CPU cores%s; Esc stops. Saving to %s\n", name, t, cores, fast ? " (AVX2)" : "", outname);
+        print("%s, %s of sound, %s%d CPU cores%s; Esc stops. Saving to %s\n", name, t,
+              gpu_mode == 1 ? "the NVIDIA GPU and " : gpu_mode == 2 ? "the GPU's rounding on " : "", cores, fast ? " (AVX2)" : "", outname);
         con_attr(0x07);
     }
 
@@ -978,28 +1376,34 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
                 for (int i = 0; i < hp.vocab; i++) s += fast_exp(logits_sot[i] - big_);
                 nosp = fast_exp(logits_sot[t_nosp] - big_) / s;
             }
-            int pos = np, has_ts = 0, failed = 0, max = C / 2 - 4;
+            int failed = 0;
             double sum_lp = 0;
             ngot = 0; result = 0; delta = WINDOW;
-            for (int i = 0; i < max; i++) {
-                int k = pollkey();
-                if (k == K_ESC || k == 'q' || k == CTRL('c')) { stopped = 1; break; }
-                double lp;
-                int t = pick(logits, got, ngot, temps[ti], 0, &lp);
-                got[ngot++] = t;
-                sum_lp += lp;
-                if (t >= t_beg) { has_ts = 1; delta = 2 * (t - t_beg); result = ngot; }
-                if (t == t_eot || (has_ts && seek + delta + 10 >= n_len_org) || i == max - 1 || pos + 1 >= C) {
-                    if (t == t_eot) ngot--;
-                    if (i == max - 1 || pos + 1 >= C) failed = 1;
-                    // text after the last time stamp with no sentence closed at all: keep it,
-                    // as one sentence to the end of the window
-                    int closed = 0;
-                    for (int j = 1; j < result; j++) if (got[j] >= t_beg && got[j - 1] < t_beg) closed = 1;
-                    if (!closed && ngot > result) { result = ngot; delta = WINDOW; }
-                    break;
+            if (beam_size > 1) {
+                if (!search(temps[ti], np, seek, got, &ngot, &sum_lp, &failed)) { stopped = 1; break; }
+                settle(got, ngot, &result, &delta);
+            } else {                                // -greedy: the likeliest token, each step
+                int pos = np, has_ts = 0, max = C / 2 - 4;
+                for (int i = 0; i < max; i++) {
+                    int k = pollkey();
+                    if (k == K_ESC || k == 'q' || k == CTRL('c')) { stopped = 1; break; }
+                    double lp;
+                    int t = pick(logits, got, ngot, temps[ti], 0, &lp);
+                    got[ngot++] = t;
+                    sum_lp += lp;
+                    if (t >= t_beg) { has_ts = 1; delta = 2 * (t - t_beg); result = ngot; }
+                    if (t == t_eot || (has_ts && seek + delta + 10 >= n_len_org) || i == max - 1 || pos + 1 >= C) {
+                        if (t == t_eot) ngot--;
+                        if (i == max - 1 || pos + 1 >= C) failed = 1;
+                        // text after the last time stamp with no sentence closed at all: keep it,
+                        // as one sentence to the end of the window
+                        int closed = 0;
+                        for (int j = 1; j < result; j++) if (got[j] >= t_beg && got[j - 1] < t_beg) closed = 1;
+                        if (!closed && ngot > result) { result = ngot; delta = WINDOW; }
+                        break;
+                    }
+                    decode(&t, 1, pos++, -1);
                 }
-                decode(&t, 1, pos++, -1);
             }
             if (stopped) break;
             if (result > 32) {                       // the same few tokens again and again?
@@ -1049,7 +1453,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     double secs = (time_us() - t_start) / 1e6;
     con_attr(0x08);
     if (stopped) print("stopped. ");
-    print("%d s for %d s of sound. The text is in %s\n", (int)secs, (int)(seek / 100 < wav_seconds ? seek / 100 : wav_seconds), outname);
+    print("%d s for %d s of sound", (int)secs, (int)(seek / 100.0 < wav_seconds ? seek / 100.0 : wav_seconds));
+    if (gpu_mode) print(" (%d s of it in the GPU's matmuls)", (int)gpu_secs);
+    print(". The text is in %s\n", outname);
     con_attr(0x07);
     if (outlen) write_file(outname, outbuf, outlen);
     return 0;

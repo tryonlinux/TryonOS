@@ -7,4 +7,4 @@ or uses these lives in `src/`.
 | Folder | What | Licence | Used by |
 | --- | --- | --- | --- |
 | `tinycc/` | TinyCC 0.9.27, the Tiny C Compiler | LGPL 2.1 (`tinycc/COPYING`) | `src/tcc` (tcc) |
-| `llm.asm/` | llm.asm's GPU code (commit 4329d9d) | MIT (`llm.asm/LICENSE`) | gpuchat |
+| `llm.asm/` | llm.asm's GPU code (commit 4329d9d) | MIT (`llm.asm/LICENSE`) | gpuchat, whisper -gpu |

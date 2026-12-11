@@ -192,9 +192,9 @@ static void submit(u32 n) { nv_submit(VA_PB, n); }
 
 // Waits (10 s) until the GPU writes a value >= want at p.
 static int wait64(volatile u64 *p, u64 want) {
-    for (int i = 0; i < 100000; i++) {
+    for (int i = 0; i < 1000000; i++) {         // (every 10 us: whisper waits on many small jobs)
         if (*p >= want) return 1;
-        BS->Stall(100);
+        BS->Stall(10);
     }
     return 0;
 }
@@ -301,6 +301,40 @@ int nv_copy(u64 dst, u64 src, u64 size) {
     w[n++] = method(4, 0x0418, 1); w[n++] = (u32)size;
     w[n++] = method(4, 0x0300, 1); w[n++] = 0x182;          // copy, pitch to pitch
     return run_pb(w, n, "the copy engine didn't finish");
+}
+
+// ---------------------------------------------------------------- running a program
+// Runs the GPU program at GPU address prog (size bytes of code) on gx x gy blocks of `threads`
+// threads, with its arguments (len bytes) at c[0][0x160], and waits (10 s) for it to finish.
+// smem_cfg: 0 for the usual split of the 128 KB L1, else the QMD's carveout code (llm.asm's
+// batch kernels use 17: 64 KB shared). 1 if it finished. One at a time (whisper uses it).
+static u64 launch_seq;
+int nv_launch(u64 prog, u32 size, u32 gx, u32 gy, u32 threads, u32 regs, u32 shmem, u32 smem_cfg,
+              const void *args, u32 len) {
+    u32 *d = (u32 *)qmd.p;
+    if (len > 0x300 - 0x160) return 0;
+    nv_fill_qmd(d, prog, size, VA_QMD + 0x100, qmd.p + 0x100, regs, shmem);
+    d[12] = gx; d[13] = gy; d[14] = 1;
+    d[18] = threads << 16 | 0x30;
+    if (smem_cfg) {
+        d[17] = (d[17] & ~(0x3fu << 18)) | smem_cfg << 18;
+        d[20] = (d[20] & ~(0x3fu << 17)) | smem_cfg << 17;
+    }
+    memcpy(qmd.p + 0x100 + 0x160, args, len);
+    u64 v = ++launch_seq;                       // when done, the GPU writes v at +0x2000
+    d[24] = (u32)(VA_QMD + 0x2000);
+    d[25] = (u32)((VA_QMD + 0x2000) >> 32 & 0xff) | 0xa0880000;
+    d[26] = (u32)v; d[27] = (u32)(v >> 32);
+    __asm__ volatile("sfence" ::: "memory");
+    u32 *w = (u32 *)pb.p, n = 0;
+    w[n++] = method(1, 0x1698, 1); w[n++] = 0x1011;             // invalidate caches
+    w[n++] = method(1, 0x02b4, 1); w[n++] = (u32)(VA_QMD >> 8); // launch this QMD
+    w[n++] = method(1, 0x02c0, 1); w[n++] = 9;
+    submit(n);
+    if (wait64((volatile u64 *)(qmd.p + 0x2000), v)) return 1;
+    nv_say("a GPU program didn't finish");
+    nv_report_stuck();
+    return 0;
 }
 
 // ---------------------------------------------------------------- the first GPU program

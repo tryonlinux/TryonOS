@@ -102,9 +102,21 @@ build/llm/%.obj: $(LLM_SRC)
 	nasm -Werror -f win64 -I$(LLM)/ -Ithird_party/llm.asm/shared/ -o $@ $(firstword $(wildcard $(LLM)/$*.asm third_party/llm.asm/shared/$*.asm))
 EXTRA_apps/gpuchat := $(EXTRA_gpu) $(LLM_OBJ)
 build/bin/apps/gpuchat.efi: $(EXTRA_apps/gpuchat) src/bin/apps/chat.c src/voice/settings.h $(wildcard src/drivers/gpu/nvidia/*.h)
+# whisper -gpu: the driver and our 16-bit tensor-core matmul (built on llm.asm's macros), when
+# there are both
+build/llm/whisper_sm86.obj: src/drivers/gpu/nvidia/whisper_sm86.asm $(LLM_SRC)
+	@mkdir -p build/llm
+	nasm -Werror -f win64 -I$(LLM)/ -I$(LLM)/q4k/ -Ithird_party/llm.asm/shared/ -o $@ $<
+ifeq ($(NVIDIA),1)
+ifneq ($(shell command -v nasm),)
+EXTRA_apps/whisper := $(EXTRA_gpu) build/llm/whisper_sm86.obj
+CFLAGS_apps/whisper := -DWHISPER_GPU
+build/bin/apps/whisper.efi: $(EXTRA_apps/whisper) $(wildcard src/drivers/gpu/nvidia/*.h)
+endif
+endif
 build/bin/%.efi: src/bin/%.c $(LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
+	$(CC) $(CFLAGS) $(CFLAGS_$*) $(LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
 
 build/man/%: man/%
 	@mkdir -p $(dir $@)

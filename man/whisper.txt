@@ -24,10 +24,26 @@ The .wav can be any kind (16-bit is usual); whisper makes it 16 kHz mono
 itself. An .mp3 has to be turned into a .wav first, on a Mac:
   afconvert -f WAVE -d LEI16@16000 -c 1 talk.mp3 talk.wav
 
-These are OpenAI's Whisper models (MIT licence), in the files whisper.cpp
-uses, run by TryonOS's own code on every CPU core.
+Accurate or quick:
+  whisper talk.wav                  beam search (the default): keeps the 5 likeliest
+                                    versions of each sentence going and picks the best;
+                                    fewer skipped or wrong sentences, as whisper.cpp
+  whisper -greedy talk.wav          quick and dirty: just the likeliest word each time
+  whisper -beam 3 talk.wav          in between (1 to 5 versions)
 
-  -gpu    the NVIDIA GPU (not ready yet: runs on the CPU)
+  -gpu    the matrix math (nearly all the work) on the NVIDIA GPU's tensor
+          cores (the ThinkPad build; start the laptop fully off first, as for
+          gpuchat). Same 16-bit math as whisper.cpp. The model goes into the
+          GPU's memory, the encoder first; whatever doesn't fit runs on the
+          CPU. It checks the GPU's answers against the CPU's first, and uses
+          the CPU if they differ. The driver's log: /home/gpu-log.txt.
+  -gpu-cpu  the GPU's rounding on the CPU (to test it without the GPU)
   -debug  show every window's tokens      -f16  round like whisper.cpp (tests)
+
+These are OpenAI's Whisper models, in the files whisper.cpp uses, run by
+TryonOS's own code. Thanks to OpenAI (Whisper, MIT, Copyright (c) 2022
+OpenAI) and to Georgi Gerganov and the ggml authors (whisper.cpp, MIT,
+Copyright (c) 2023-2026 The ggml authors). The -gpu math is built on
+llm.asm's GPU code by Alexey Fateev (MIT). See: help credits
 
 See also: listen, chat

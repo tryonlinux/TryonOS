@@ -442,7 +442,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
 
     con_attr(0x08);
     print("TryonOS v" TRYONOS_VERSION ", Copyright (c) 2026 Jordan Tryon (MIT license)\n"
-          "With llm.asm by Alexey Fateev (MIT) and TinyCC by Fabrice Bellard (LGPL): help credits\n");
+          "With llm.asm by Alexey Fateev (MIT), TinyCC by Fabrice Bellard (LGPL),\n"
+          "Whisper by OpenAI and whisper.cpp by Georgi Gerganov (MIT): help credits\n");
     con_attr(0x07);
     print("Type 'help' to see what you can do.\n\n");
     char line[300];

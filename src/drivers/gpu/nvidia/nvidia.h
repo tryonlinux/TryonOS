@@ -106,6 +106,8 @@ u64 nv_vram_free(void);
 u8 *nv_sys_alloc(u64 size);                     // our memory, the same address for CPU and GPU
 int nv_copy(u64 dst, u64 src, u64 size);        // by the copy engine, waiting for it
 void nv_submit(u64 va, u32 n);                  // run n words of pushbuffer at GPU address va
+int nv_launch(u64 prog, u32 size, u32 gx, u32 gy, u32 threads, u32 regs, u32 shmem, u32 smem_cfg,
+              const void *args, u32 len);       // run a GPU program and wait (compute.c)
 u32 nv_gpget(void);                             // how far the GPU has read the channel's ring
 void nv_report_stuck(void);                     // log where the GPU stopped, and the firmware's messages
 // A launch description (QMD v3) for a GPU program at prog (size bytes), with its constants

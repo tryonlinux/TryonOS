@@ -289,6 +289,11 @@ currently tailored to macOS; other host platforms need build-workflow changes.
 - **TryonOS:** Jordan Tryon, [MIT](LICENSE).
 - **llm.asm:** Alexey Fateev (alesha-pro), [MIT](third_party/llm.asm/LICENSE). Both an inspiration
   and a source of adapted GPU driver code and inference kernels.
+- **Whisper:** OpenAI, [MIT](https://github.com/openai/whisper/blob/main/LICENSE). `whisper` runs
+  its speech models, written again from Whisper's published design and decoding rules.
+- **whisper.cpp:** Georgi Gerganov and the ggml authors,
+  [MIT](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE). `whisper` reads its
+  `ggml-*.bin` model files and was checked against it word for word.
 - **TinyCC:** Fabrice Bellard and contributors, [LGPL 2.1](third_party/tinycc/COPYING).
   Downloaded separately and built with the integration in `src/tcc/`.
 - **Qwen models:** the Qwen team at Alibaba Cloud. Downloaded separately; model licenses
