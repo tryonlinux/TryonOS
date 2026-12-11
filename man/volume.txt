@@ -1,0 +1,15 @@
+VOLUME - how loud sound is
+
+  volume           show it
+  volume 7         set it, from 0 (silent) to 10 (loudest)
+  volume up        one step louder (each step is 3 dB)
+  volume down      one step quieter
+
+The setting is kept in /home/.volume and comes back when TryonOS starts.
+A short blip plays at the new volume so you can hear it. In a game, m
+still turns its sound off and on.
+
+Volume needs TryonOS's sound driver (HD Audio, in the ThinkPad build):
+the PC speaker has no volume.
+
+See also: probe

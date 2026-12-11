@@ -530,9 +530,8 @@ static int run(const char *name, const char *a, const char *input, UINTN input_l
     u32 mark = big_mark();
     BS->StartImage(child, 0, 0);
     big_release(mark);                      // the big memory it didn't free
-#ifdef HDA
-    { void hda_quiet(void); hda_quiet(); }  // a note it left playing (src/drivers/sound/hda)
-#endif
+    { SOUND_SERVICE *s = config_table(&SOUND_SERVICE_ID);   // a tune it left playing
+      if (s && s->magic == SOUND_SERVICE_MAGIC) s->stop(); }
     if (capture) capture_end();
     con_attr(0x07);
     con_cursor(1);
@@ -1233,14 +1232,7 @@ int sound_muted;
 static const short *tune_at;                // the note playing now, or 0
 static u64 note_end;
 
-#ifdef HDA
-// Real sound hardware (Intel HD Audio: laptops' speakers and headphones), when built with HDA=1
-#include "drivers/sound/hda/hda.c"
-#endif
 static void tone(int hz) {
-#ifdef HDA
-    if (hda_tone(sound_muted ? 0 : hz)) return;
-#endif
     if (hz <= 0 || sound_muted) { outb(0x61, inb(0x61) & ~3); return; }
     u32 count = 1193182 / (u32)hz;
     outb(0x43, 0xb6);                       // channel 2, low byte then high byte, square wave
@@ -1248,11 +1240,39 @@ static void tone(int hz) {
     outb(0x42, (u8)(count >> 8));
     outb(0x61, inb(0x61) | 3);
 }
-void sound_stop(void) { tune_at = 0; tone(0); }
+// Real sound hardware, if the OS has a driver for it (src/drivers/sound/hda): its sound
+// service mixes and plays the tunes; else the PC speaker plays one at a time, from here.
+static int service_gone;                     // the service found no sound hardware
+static SOUND_SERVICE *service(void) {
+    static SOUND_SERVICE *s;
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        s = config_table(&SOUND_SERVICE_ID);
+        if (s && s->magic != SOUND_SERVICE_MAGIC) s = 0;
+    }
+    return service_gone ? 0 : s;
+}
+void sound_stop(void) {
+    tune_at = 0; tone(0);
+    if (service()) service()->stop();
+}
 void sound_play(const short *tune) {
+    SOUND_SERVICE *s = service();
+    if (s) {
+        if (sound_muted) return;
+        if (s->play(tune)) return;
+        service_gone = 1;                   // no sound hardware after all: the speaker from now on
+    }
     tune_at = tune;
     tone(tune[0]);
     note_end = time_us() + (u64)tune[1] * 1000;
+}
+int sound_volume(int level) {
+    SOUND_SERVICE *s = service();
+    if (!s) return -1;
+    if (level >= 0) s->set_volume(level);
+    return s->get_volume();
 }
 void sound_tick(void) {
     if (!tune_at || time_us() < note_end) return;
@@ -1263,4 +1283,5 @@ void sound_tick(void) {
 }
 void sound_wait(void) {
     while (tune_at) { sleep_ms(2); sound_tick(); }
+    while (service() && service()->busy()) sleep_ms(2);
 }

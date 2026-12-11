@@ -1,24 +1,26 @@
 // Sound through Intel High Definition Audio: the sound chip in nearly every PC since 2004 (the
 // ThinkPad X1 Extreme Gen 5's is a Realtek ALC287 codec on Intel's controller). Written from
-// Intel's published HD Audio specification. lib.c includes this file when TryonOS is built
-// with HDA=1 (on in PROFILE=thinkpad); without it, sound is the PC speaker only.
+// Intel's published HD Audio specification. os.c includes this file when TryonOS is built with
+// HDA=1 (on in PROFILE=thinkpad); without it, sound is the PC speaker only.
 //
-// It plays one tone at a time, just like the PC speaker, so every game's beeps, tunes, swoops
-// and rumbles come out of the speakers and headphones without changing the games.
-//   How: one output stream plays a 0.1 s buffer of 48 kHz 16-bit stereo over and over (the
-//   controller reads it by DMA). A tone fills the buffer with a whole number of square-wave
-//   periods, so the loop is seamless (pitches land on multiples of 10 Hz); silence is zeros.
+// It lives in the OS, not in programs, and programs use it through the sound service (lib.h:
+// SOUND_SERVICE, found as a UEFI configuration table): the OS stays loaded the whole time, so
+// its timer can keep the sound going while programs come and go. lib's sound_play etc. use the
+// service when it's there, so every game, and every program tcc makes, plays through it.
+//   The mixer: up to 4 tunes at once (voices), each a square wave with its own phase, summed.
+//   The stream: one output stream loops a ring of 48 kHz 16-bit stereo that the controller
+//   reads by DMA; every 10 ms a timer writes the next ~30 ms ahead of where it's reading.
 //   The codec: every output pin meant for a speaker, headphones or line out is switched on and
 //   connected to a DAC, and every DAC is given our stream.
-// The setup is done once, by the first program that makes a sound, and kept for every later
-// one (a UEFI configuration table says where): the buffer is never freed, because the
-// controller keeps reading it. When a program ends, lib's run() calls hda_quiet, so a note
-// can't keep playing.
+//   Volume: 0 to 10, 3 dB a step, kept in /home/.volume (the volume command sets it).
+// The hardware is set up when the first sound plays, not at boot.
 
-#define HDA_FRAMES 4800                         // 0.1 s at 48 kHz
-#define HDA_BYTES  (HDA_FRAMES * 4)             // 16-bit stereo
-#define HDA_LOUD   2500                         // the square wave's height, of 32767
-#define HDA_TAG    1                            // our stream's number, as the codec knows it
+#define RING_FRAMES 8192                        // the ring: 0.17 s
+#define RING_BYTES  (RING_FRAMES * 4)
+#define AHEAD       1440                        // frames written ahead of the controller: 30 ms
+#define VOICES      4
+#define TUNE_MAX    256                         // notes in a tune (longer ones are cut)
+#define HDA_TAG     1                           // our stream's number, as the codec knows it
 
 typedef struct HDA_PCI HDA_PCI;                 // UEFI's PCI I/O protocol (the parts we use)
 struct HDA_PCI {
@@ -33,20 +35,22 @@ struct HDA_PCI {
 static EFI_GUID HDA_PCI_ID = { 0x4cf5b200, 0x68b8, 0x4ca5, { 0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a } };
 
 typedef struct {
-    u64 magic;
-    int ok;                                     // 1: sound goes through HD Audio; 0: use the speaker
-    int hz;                                     // what the buffer holds now
-    u64 base;                                   // the controller's registers
-    u64 sd;                                     // our output stream's registers
-    u8 *buf;                                    // the sound, where the CPU sees it
-} HDA_STATE;
-static HDA_STATE *hda;
-static EFI_GUID HDA_STATE_ID = { 0x6b1d3f52, 0x0c7e, 0x4e2a, { 0x9d, 0x41, 0x58, 0xa3, 0x7c, 0x02, 0xe6, 0x19 } };
-#define HDA_MAGIC 0x6f69647561616468ull
+    short tune[TUNE_MAX * 2 + 2];               // a copy: the program's own may be gone
+    int at, on;
+    u32 left, phase, step, serial;              // frames left of this note; the wave's phase
+} VOICE;
+static struct {
+    int ok;                                     // 1 ready, 0 no HD Audio here, -1 not tried yet
+    int volume;                                 // 0 to 10
+    u64 base, sd;                               // the controller's registers; our stream's
+    i16 *ring;                                  // the sound, where the CPU sees it
+    u32 wpos, serial;                           // the next frame to write
+    VOICE v[VOICES];
+} H = { .ok = -1, .volume = 5 };
+static const short loud[11] = { 0, 710, 1000, 1420, 2000, 2830, 4000, 5660, 8000, 11300, 16000 };
 
-#define HR8(o)  (*(volatile u8 *)(hda->base + (o)))
-#define HR16(o) (*(volatile u16 *)(hda->base + (o)))
-#define HR32(o) (*(volatile u32 *)(hda->base + (o)))
+#define HR16(o) (*(volatile u16 *)(H.base + (o)))
+#define HR32(o) (*(volatile u32 *)(H.base + (o)))
 
 static u32 hda_pci(int dev, int fn, int off) {   // bus 0's configuration, through ports 0xcf8/0xcfc
     u32 a = 0x80000000u | (u32)dev << 11 | (u32)fn << 8 | (u32)(off & 0xfc), v;
@@ -60,6 +64,7 @@ static void hda_pci_write(int dev, int fn, int off, u32 v) {
     __asm__ volatile("outl %0, %1" :: "a"(v), "Nd"((u16)0xcfc));
 }
 
+// ---------------------------------------------------------------- the codec
 // One codec command, through the controller's immediate command registers: (codec, node, verb),
 // 12-bit verbs as v << 8 | payload, 4-bit ones as v << 16 | payload. ~0 if no answer.
 static u32 hda_cmd(int cad, int nid, u32 verb) {
@@ -75,8 +80,6 @@ static u32 hda_cmd(int cad, int nid, u32 verb) {
 }
 static u32 hda_param(int cad, int nid, int p) { return hda_cmd(cad, nid, 0xf0000 | p); }
 static int hda_type(int cad, int nid) { return hda_param(cad, nid, 9) >> 20 & 15; }   // 0 DAC, 2 mixer, 3 selector, 4 pin
-
-// Connection i of a node (the short list form: 4 to an answer)
 static int hda_conn(int cad, int nid, int i) { return hda_cmd(cad, nid, 0xf0200 | (i & ~3)) >> (8 * (i & 3)) & 0x7f; }
 
 // Switch a node on, and unmute its output amplifier at 0 dB (its "offset" step)
@@ -146,25 +149,51 @@ static int hda_codec(int cad) {
     return (int)pins;
 }
 
-static void hda_fill(int hz) {
-    if (hda->hz == hz) return;
-    hda->hz = hz;
-    i16 *s = (i16 *)(hda->buf + 4096);
-    if (hz <= 0) memset(s, 0, HDA_BYTES);
-    else {
-        u64 periods = ((u64)hz + 5) / 10;                            // whole periods in 0.1 s
-        if (!periods) periods = 1;
-        for (u64 i = 0; i < HDA_FRAMES; i++) {
-            i16 v = (i * periods * 2 / HDA_FRAMES) & 1 ? -HDA_LOUD : HDA_LOUD;
-            s[i * 2] = s[i * 2 + 1] = v;
+// ---------------------------------------------------------------- the mixer
+static void note_start(VOICE *v) {             // the note at v->at (skipping empty ones), or the end
+    for (;;) {
+        short hz = v->tune[v->at], ms = v->tune[v->at + 1];
+        if (!hz && !ms) { v->on = 0; return; }
+        if (ms > 0) {
+            v->left = (u32)ms * 48;
+            v->step = hz > 0 ? (u32)((u64)hz * 4294967296ull / 48000) : 0;
+            return;
         }
+        v->at += 2;
     }
-    // the controller may read memory without looking in the CPU's caches: push it out
-    for (u8 *p = (u8 *)s; p < (u8 *)s + HDA_BYTES; p += 64) __asm__ volatile("clflush (%0)" :: "r"(p) : "memory");
+}
+// count frames of the mix into the ring, from H.wpos
+static void render(u32 count) {
+    int a = loud[H.volume];
+    while (count--) {
+        int sum = 0;
+        for (int k = 0; k < VOICES; k++) {
+            VOICE *v = &H.v[k];
+            if (!v->on) continue;
+            if (!v->left) { v->at += 2; note_start(v); if (!v->on) continue; }
+            if (v->step) { sum += v->phase >> 31 ? -a : a; v->phase += v->step; }
+            v->left--;
+        }
+        if (sum > 32000) sum = 32000;
+        if (sum < -32000) sum = -32000;
+        H.ring[H.wpos * 2] = H.ring[H.wpos * 2 + 1] = (i16)sum;
+        if ((H.wpos & 15) == 15 || !count)                           // the controller may read memory
+            __asm__ volatile("clflush (%0)" :: "r"(&H.ring[(H.wpos & ~15u) * 2]) : "memory");   // without the caches
+        H.wpos = (H.wpos + 1) % RING_FRAMES;
+    }
     __asm__ volatile("mfence" ::: "memory");
 }
+// Every 10 ms: keep the ring written AHEAD frames past where the controller is reading
+static void tick(void *event, void *context) {
+    (void)event; (void)context;
+    u32 pos = *(volatile u32 *)(H.sd + 4) / 4 % RING_FRAMES;          // its position (LPIB)
+    u32 ahead = (H.wpos + RING_FRAMES - pos) % RING_FRAMES;
+    if (ahead > RING_FRAMES / 2) { H.wpos = (pos + 240) % RING_FRAMES; ahead = 240; }   // fell behind
+    if (ahead < AHEAD) render(AHEAD - ahead);
+}
 
-// Find the controller, set it and the codecs up, start the stream. 1 if sound is ready.
+// ---------------------------------------------------------------- starting it
+// Find the controller, set it and the codecs up, start the stream and the timer. 1 if ready.
 static int hda_start(void) {
     int dev = -1, fn = 0;
     for (int d = 0; d < 32 && dev < 0; d++)                         // on bus 0, where the chipset's is
@@ -177,9 +206,9 @@ static int hda_start(void) {
         }
     if (dev < 0) return 0;
     u32 bar = hda_pci(dev, fn, 0x10);
-    hda->base = bar & ~15u;
-    if ((bar >> 1 & 3) == 2) hda->base |= (u64)hda_pci(dev, fn, 0x14) << 32;
-    if (!hda->base) return 0;
+    H.base = bar & ~15u;
+    if ((bar >> 1 & 3) == 2) H.base |= (u64)hda_pci(dev, fn, 0x14) << 32;
+    if (!H.base) return 0;
     if ((hda_pci(dev, fn, 0) & 0xffff) == 0x8086)                   // Intel: traffic class 0 (TCSEL),
         hda_pci_write(dev, fn, 0x44, hda_pci(dev, fn, 0x44) & ~7u); //   or some codecs crackle
 
@@ -197,13 +226,13 @@ static int hda_start(void) {
     BS->FreePool(h);
     if (!pio) return 0;
     pio->Attributes(pio, 2, 0x200 | 0x400, 0);                       // memory and bus master on
-    UINTN pages = (4096 + HDA_BYTES + 4095) / 4096, bytes = pages * 4096;
+    UINTN pages = (4096 + RING_BYTES + 4095) / 4096, bytes = pages * 4096;
     void *host = 0, *mapping;
     u64 devaddr;
     if (ERR(pio->AllocateBuffer(pio, 0, 4, pages, &host, 0))) return 0;
     if (ERR(pio->Map(pio, 2, host, &bytes, &devaddr, &mapping)) || bytes != pages * 4096) return 0;
-    hda->buf = host;
     memset(host, 0, pages * 4096);
+    H.ring = (i16 *)((u8 *)host + 4096);
 
     if (!(HR32(8) & 1)) {                                            // in reset: bring it out
         HR32(8) |= 1;
@@ -217,56 +246,77 @@ static int hda_start(void) {
     if (!pins) return 0;
 
     // Our stream: the first output stream (they come after the input ones)
-    hda->sd = hda->base + 0x80 + (u64)(gcap >> 8 & 15) * 0x20;
-    volatile u8 *ctl = (volatile u8 *)hda->sd;
+    H.sd = H.base + 0x80 + (u64)(gcap >> 8 & 15) * 0x20;
+    volatile u8 *ctl = (volatile u8 *)H.sd;
     ctl[0] = 0;                                                      // stopped
     for (int i = 0; i < 1000 && (ctl[0] & 2); i++) BS->Stall(10);
     ctl[0] = 1;                                                      // reset it
     for (int i = 0; i < 1000 && !(ctl[0] & 1); i++) BS->Stall(10);
     ctl[0] = 0;
     for (int i = 0; i < 1000 && (ctl[0] & 1); i++) BS->Stall(10);
-    u64 *bdl = (u64 *)host;                                          // two halves of the buffer
+    u64 *bdl = (u64 *)host;                                          // two halves of the ring
     for (int k = 0; k < 2; k++) {
-        bdl[k * 2] = devaddr + 4096 + (u64)k * (HDA_BYTES / 2);
-        bdl[k * 2 + 1] = HDA_BYTES / 2;                              // length; no interrupt
+        bdl[k * 2] = devaddr + 4096 + (u64)k * (RING_BYTES / 2);
+        bdl[k * 2 + 1] = RING_BYTES / 2;                             // length; no interrupt
     }
-    hda->hz = -1;
-    hda_fill(0);
-    for (u8 *p = host; p < (u8 *)host + 64; p += 64) __asm__ volatile("clflush (%0)" :: "r"(p) : "memory");
-    *(volatile u32 *)(hda->sd + 0x18) = (u32)devaddr;                // the buffer list
-    *(volatile u32 *)(hda->sd + 0x1c) = (u32)(devaddr >> 32);
-    *(volatile u32 *)(hda->sd + 0x08) = HDA_BYTES;                   // its length, all of it
-    *(volatile u16 *)(hda->sd + 0x0c) = 1;                           // last entry
-    *(volatile u16 *)(hda->sd + 0x12) = 0x0011;                      // 48 kHz, 16-bit, stereo
+    for (u8 *p = host; p < (u8 *)host + pages * 4096; p += 64) __asm__ volatile("clflush (%0)" :: "r"(p) : "memory");
+    __asm__ volatile("mfence" ::: "memory");
+    *(volatile u32 *)(H.sd + 0x18) = (u32)devaddr;                   // the buffer list
+    *(volatile u32 *)(H.sd + 0x1c) = (u32)(devaddr >> 32);
+    *(volatile u32 *)(H.sd + 0x08) = RING_BYTES;                     // its length, all of it
+    *(volatile u16 *)(H.sd + 0x0c) = 1;                              // last entry
+    *(volatile u16 *)(H.sd + 0x12) = 0x0011;                         // 48 kHz, 16-bit, stereo
     ctl[3] = 0x1c;                                                   // clear its status
     ctl[2] = HDA_TAG << 4;                                           // its number
     ctl[0] = 2;                                                      // run
+    H.wpos = AHEAD;                                                  // (all zeros up to there)
+
+    EFI_EVENT ev;                                                    // the timer: every 10 ms
+    if (ERR(BS->CreateEvent(0x80000200, 8, (void *)tick, 0, &ev))) return 0;
+    ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(ev, 1, 100000);
     return 1;
 }
 
-// Play hz (0: silence) through HD Audio; 0 if there's none here (then lib uses the speaker).
-static int hda_tone(int hz) {
-    if (!hda) {
-        hda = config_table(&HDA_STATE_ID);                           // set up by an earlier program?
-        if (!hda || hda->magic != HDA_MAGIC) {
-            hda = 0;
-            if (hz <= 0) return 0;                                   // nothing to play yet
-            if (ERR(BS->AllocatePool(4, sizeof *hda, (void **)&hda))) { hda = 0; return 0; }
-            memset(hda, 0, sizeof *hda);
-            hda->magic = HDA_MAGIC;
-            hda->ok = hda_start();
-            BS->InstallConfigurationTable(&HDA_STATE_ID, hda);       // remembered, even if it failed
-        }
+// ---------------------------------------------------------------- the service
+static int svc_play(const short *tune) {
+    if (H.ok < 0) H.ok = hda_start();
+    if (!H.ok) return 0;
+    UINTN old = BS->RaiseTPL(8);                                     // the timer waits meanwhile
+    VOICE *v = &H.v[0];
+    for (int k = 0; k < VOICES; k++) {                               // a free voice, or the oldest
+        if (!H.v[k].on) { v = &H.v[k]; break; }
+        if (H.v[k].serial < v->serial) v = &H.v[k];
     }
-    if (!hda->ok) return 0;
-    hda_fill(hz);
+    int n = 0;
+    while (n < TUNE_MAX && (tune[n * 2] || tune[n * 2 + 1])) { v->tune[n * 2] = tune[n * 2]; v->tune[n * 2 + 1] = tune[n * 2 + 1]; n++; }
+    v->tune[n * 2] = v->tune[n * 2 + 1] = 0;
+    v->at = 0; v->on = 1; v->phase = 0; v->serial = ++H.serial;
+    note_start(v);
+    BS->RestoreTPL(old);
     return 1;
 }
-// After a program: silence, if a program has started HD Audio sound
-void hda_quiet(void) {
-    if (!hda) {
-        hda = config_table(&HDA_STATE_ID);
-        if (!hda || hda->magic != HDA_MAGIC) { hda = 0; return; }
+static void svc_stop(void) {
+    UINTN old = BS->RaiseTPL(8);
+    for (int k = 0; k < VOICES; k++) H.v[k].on = 0;
+    BS->RestoreTPL(old);
+}
+static int svc_busy(void) {
+    for (int k = 0; k < VOICES; k++) if (H.v[k].on) return 1;
+    return 0;
+}
+static void svc_set_volume(int level) { H.volume = level < 0 ? 0 : level > 10 ? 10 : level; }
+static int svc_get_volume(void) { return H.volume; }
+
+// At boot: offer the service (the hardware itself starts with the first sound)
+static void sound_service_install(void) {
+    static SOUND_SERVICE s = { SOUND_SERVICE_MAGIC, svc_play, svc_stop, svc_busy, svc_set_volume, svc_get_volume };
+    UINTN len;
+    char *v = read_file("/home/.volume", &len);
+    if (v) {
+        int l = 0;
+        for (UINTN i = 0; i < len && v[i] >= '0' && v[i] <= '9'; i++) l = l * 10 + v[i] - '0';
+        if (len && v[0] >= '0' && v[0] <= '9') svc_set_volume(l);
+        free(v);
     }
-    if (hda->ok) hda_fill(0);
+    BS->InstallConfigurationTable(&SOUND_SERVICE_ID, &s);
 }

@@ -183,7 +183,7 @@ define install
 	rm -rf "$(1)/home/examples/native"    # built on the Mac with clang (needs src/lib.h): not for tcc
 	@if [ -d bible ]; then mkdir -p "$(1)/bible" && cp -X bible/*.txt "$(1)/bible/"; fi
 	@if [ -d tests/corpus ]; then mkdir -p "$(1)/home/games" && cp -X tests/corpus/* "$(1)/home/games/"; fi
-	@for f in models/*.gguf; do [ -f "$$f" ] || continue; b=$$(basename "$$f"); \
+	@for f in models/*.gguf models/ggml-*.bin; do [ -f "$$f" ] || continue; b=$$(basename "$$f"); \
 	  size=$$(stat -f%z "$$f"); \
 	  have=$$(stat -f%z "$(1)/models/$$b" 2>/dev/null || echo 0); [ -f "$(1)/models/$$b.000" ] && have=$$size; \
 	  room=$$(df -k "$(1)" | awk 'NR==2 {print $$4 * 1024}'); \

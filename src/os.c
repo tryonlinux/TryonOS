@@ -3,6 +3,9 @@
 // /bin on the stick or a folder in it (ls.efi, apps/basic.efi, games/snake.efi ...). Your files live in /home, manual
 // pages in /man. /EFI, which makes the stick boot, is protected.
 #include "lib.h"
+#ifdef HDA
+#include "drivers/sound/hda/hda.c"          // real sound hardware: the sound service (HDA=1)
+#endif
 
 // ---------------------------------------------------------------- built-in commands
 static void cmd_cd(const char *a) {
@@ -433,6 +436,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     }
     home->Close(home);
     scpy(cwd, "\\home");                  // start in /home, like logging in on Linux
+#ifdef HDA
+    sound_service_install();                // real sound for every program (src/drivers/sound/hda)
+#endif
 
     con_attr(0x08);
     print("TryonOS v" TRYONOS_VERSION ", Copyright (c) 2026 Jordan Tryon (MIT license)\n"

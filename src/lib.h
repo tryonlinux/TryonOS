@@ -153,6 +153,21 @@ void sound_tick(void);
 void sound_wait(void);
 void sound_stop(void);
 extern int sound_muted;
+int sound_volume(int level);                    // 0-10 sets it (and returns it); -1 only asks.
+                                                // -1 back: no volume here (the PC speaker)
+// The OS's sound service, when it has real sound hardware (src/drivers/sound/hda): it mixes
+// up to 4 tunes at once and keeps them playing between frames. Found as a UEFI configuration
+// table; lib's sound_* use it when it's there, else the PC speaker.
+typedef struct {
+    u64 magic;
+    int (*play)(const short *tune);             // 1: playing; 0: no sound hardware after all
+    void (*stop)(void);                         // all of them
+    int (*busy)(void);                          // 1 while any is playing
+    void (*set_volume)(int level);              // 0-10
+    int (*get_volume)(void);
+} SOUND_SERVICE;
+#define SOUND_SERVICE_MAGIC 0x6563697672657364ull
+static EFI_GUID SOUND_SERVICE_ID = { 0x2f8a6c41, 0x93d7, 0x4b52, { 0xae, 0x10, 0x6d, 0x2c, 0x84, 0xf9, 0x37, 0x5b } };
 
 // Time
 void sleep_ms(u64 ms);
