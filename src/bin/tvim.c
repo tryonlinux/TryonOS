@@ -29,7 +29,7 @@ static Pos vstart;                          // where visual mode started
 // LazyVim's settings: numbers, ignorecase + smartcase, 2-wide indents of spaces, list (tabs and
 // trailing spaces shown)
 static int o_nu = 1, o_ic = 1, o_scs = 1, o_ts = 2, o_et = 1, o_ai = 1, o_hls = 1, o_syn = 1, o_list = 1;
-static int lang;                            // 0 plain, 1 C, 2 BASIC
+static int lang;                            // 0 plain, 1 C, 2 BASIC, 3 Lua
 static int nohl;                            // :noh: search matches not lit until the next search
 
 // ================================================================ small things
@@ -968,7 +968,7 @@ static void join_lines_cmd(int r, int count, int spaces) {
 }
 // gc / gcc: comment lines out (// for C, ' for BASIC, # otherwise), or back in if they all are.
 static void comment_lines(int r1, int r2) {
-    const char *mk = lang == 1 ? "// " : lang == 2 ? "' " : "# ";
+    const char *mk = lang == 1 ? "// " : lang == 2 ? "' " : lang == 3 ? "-- " : "# ";
     int ml = slen(mk), all = 1, least = 1 << 30;
     for (int r = r1; r <= r2; r++) {
         if (blank_line(r)) continue;
@@ -1166,7 +1166,7 @@ static void draw_row(int r) {
     }
 }
 
-// ---------------------------------------------------------------- colours for C and BASIC (tokyonight's)
+// ---------------------------------------------------------------- colours for C, BASIC and Lua (tokyonight's)
 static const char *const c_keys[] = { "if", "else", "while", "for", "do", "switch", "case", "default", "break", "continue",
     "return", "goto", "sizeof", "typedef", "struct", "union", "enum", "static", "const", "extern", "volatile",
     "register", "inline", "auto", 0 };
@@ -1175,7 +1175,15 @@ static const char *const c_types[] = { "int", "char", "void", "short", "long", "
 static const char *const c_consts[] = { "NULL", "true", "false", 0 };
 static const char *const b_keys[] = { "PRINT", "INPUT", "IF", "THEN", "ELSE", "GOTO", "GOSUB", "RETURN", "FOR", "TO", "STEP",
     "NEXT", "DIM", "LET", "END", "STOP", "DATA", "READ", "RESTORE", "ON", "AND", "OR", "NOT", "CLS", "LOCATE", "COLOR",
-    "WHILE", "WEND", "DEF", "FN", "RANDOMIZE", "POKE", "PEEK", "GET", "SCREEN", "LINE", "CIRCLE", "PSET", "SOUND", "BEEP", 0 };
+    "WHILE", "WEND", "DEF", "FN", "RANDOMIZE", "POKE", "PEEK", "GET", "SCREEN", "LINE", "CIRCLE", "PSET", "SOUND", "BEEP",
+    "OPEN", "CLOSE", "USING", "PAINT", "DRAW", "RESUME", "ERROR", "WRITE", 0 };
+static const char *const lua_keys[] = { "and", "break", "do", "else", "elseif", "end", "for", "function", "goto", "if", "in",
+    "local", "not", "or", "repeat", "return", "then", "until", "while", 0 };
+static const char *const lua_consts[] = { "nil", "true", "false", 0 };
+static const char *const lua_libs[] = { "print", "pairs", "ipairs", "next", "type", "tostring", "tonumber", "require",
+    "error", "assert", "pcall", "xpcall", "select", "rawget", "rawset", "rawequal", "rawlen", "setmetatable",
+    "getmetatable", "load", "loadfile", "dofile", "collectgarbage", "string", "table", "math", "io", "os", "utf8",
+    "coroutine", "debug", "package", "self", "_G", "_ENV", 0 };
 static int in_list(const char *const *ws, const char *s, int n, int ci) {
     for (int i = 0; ws[i]; i++) {
         if (slen(ws[i]) != n) continue;
@@ -1185,6 +1193,24 @@ static int in_list(const char *const *ws, const char *s, int n, int ci) {
     }
     return 0;
 }
+// Lua's long brackets: [[ ]], [==[ ]==]. The opener's level (number of =), or -1.
+static int lua_open(const char *s, int i, int n, int *w) {
+    if (s[i] != '[') return -1;
+    int j = i + 1;
+    while (j < n && s[j] == '=') j++;
+    if (j >= n || s[j] != '[') return -1;
+    *w = j + 1 - i;
+    return j - i - 1;
+}
+static int lua_close(const char *s, int i, int n, int level) {      // the closer's width at i, or 0
+    if (s[i] != ']') return 0;
+    int j = i + 1, k = 0;
+    while (j < n && s[j] == '=' && k < level) { j++; k++; }
+    return k == level && j < n && s[j] == ']' ? j + 1 - i : 0;
+}
+// One line of Lua: colours into a (when a isn't 0). *st carries a long comment or string on to
+// the next line: 0 none, else (level + 1) * 2, plus 1 for a string.
+static void lua_line(const char *s, int n, u8 *a, int *st);
 static int is_op_char(int c) { for (const char *p = "+-*/%=<>!&|^~?:"; *p; p++) if (*p == c) return 1; return 0; }
 // The colour of each of line r's bytes into a[]; *cmt carries "inside a /* comment" on.
 static void colour_line(int r, u8 *a, int *cmt) {
@@ -1192,6 +1218,7 @@ static void colour_line(int r, u8 *a, int *cmt) {
     int n = len(r), i = 0;
     for (int k = 0; k < n; k++) a[k] = FG;
     if (!o_syn || !lang) return;
+    if (lang == 3) { lua_line(s, n, a, cmt); return; }
     if (lang == 1) {
         int first = indent_len(r);
         if (!*cmt && first < n && s[first] == '#') {        // #include, #define ...: the word cyan, <file> green
@@ -1256,9 +1283,63 @@ static void colour_line(int r, u8 *a, int *cmt) {
         i++;
     }
 }
-static int comment_state_before(int row) {                  // is line `row` inside a /* comment?
-    if (lang != 1 || !o_syn) return 0;
+static void lua_line(const char *s, int n, u8 *a, int *st) {
+    int i = 0;
+#define PAINT(k, c) do { if (a) a[k] = (c); } while (0)
+    while (i < n) {
+        if (*st) {                                          // inside --[[ ]] or [[ ]]
+            int level = *st / 2 - 1, str = *st & 1, w = lua_close(s, i, n, level);
+            u8 col = str ? GREEN : COMMENT;
+            if (w) { for (int k = 0; k < w; k++) PAINT(i + k, col); i += w; *st = 0; }
+            else PAINT(i++, col);
+            continue;
+        }
+        int c = (u8)s[i], w, level;
+        if (c == '-' && i + 1 < n && s[i + 1] == '-') {        // -- comment, or --[[ long comment
+            PAINT(i, COMMENT); PAINT(i + 1, COMMENT); i += 2;
+            if (i < n && (level = lua_open(s, i, n, &w)) >= 0) { for (int k = 0; k < w; k++) PAINT(i + k, COMMENT); i += w; *st = (level + 1) * 2; continue; }
+            while (i < n) PAINT(i++, COMMENT);
+            break;
+        }
+        if ((level = lua_open(s, i, n, &w)) >= 0) {            // [[ long string
+            for (int k = 0; k < w; k++) PAINT(i + k, GREEN);
+            i += w; *st = (level + 1) * 2 + 1;
+            continue;
+        }
+        if (!a) {                                               // only the state matters: skip strings
+            if (c == '"' || c == '\'') { i++; while (i < n && s[i] != c) { if (s[i] == '\\') i++; i++; } }
+            i++;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            a[i++] = GREEN;
+            while (i < n && s[i] != c) {
+                if (s[i] == '\\' && i + 1 < n) { a[i++] = MAGENTA; a[i++] = MAGENTA; continue; }
+                a[i++] = GREEN;
+            }
+            if (i < n) a[i++] = GREEN;
+            continue;
+        }
+        if (is_digit(c) && (i == 0 || !is_word(s[i - 1]))) { while (i < n && (is_word(s[i]) || s[i] == '.')) a[i++] = ORANGE; continue; }
+        if (is_word(c)) {
+            int j = i;
+            while (j < n && is_word(s[j])) j++;
+            int k = j;
+            while (k < n && is_space(s[k])) k++;
+            u8 col = in_list(lua_keys, s + i, j - i, 0) ? MAGENTA : in_list(lua_consts, s + i, j - i, 0) ? ORANGE :
+                     in_list(lua_libs, s + i, j - i, 0) ? BLUE1 : (k < n && (s[k] == '(' || s[k] == '"' || s[k] == '{')) ? BLUE : FG;
+            while (i < j) a[i++] = col;
+            continue;
+        }
+        if (is_op_char(c) || c == '#') { a[i++] = CYAN; continue; }
+        i++;
+    }
+#undef PAINT
+}
+static int comment_state_before(int row) {                  // is line `row` inside a /* comment (or Lua's --[[ ]])?
+    if ((lang != 1 && lang != 3) || !o_syn) return 0;
     int cmt = 0;
+    if (lang == 3) { for (int r = 0; r < row; r++) lua_line(L[r].s, len(r), 0, &cmt); return cmt; }
     for (int r = 0; r < row; r++) {
         const char *s = L[r].s;
         int n = len(r);
@@ -1651,7 +1732,8 @@ static int read_line(int prompt, char *out, int max, const char *start) {
 // ================================================================ files
 static void set_lang(void) {
     int n = slen(fname);
-    lang = (n > 2 && (sieq(fname + n - 2, ".c") || sieq(fname + n - 2, ".h"))) ? 1 : (n > 4 && sieq(fname + n - 4, ".bas")) ? 2 : 0;
+    lang = (n > 2 && (sieq(fname + n - 2, ".c") || sieq(fname + n - 2, ".h"))) ? 1 : (n > 4 && sieq(fname + n - 4, ".bas")) ? 2 :
+           (n > 4 && sieq(fname + n - 4, ".lua")) ? 3 : 0;
 }
 // Recent files: /home/.tvim-recent, newest first, full paths ("/home/notes.txt").
 enum { NRECENT = 30 };
@@ -2030,11 +2112,12 @@ static void do_ex(const char *line) {
     }
     if (seq(cmd, "run") || seq(cmd, "make")) {
         int fl = slen(fname);
-        int c = fl > 2 && sieq(fname + fl - 2, ".c"), b = fl > 4 && sieq(fname + fl - 4, ".bas");
-        if (!c && !b) { err(":run runs .c files (with tcc) and .bas files (with basic)"); return; }
+        int c = fl > 2 && sieq(fname + fl - 2, ".c"), b = fl > 4 && sieq(fname + fl - 4, ".bas"),
+            l = fl > 4 && sieq(fname + fl - 4, ".lua");
+        if (!c && !b && !l) { err(":run runs .c files (tcc), .bas files (basic) and .lua files (lua)"); return; }
         if (dirty() && !write_to(fname, 0, nl - 1)) return;
         clean_at = nund;
-        run_outside(c ? "tcc" : "basic", fname);
+        run_outside(c ? "tcc" : b ? "basic" : "lua", fname);
         return;
     }
     if (IS("h", "help")) { run_outside("more", "/man/tvim.txt"); return; }

@@ -23,7 +23,8 @@ KEYS
     Ctrl+K                cut the current line
     Ctrl+U                paste the last cut line
     F5                    save, then run it: a .c file with tcc, a .bas
-                          file with BASIC (a key brings you back)
+                          file with BASIC, a .lua file with Lua (a key
+                          brings you back)
 
     If your keyboard or emulator catches a Ctrl key before TryonOS sees
     it, use F2 to save and F10 to exit.
@@ -34,4 +35,4 @@ EXAMPLES
     texty hello.c         then F5 to run it
 
 SEE ALSO
-    cat, basic, tcc
+    cat, basic, tcc, lua

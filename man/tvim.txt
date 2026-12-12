@@ -88,7 +88,7 @@ COMMANDS (:)
   :normal keys                            run normal-mode keys
   :marks  :reg  :=  :f                    marks, registers, line count, file info
   :!prog args                             run a TryonOS program, then come back
-  :run                                    save, then run a .c file (tcc) or .bas file (basic)
+  :run                                    save, then run a .c file (tcc), .bas file (basic) or .lua file (lua)
   :set nu ic scs et ai hls list ts=4      options (no... turns one off)
   :syntax off   :help
   Ranges: .  $  %  5,10  'a,'b  '<,'>  /pat/  .+3
@@ -102,7 +102,7 @@ LAZYVIM'S KEYS
   Space s h / s r        help;  search and replace (:%s/)
   Ctrl+S                 save (normal, insert and visual modes)
   Esc                    also clears the search's colours
-  gcc  gc{motion}  gc    comment lines out or back in (// for C, ' for BASIC, #)
+  gcc  gc{motion}  gc    comment lines out or back in (// for C, ' for BASIC, -- for Lua, #)
   While typing: words from the file pop up. Ctrl+N Ctrl+P (or arrows) choose,
   Enter or Ctrl+Y takes one, Ctrl+E closes the list, Esc leaves insert mode.
 
@@ -116,7 +116,7 @@ SETTINGS
       set nornu
   Recent files are kept in /home/.tvim-recent.
 
-Colours: C (.c .h) and BASIC (.bas) files are coloured, in tokyonight's
+Colours: C (.c .h), BASIC (.bas) and Lua (.lua) files are coloured, in tokyonight's
 moon palette. (On consoles other than TryonOS's own, the standard 16.)
 
 Not in tvim: windows and splits, more than one file at a time, Vim's

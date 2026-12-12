@@ -108,21 +108,22 @@ static void render(void) {
     con_cursor(1);
 }
 
-// F5 runs what's being edited: .c files with tcc, .bas files with BASIC
-static int runnable(void) {
+// F5 runs what's being edited: .c files with tcc, .bas files with BASIC, .lua files with Lua
+static const char *runner(void) {
     int n = slen(ename);
-    return (n > 2 && sieq(ename + n - 2, ".c")) || (n > 4 && sieq(ename + n - 4, ".bas"));
+    return n > 2 && sieq(ename + n - 2, ".c") ? "tcc" : n > 4 && sieq(ename + n - 4, ".bas") ? "basic" :
+           n > 4 && sieq(ename + n - 4, ".lua") ? "lua" : 0;
 }
+static int runnable(void) { return runner() != 0; }
 static int save_file(void);
 static void run_it(void) {
-    if (!runnable()) { scpy(emsg, "F5 runs .c and .bas files"); return; }
+    const char *prog = runner();
+    if (!prog) { scpy(emsg, "F5 runs .c, .bas and .lua files"); return; }
     if (!save_file()) return;
-    int n = slen(ename), c = sieq(ename + n - 2, ".c");
     con_attr(0x07);
     con_clear();
     con_cursor(1);
-    if (!run_program(c ? "tcc" : "basic", ename, 0, 0))
-        print(c ? "tcc isn't on this stick (/bin/tcc/tcc.efi)\n" : "BASIC isn't on this stick\n");
+    if (!run_program(prog, ename, 0, 0)) print("%s isn't on this stick\n", prog);
     con_attr(0x0b);
     print("\n-- press a key to go back to texty --");
     con_attr(0x07);
