@@ -158,6 +158,14 @@ void con_clear(void) { flush(); ST->ConOut->ClearScreen(ST->ConOut); }
 void con_goto(int c, int r) { flush(); ST->ConOut->SetCursorPosition(ST->ConOut, c, r); }
 int con_col(void) { flush(); return ST->ConOut->Mode->CursorColumn; }
 void con_cursor(int on) { flush(); ST->ConOut->EnableCursor(ST->ConOut, (u8)on); }
+int con_palette(const u32 *rgb) {
+    static EFI_GUID id = CON_COLOURS_GUID;
+    CON_COLOURS *c = config_table(&id);
+    if (!c || c->magic != CON_COLOURS_MAGIC) return 0;
+    flush();
+    memcpy(c->rgb, rgb ? rgb : c->standard, sizeof c->rgb);
+    return 1;
+}
 void con_size(int *cols, int *rows) {
     UINTN c = 80, r = 25;
     ST->ConOut->QueryMode(ST->ConOut, ST->ConOut->Mode->Mode, &c, &r);
@@ -576,6 +584,7 @@ static int run(const char *name, const char *a, const char *input, UINTN input_l
     { SOUND_SERVICE *s = config_table(&SOUND_SERVICE_ID);   // a tune it left playing
       if (s && s->magic == SOUND_SERVICE_MAGIC) s->stop(); }
     if (capture) capture_end();
+    con_palette(0);                         // the colours it set
     con_attr(0x07);
     con_cursor(1);
     if (ST->ConOut->Mode->CursorColumn != 0) putch('\n');

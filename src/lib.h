@@ -66,6 +66,14 @@ void con_goto(int col, int row);
 void con_size(int *cols, int *rows);
 void con_cursor(int on);
 int con_col(void);                              // the column the cursor is in
+// The console's 16 colours, as 0x00RRGGBB, for attributes 0-15 (text) and 0-15 << 4
+// (background): rgb, or the standard ones for 0. Text already on the screen keeps its old
+// colours until it's drawn again. A program's colours last until it ends. Returns 0 if the
+// console can't (only TryonOS's own console can).
+int con_palette(const u32 *rgb);
+typedef struct { u64 magic; u32 rgb[16], standard[16]; } CON_COLOURS;   // the console's, shared
+#define CON_COLOURS_GUID { 0x5b7c2e91, 0x4d3a, 0x4f6e, { 0x8a, 0x17, 0xc2, 0x6e, 0x90, 0x3b, 0x5d, 0x48 } }
+#define CON_COLOURS_MAGIC 0x73726f6c6f636e6full
 
 // Keyboard. Printable and control characters come back as themselves (Ctrl+S = 19);
 // special keys as K_* values.

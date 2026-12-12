@@ -78,11 +78,19 @@ build/bios/bridge.efi: src/bios/bridge.c $(DRIVERS) src/drivers/driver.h src/efi
 	  -Wl,-base:0x10000 -Wl,-fixed -Wl,-filealign:0x1000 -o $@ src/bios/bridge.c $(DRIVERS)
 	@size=$$(stat -f%z $@); [ $$size -le 327680 ] || { echo "bridge.efi is $$size bytes: more than 320 KB"; rm -f $@; exit 1; }
 # Writes them onto a disk image (or a disk) $(1); the partition table in sector 0 is kept.
+# The BIOS code goes in the gap before the first partition (sectors 1 to 64 + bridge.efi).
+# A disk whose partition starts sooner would have its file system overwritten: skip it.
 define install_bios
-	dd if=build/bios/mbr.bin of=$(1) bs=440 count=1 conv=notrunc 2>/dev/null
-	dd if=build/bios/boot.bin of=$(1) bs=512 seek=1 conv=notrunc 2>/dev/null
-	dd if=build/bios/bridge.efi of=$(1) bs=512 seek=64 conv=notrunc 2>/dev/null
-	printf '\200' | dd of=$(1) bs=1 seek=446 conv=notrunc 2>/dev/null
+	@start=$$(od -An -tu4 -j454 -N4 $(1) | tr -d ' '); \
+	need=$$(( 64 + ($$(stat -f%z build/bios/bridge.efi) + 511) / 512 )); \
+	if [ "$$start" -lt "$$need" ]; then \
+	  echo "$(1): its partition starts at sector $$start, before $$need: no BIOS boot code written (UEFI boot still works)"; \
+	else \
+	  dd if=build/bios/mbr.bin of=$(1) bs=440 count=1 conv=notrunc 2>/dev/null && \
+	  dd if=build/bios/boot.bin of=$(1) bs=512 seek=1 conv=notrunc 2>/dev/null && \
+	  dd if=build/bios/bridge.efi of=$(1) bs=512 seek=64 conv=notrunc 2>/dev/null && \
+	  printf '\200' | dd of=$(1) bs=1 seek=446 conv=notrunc 2>/dev/null; \
+	fi
 endef
 
 $(OS): src/os.c src/con.c $(LIB)

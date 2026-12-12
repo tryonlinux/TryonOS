@@ -30,7 +30,8 @@ booting and the low-level pieces.
 
 - **A real prompt.** Files and directories, command history, Tab completion, pipes,
   redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
-- **Programming on the machine itself.** Edit with `texty`; press F5 to run C or BASIC.
+- **Programming on the machine itself.** Edit with `texty` (F5 runs C or BASIC), or with
+  `tvim`, a vi-style editor with modes, operators, registers, macros and `:s`.
   TinyCC can run C immediately or produce a standalone `.efi` program.
 - **An arcade in the box.** Sixteen games, from text-mode snake and falling blocks to
   pixel pinball, a marble-chain shooter, a penguin platformer, a wireframe tank battle, and
@@ -161,6 +162,7 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | Program | What it does |
 | --- | --- |
 | [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C or BASIC files. |
+| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file. |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
 | [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features; loads text, C64 PRG, and tokenized GW-BASIC files. |
 | [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools; `-say` speaks replies as they're written, `-paddy` answers as the hey paddy assistant. Requires model files. |

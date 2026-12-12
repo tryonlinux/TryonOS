@@ -41,11 +41,62 @@ static int fetch(CHAR16 c, GLYPH *g) {
     BS->FreePool(img);
     return 1;
 }
+// Lines, corners, blocks and the status-line arrows (U+E0B0-E0B3, which no firmware font
+// has), drawn here to fit the cell, so they join up and look the same on every PC.
+static void hline(GLYPH *g, int y, int x0, int x1) { if (y < 0 || y >= gh) return; for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < gw; x++) g->row[y] |= (u16)(0x8000 >> x); }
+static void vline(GLYPH *g, int x, int y0, int y1) { if (x < 0 || x >= gw) return; for (int y = y0 < 0 ? 0 : y0; y <= y1 && y < gh; y++) g->row[y] |= (u16)(0x8000 >> x); }
+static int shape(CHAR16 c, GLYPH *g) {
+    // single lines: which arms (1 left, 2 right, 4 up, 8 down); 16: a rounded corner
+    static const struct { u16 ch; u8 arms; } single[] = {
+        { 0x2500, 3 }, { 0x2502, 12 }, { 0x250c, 10 }, { 0x2510, 9 }, { 0x2514, 6 }, { 0x2518, 5 },
+        { 0x251c, 14 }, { 0x2524, 13 }, { 0x252c, 11 }, { 0x2534, 7 }, { 0x253c, 15 },
+        { 0x256d, 26 }, { 0x256e, 25 }, { 0x256f, 21 }, { 0x2570, 22 } };
+    int m = gh / 2, cx = gw / 2, o = gh >= 24 ? 2 : 1, e = gw - 1, b = gh - 1;
+    memset(g->row, 0, sizeof g->row);
+    g->ch = c;
+    for (u32 i = 0; i < sizeof single / sizeof *single; i++) {
+        if (single[i].ch != c) continue;
+        int a = single[i].arms, r = a & 16;        // rounded: the arms stop short of the corner
+        if (a & 1) hline(g, m, 0, r ? cx - 1 : cx);
+        if (a & 2) hline(g, m, r ? cx + 1 : cx, e);
+        if (a & 4) vline(g, cx, 0, r ? m - 1 : m);
+        if (a & 8) vline(g, cx, r ? m + 1 : m, b);
+        return 1;
+    }
+    switch (c) {
+    case 0x2550: hline(g, m - o, 0, e); hline(g, m + o, 0, e); return 1;                 // ═
+    case 0x2551: vline(g, cx - o, 0, b); vline(g, cx + o, 0, b); return 1;               // ║
+    case 0x2554: hline(g, m - o, cx - o, e); hline(g, m + o, cx + o, e);                 // ╔
+                 vline(g, cx - o, m - o, b); vline(g, cx + o, m + o, b); return 1;
+    case 0x2557: hline(g, m - o, 0, cx + o); hline(g, m + o, 0, cx - o);                 // ╗
+                 vline(g, cx + o, m - o, b); vline(g, cx - o, m + o, b); return 1;
+    case 0x255a: hline(g, m + o, cx - o, e); hline(g, m - o, cx + o, e);                 // ╚
+                 vline(g, cx - o, 0, m + o); vline(g, cx + o, 0, m - o); return 1;
+    case 0x255d: hline(g, m + o, 0, cx + o); hline(g, m - o, 0, cx - o);                 // ╝
+                 vline(g, cx + o, 0, m + o); vline(g, cx - o, 0, m - o); return 1;
+    case 0x2588: for (int y = 0; y < gh; y++) hline(g, y, 0, e); return 1;               // █
+    case 0x2580: for (int y = 0; y < m; y++) hline(g, y, 0, e); return 1;                // ▀
+    case 0x2584: for (int y = m; y < gh; y++) hline(g, y, 0, e); return 1;               // ▄
+    }
+    if (c >= 0xe0b0 && c <= 0xe0b3) {             // ▶ ⟩ ◀ ⟨, as wide as the cell, as tall as it
+        for (int y = 0; y < gh; y++) {
+            int d = 2 * y + 1 - gh; if (d < 0) d = -d;                    // 0 mid-cell, gh at the edges
+            int w = (gw * (gh - d) + gh / 2) / gh;                        // how far the point reaches
+            if (w < 1) w = 1;
+            if (c == 0xe0b0) hline(g, y, 0, w - 1);
+            if (c == 0xe0b1) hline(g, y, w - 1, w - 1);
+            if (c == 0xe0b2) hline(g, y, gw - w, e);
+            if (c == 0xe0b3) hline(g, y, gw - w, gw - w);
+        }
+        return 1;
+    }
+    return 0;
+}
 static const GLYPH *glyph(CHAR16 c) {
     if (c >= 32 && c < 127) return &ascii[c - 32];
     for (int i = 0; i < nothers; i++) if (others[i].ch == c) return &others[i];
     GLYPH *g = &others[nothers < OTHERS ? nothers : OTHERS - 1];
-    if (!fetch(c, g)) return &ascii['?' - 32];
+    if (!shape(c, g) && !fetch(c, g)) return &ascii['?' - 32];
     if (nothers < OTHERS) nothers++;
     return g;
 }
@@ -72,9 +123,13 @@ static u32 boot_mode;                           // the mode the firmware chose: 
 enum { THROTTLE_US = 40000 };                   // big updates at most this often (25 a second)
 
 // The firmware console's colours (EDK2's GraphicsConsole), as 0x00RRGGBB
-static const u32 palette[16] = {
+static const u32 standard[16] = {
     0x000000, 0x000098, 0x009800, 0x009898, 0x980000, 0x980098, 0x989800, 0x989898,
     0x303030, 0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff };
+// The colours in use: standard[] unless a program sets its own (con_palette in lib.c finds
+// this through a configuration table; run() puts the standard ones back when it ends).
+static CON_COLOURS colours;
+#define palette colours.rgb
 
 static u32 *row_at(int r) { return back + (u64)((r + top) % rows) * gh * tw; }   // text row r's pixels
 static void dirty(int y0, int y1) {
@@ -118,7 +173,7 @@ static void tick(void *event, void *context) {
 static void draw(int c, int r) {
     const GLYPH *g = glyph(cell_ch[r * cols + c]);
     u8 at = cell_at[r * cols + c];
-    u32 fg = palette[at & 15], bg = palette[at >> 4 & 7];
+    u32 fg = palette[at & 15], bg = palette[at >> 4 & 15];
     u32 *p = row_at(r) + (u64)c * gw;
     for (int y = 0; y < gh; y++, p += tw) {
         u16 bits = g->row[y];
@@ -174,7 +229,7 @@ static EFI_STATUS clear(TEXT_OUT *self) {
     (void)self;
     busy = 1;
     for (int i = 0; i < cols * rows; i++) { cell_ch[i] = ' '; cell_at[i] = (u8)mode.Attribute; }
-    u32 bg = palette[mode.Attribute >> 4 & 7];
+    u32 bg = palette[mode.Attribute >> 4 & 15];
     top = 0;
     for (u64 i = 0; i < (u64)tw * th; i++) back[i] = bg;
     // The whole screen too, not just the text area: a game leaves its picture around it.
@@ -194,7 +249,7 @@ static EFI_STATUS query(TEXT_OUT *self, UINTN m, UINTN *c, UINTN *r) {
     *c = cols; *r = rows;
     return 0;
 }
-static EFI_STATUS attribute(TEXT_OUT *self, UINTN a) { (void)self; mode.Attribute = (i32)(a & 0x7f); return 0; }
+static EFI_STATUS attribute(TEXT_OUT *self, UINTN a) { (void)self; mode.Attribute = (i32)(a & 0xff); return 0; }   // 16 backgrounds, not UEFI's 8
 static EFI_STATUS go(TEXT_OUT *self, UINTN c, UINTN r) {
     (void)self;
     if (c >= (UINTN)cols || r >= (UINTN)rows) return UNSUPPORTED;
@@ -308,6 +363,9 @@ int con_fast_start(void) {
     fw_cols = (int)(screen->Mode->Info->Width / gw); fw_rows = (int)(screen->Mode->Info->Height / gh);
 #endif
     boot_mode = screen->Mode->Mode;
+    colours.magic = CON_COLOURS_MAGIC;
+    memcpy(colours.rgb, standard, sizeof standard);
+    memcpy(colours.standard, standard, sizeof standard);
     if (!layout()) return 0;
     mode.MaxMode = 1; mode.Mode = 0;
     mode.Attribute = firmware->Mode->Attribute;
@@ -324,6 +382,8 @@ int con_fast_start(void) {
     fast.Mode = &mode;
     clear(&fast);
     ST->ConOut = &fast;
+    static EFI_GUID colours_id = CON_COLOURS_GUID;
+    BS->InstallConfigurationTable(&colours_id, &colours);
     EFI_EVENT ev;                               // timer, every 40 ms (in 100 ns units)
     if (!ERR(BS->CreateEvent(0x80000200, 8, (void *)tick, 0, &ev)))
         ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(ev, 1, THROTTLE_US * 10);

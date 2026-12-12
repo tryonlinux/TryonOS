@@ -1,0 +1,123 @@
+TVIM - a vi-style editor
+
+  tvim [file]
+
+A modal editor in the style of vi and Vim, for people whose fingers
+already know them. tvim was written from scratch for TryonOS: it uses
+no code from vi, Vim or Neovim. (texty is the simple editor; tvim is
+the powerful one.)
+
+It looks like LazyVim (Neovim with LazyVim's defaults): tokyonight's
+colours, relative line numbers, the cursor's line lit, indent guides, a
+lualine status line, the : line in a box, notices in the top corner,
+word completion while you type, which-key after Space, and a start
+screen. The look and the keys are copied; none of their code is used.
+
+Typed with no file, tvim shows its start screen: f find a file, n new
+file, r recent files, c your config (/home/.tvimrc), h help, q quit.
+
+It starts in NORMAL mode, where keys move and edit. i (and a, o, ...)
+switch to INSERT mode for typing; Esc goes back. :w saves, :q quits,
+:wq does both, :q! quits without saving. :help shows this page.
+
+MOVING (a number first repeats it: 5j, 3w)
+  h j k l, arrows        left down up right
+  w b e  /  W B E        words / words with punctuation
+  0 ^ $                  line start, first non-blank, line end
+  gg G  5G  :5           first line, last line, line 5
+  f t F T x, then ; ,    to (or before) the next/previous x on the line
+  %                      the matching ( ) [ ] { }
+  { }                    paragraphs
+  H M L                  top, middle, bottom of the screen
+  Ctrl+D Ctrl+U          half a screen down / up
+  Ctrl+F Ctrl+B, PgDn PgUp   a screen down / up
+  Ctrl+E Ctrl+Y          scroll a line;  zz zt zb  put this line mid/top/bottom
+  ma  'a  `a  ''         set mark a, go to its line / its spot, back again
+
+INSERTING
+  i a I A                before/after the cursor, line start/end
+  o O                    a new line below / above
+  R                      replace (overtype) mode
+  In insert mode: Esc ends, Ctrl+W deletes a word, Ctrl+U the line,
+  Ctrl+T Ctrl+D indent more/less, Ctrl+R x inserts register x, Insert
+  toggles replace. Enter keeps the indent; } steps back one.
+
+CHANGING
+  x X                    delete the character under / before the cursor
+  r x   R                replace one character with x / overtype
+  ~                      switch case;  J gJ  join lines (with/without a space)
+  s S C D Y              change char, change line, change/delete to the end, yank line
+  Ctrl+A Ctrl+X          add / subtract 1 from the number at the cursor
+  u  Ctrl+R              undo / redo (200 steps)
+  .                      do the last change again
+  p P                    put after / before
+
+OPERATORS: an operator, then a motion or text object
+  d delete   c change   y yank (copy)   > < indent   g~ gu gU case
+  dw  d$  dd  3dd  d}  dG  dtx  cw  ciw  ci"  da(  yap  >ip  gUiw
+  Doubled, they act on whole lines: dd cc yy >> << g~~ guu gUU.
+  Text objects: iw aw iW aW (word), i" a" i' a' i` a` (quotes),
+  i( a( ib  i{ a{ iB  i[ a[  i< a<  (brackets), ip ap (paragraph).
+
+VISUAL MODE
+  v V Ctrl+V             characters, lines, a block
+  Move to grow it (or iw, ip ... to select an object), then: d x y c s
+  > < ~ u U J r p, I or A (in a block: type on every line), or :
+  for a command on the selected lines. o jumps to the other end.
+
+REGISTERS AND MACROS
+  "a before y d c p      use register a ("A adds to it)
+  "0                     the last yank;  :reg  lists them
+  qa ... q               record keys into a;  @a  play them;  @@  again
+  @:                     repeat the last : command
+
+SEARCHING
+  /text  ?text           search forward / back;  n N  next / previous
+  * #                    the word under the cursor, forward / back
+  Patterns: .  *  \+  \?  [abc] [^0-9]  ^ $  \< \>  \d \w \s  (\. for a
+  real dot). Matches are lit up; :noh turns that off until the next search.
+
+COMMANDS (:)
+  :w [file]  :q  :wq  :x  ZZ  ZQ  :q!     save, quit
+  :e file    :e!   :r file                open, reload, read a file in
+  :5  :$                                  go to a line
+  :s/old/new/   :%s/old/new/g  :&         replace (g: all on the line,
+                                          i: ignore case; & in new is the match)
+  :d  :y  :>  :<  :j  :m 0  :t $          delete, yank, indent, join, move, copy lines
+  :g/pat/d  :v/pat/d  :g/pat/s//x/        lines that match (or don't)
+  :normal keys                            run normal-mode keys
+  :marks  :reg  :=  :f                    marks, registers, line count, file info
+  :!prog args                             run a TryonOS program, then come back
+  :run                                    save, then run a .c file (tcc) or .bas file (basic)
+  :set nu ic scs et ai hls list ts=4      options (no... turns one off)
+  :syntax off   :help
+  Ranges: .  $  %  5,10  'a,'b  '<,'>  /pat/  .+3
+
+LAZYVIM'S KEYS
+  Space                  the leader: wait a moment and which-key lists what's next
+  Space f f / f n / f r / f c   find a file, new file, recent files, config
+  Space q q              quit;  Space w  save;  Space b d  close the file
+  Space u l / u L / u g / u c   line numbers, relative numbers, indent guides, cursor line
+  Space u r              clear the search's colours and redraw
+  Space s h / s r        help;  search and replace (:%s/)
+  Ctrl+S                 save (normal, insert and visual modes)
+  Esc                    also clears the search's colours
+  gcc  gc{motion}  gc    comment lines out or back in (// for C, ' for BASIC, #)
+  While typing: words from the file pop up. Ctrl+N Ctrl+P (or arrows) choose,
+  Enter or Ctrl+Y takes one, Ctrl+E closes the list, Esc leaves insert mode.
+
+SETTINGS
+  Like LazyVim: line numbers and relative numbers, cursor line, indent
+  guides, ignorecase + smartcase, 2-space indents (tvim switches to 4 or to
+  tabs if the file uses them), spaces for tabs, autoindent, tabs shown as >
+  and trailing spaces as -, search highlighting, scrolloff 4.
+  /home/.tvimrc runs : commands at start, one a line (" starts a comment):
+      set ts=4
+      set nornu
+  Recent files are kept in /home/.tvim-recent.
+
+Colours: C (.c .h) and BASIC (.bas) files are coloured, in tokyonight's
+moon palette. (On consoles other than TryonOS's own, the standard 16.)
+
+Not in tvim: windows and splits, more than one file at a time, Vim's
+scripting language and plugins, \( \) groups and \| in patterns.
