@@ -8,7 +8,7 @@ no code from vi, Vim or Neovim. (texty is the simple editor; tvim is
 the powerful one.)
 
 It looks like LazyVim (Neovim with LazyVim's defaults): tokyonight's
-colours, relative line numbers, the cursor's line lit, indent guides, a
+colours, line numbers, the cursor's line lit, indent guides, a
 lualine status line, the : line in a box, notices in the top corner,
 word completion while you type, which-key after Space, and a start
 screen. The look and the keys are copied; none of their code is used.
@@ -107,13 +107,14 @@ LAZYVIM'S KEYS
   Enter or Ctrl+Y takes one, Ctrl+E closes the list, Esc leaves insert mode.
 
 SETTINGS
-  Like LazyVim: line numbers and relative numbers, cursor line, indent
+  Like LazyVim: line numbers (plain ones; LazyVim's relative numbers,
+  each line's distance from the cursor, with set rnu), cursor line, indent
   guides, ignorecase + smartcase, 2-space indents (tvim switches to 4 or to
   tabs if the file uses them), spaces for tabs, autoindent, tabs shown as >
   and trailing spaces as -, search highlighting, scrolloff 4.
   /home/.tvimrc runs : commands at start, one a line (" starts a comment):
       set ts=4
-      set nornu
+      set rnu
   Recent files are kept in /home/.tvim-recent.
 
 Colours: C (.c .h), BASIC (.bas) and Lua (.lua) files are coloured, in tokyonight's

@@ -1111,7 +1111,7 @@ static void put_reg(int reg, int after, int count) {
 
 // ================================================================ the screen
 // The look of LazyVim (Neovim with its defaults): tokyonight's "moon" colours, put into the
-// console's 16 (con_palette), relative line numbers, the cursor's line lit, indent guides,
+// console's 16 (con_palette), line numbers (relative ones with :set rnu), the cursor's line lit, indent guides,
 // a lualine status line at the bottom, the : line in a box, notices in the corner, word
 // completion while typing, which-key after Space, and a start screen.
 enum { BG, BG_DARK, BG_HL, VISUAL, GUTTER, SEARCH, COMMENT, FG, BLUE, CYAN, GREEN, MAGENTA, ORANGE, YELLOW, RED, BLUE1 };
@@ -1121,7 +1121,7 @@ static const u8 plain[16] = { 0, 0, 0, 1, 8, 3, 8, 7, 9, 11, 10, 13, 6, 14, 12, 
 static int themed;
 static u8 at(int fg, int bg) { return themed ? (u8)(fg | bg << 4) : (u8)(plain[fg] | (plain[bg] & 7) << 4); }
 
-static int o_rnu = 1, o_cul = 1, o_ig = 1;
+static int o_rnu = 0, o_cul = 1, o_ig = 1;                 // relative numbers off: plain ones are clearer
 static int dash;                                            // the start screen is showing
 
 static CHAR16 scr[MAXH][MAXW], shown[MAXH][MAXW];
@@ -1812,7 +1812,7 @@ static int write_to(const char *name, int r1, int r2) {
     if (r1 == 0 && r2 == nl - 1 && nl == 1 && !len(0)) n = 0;
     int ok = write_file(name, s, (UINTN)n);
     free(s);
-    if (!ok) { err(is_protected(name) ? "Can't write: /EFI is protected (it makes the USB stick boot)" : sf(t, "Can't write \"%s\" (is the stick full or write-protected?)", name)); return 0; }
+    if (!ok) { err(is_protected(name) ? "Can't write: /EFI and /boot are protected (they make the USB stick boot)" : sf(t, "Can't write \"%s\" (is the stick full or write-protected?)", name)); return 0; }
     say(sf(t, "\"%s\" %dL, %dB written", name, r2 - r1 + 1, n));
     return 1;
 }
