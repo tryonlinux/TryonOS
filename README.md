@@ -129,7 +129,7 @@ sound, and **Q** or **Esc** to quit; each game's manual has the exact controls.
 
 ### Boot a real PC
 
-Use a FAT32 USB stick and copy the build onto its mounted volume:
+Use a FAT32 USB stick (or an exFAT one, below) and copy the build onto its mounted volume:
 
 ```sh
 make usb USB=/Volumes/TRYONOS
@@ -139,6 +139,13 @@ Eject it, plug it into the PC, and choose it from the firmware's boot menu. The 
 executables are unsigned, so Secure Boot must permit them. For a legacy BIOS machine,
 the additional `make usb-bios DISK=/dev/diskN` step installs boot sectors; check the
 device carefully, since that command writes to the selected disk.
+
+FAT32 can't hold a file over 4 GB. For bigger files (an offline Wikipedia, a big model),
+`make usb-format DISK=/dev/diskN` erases the stick and makes it exFAT: a small FAT32
+partition `BOOT` that PCs boot from (shown as `/boot`; with room before it for the BIOS
+boot code), and an exFAT partition `TRYONOS` with everything else, which becomes `/`.
+Big things go in `/data`, a folder each (`/data/models`, `/data/wikipedia`). Then
+`make usb USB=/Volumes/TRYONOS` (it fills `BOOT` too) and `make usb-bios` as above.
 
 The optional ThinkPad/NVIDIA build is:
 
@@ -311,6 +318,7 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`src/tcc/`](src/tcc/) | TinyCC integration, C library, headers, and program startup. |
 | [`third_party/llm.asm/`](third_party/llm.asm/) | Documentation/license for the GPU assembly fetched from upstream. |
 | [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
+| [`src/exfat.c`](src/exfat.c) | exFAT, read and write, for sticks with no 4 GB file limit (plain C that also builds on the Mac). |
 | [`src/gbc/`](src/gbc/) | The Game Boy: CPU, memory and cartridges, picture, and sound, in plain C that also builds on the Mac. |
 | [`man/`](man/) | The manuals shown by `help`. |
 | [`examples/`](examples/) | C and BASIC programs to try and modify. |
@@ -321,7 +329,8 @@ Host-side tools live in [`tools/`](tools/): `fetch.sh` downloads pinned dependen
 `make fetch-voice` alone);
 `diary.py` exports diary vaults; `gguf_info.py` inspects model files; `bible_convert.py`
 converts Bible texts; `vbios_info.py` inspects saved VBIOS data; `nvidia_boot.py` packages
-the GPU boot components; `usb_bios.sh` installs the legacy boot code; and `mic_capture.sh`
+the GPU boot components; `usb_bios.sh` installs the legacy boot code; `usb_format.sh` (`make usb-format`) lays a stick out
+as FAT32 `/boot` plus exFAT `/`; and `mic_capture.sh`
 collects, on Linux, what the audio DSP and its microphones do there (for comparison).
 
 ### Checks you can run
@@ -330,6 +339,7 @@ collects, on Linux, what the audio DSP and its microphones do there (for compari
 make keys-test                 # keyboard parsing, state, repeat, and cleanup
 make crypto-test               # cryptographic checks against reference vectors/tools
 make gbc-test                  # gbc's emulator against Game Boy test ROMs (make fetch gets them)
+make exfat-test                # exFAT vs disk images macOS writes; fsck_exfat on what TryonOS writes
 python3 tests/keys_qemu.py      # PS/2 and USB events, then restored shell input
 
 make keys-graphics-build

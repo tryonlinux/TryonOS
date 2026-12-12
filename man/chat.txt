@@ -48,8 +48,9 @@ MODELS
   saying so (copy it again).
   With several models in /models, chat lists them with their sizes and
   asks which one to load; Enter takes the biggest that fits in memory.
-  FAT32 can't hold files over 4 GB, so big models are split into parts
-  called name.gguf.000, name.gguf.001 ... (make usb does this for you).
+  On an exFAT stick they're in /data/models (/models finds them there),
+  whole. FAT32 can't hold files over 4 GB, so there big models are split
+  into parts called name.gguf.000, name.gguf.001 ... (make usb does this).
 
 SPEED
   chat uses every core of the CPU. It needs as much memory as the model

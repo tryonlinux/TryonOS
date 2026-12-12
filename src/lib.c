@@ -14,6 +14,178 @@ static EFI_GUID FS_GUID           = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x
 static EFI_GUID FILE_INFO_GUID    = {0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static EFI_GUID TEXT_IN_EX_GUID   = {0xdd9e7534, 0x7762, 0x4698, {0x8c, 0x14, 0xf5, 0x85, 0x17, 0xa6, 0x25, 0xaa}};
 
+// ---------------------------------------------------------------- the stick's file systems
+// A stick is one FAT32 partition (as it always was), or two (make usb-format): a small FAT32 one
+// that PCs boot from, then an exFAT one with everything else, because FAT32 can't hold a file
+// over 4 GB. Then exFAT (src/exfat.c, through Block I/O) is the top, /, and the FAT32 partition
+// shows up as /boot. Big things go in /data, a folder each: /data/models, /data/wikipedia.
+// vol, the top every program opens files through, is our own FILE that does this; and /models
+// means /data/models when that's there, so programs that load models needn't know.
+#include "exfat.c"
+static u32 exfat_now(void) {
+    EFI_TIME t;
+    if (ERR(ST->RuntimeServices->GetTime(&t, 0)) || t.Year < 1980) return 0;
+    return (u32)(t.Year - 1980) << 25 | (u32)t.Month << 21 | (u32)t.Day << 16 | (u32)t.Hour << 11 | (u32)t.Minute << 5 | t.Second / 2;
+}
+
+static EFI_GUID BLOCK_IO_GUID    = {0x964e5b21, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
+static EFI_GUID DEVICE_PATH_GUID = {0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
+typedef struct { u32 MediaId; u8 Removable, Present, LogicalPartition, ReadOnly, WriteCaching; u32 BlockSize, IoAlign; u64 LastBlock; } BLOCK_MEDIA;
+typedef struct BLOCK_IO {
+    u64 Revision; BLOCK_MEDIA *Media; void *Reset;
+    EFI_STATUS (*ReadBlocks)(struct BLOCK_IO *, u32 media, u64 lba, UINTN size, void *buf);
+    EFI_STATUS (*WriteBlocks)(struct BLOCK_IO *, u32 media, u64 lba, UINTN size, void *buf);
+    EFI_STATUS (*FlushBlocks)(struct BLOCK_IO *);
+} BLOCK_IO;
+
+// 512-byte sectors to or from a disk: straight when the disk allows, else through an aligned
+// buffer (disks with 4 KB blocks: a part block written is read first; or ones that need
+// aligned memory).
+static int disk_io(void *ctx, u64 lba, u32 count, void *buf, int write) {
+    BLOCK_IO *b = ctx;
+    u32 bs = b->Media->BlockSize, al = b->Media->IoAlign, id = b->Media->MediaId;
+    if (write && b->Media->ReadOnly) return 0;
+    if (bs == 512 && (al <= 1 || ((u64)buf & (al - 1)) == 0))
+        return !ERR(write ? b->WriteBlocks(b, id, lba, (UINTN)count * 512, buf) : b->ReadBlocks(b, id, lba, (UINTN)count * 512, buf));
+    static u8 *bounce;
+    if (bs > 65536 || bs < 512) return 0;
+    if (!bounce && !(bounce = malloc(65536 + 4096))) return 0;
+    u8 *bb = (u8 *)(((u64)bounce + 4095) & ~4095ull), *at_buf = buf;
+    u64 at = lba * 512, left = (u64)count * 512;
+    while (left) {
+        u64 blk = at / bs, in = at % bs, nblk = (in + left + bs - 1) / bs;
+        if (nblk * bs > 65536) nblk = 65536 / bs;
+        u64 k = nblk * bs - in;
+        if (k > left) k = left;
+        if ((!write || in || k % bs) && ERR(b->ReadBlocks(b, id, blk, nblk * bs, bb))) return 0;
+        if (write) {
+            memcpy(bb + in, at_buf, k);
+            if (ERR(b->WriteBlocks(b, id, blk, nblk * bs, bb))) return 0;
+        } else memcpy(at_buf, bb + in, k);
+        at_buf += k; at += k; left -= k;
+    }
+    return 1;
+}
+// A device path's length in bytes: all of it (to its end node), or without its last node (a
+// partition's path without the partition is its disk's).
+static UINTN dp_len(const u8 *p, int drop_last) {
+    UINTN at = 0, last = 0;
+    while (!(p[at] == 0x7f && p[at + 1] == 0xff)) {
+        UINTN l = p[at + 2] | p[at + 3] << 8;
+        if (l < 4) break;
+        last = at; at += l;
+    }
+    return drop_last ? last : at;
+}
+// An exFAT partition on the disk we started from, if there is one: its top folder.
+static FILE *exfat_on_boot_disk(void) {
+    UINTN n = 0;
+    EFI_HANDLE *hs = 0;
+    FILE *root = 0;
+    if (ERR(BS->LocateHandleBuffer(2 /* by protocol */, &BLOCK_IO_GUID, 0, &n, &hs))) return 0;
+    u8 *boot = 0;
+    BS->HandleProtocol(BOOTDEV, &DEVICE_PATH_GUID, (void **)&boot);
+    UINTN bl = boot ? dp_len(boot, 1) : 0;
+    for (UINTN i = 0; i < n && !root; i++) {
+        BLOCK_IO *b;
+        if (ERR(BS->HandleProtocol(hs[i], &BLOCK_IO_GUID, (void **)&b)) || !b->Media->Present) continue;
+        u8 *dp = 0;
+        BS->HandleProtocol(hs[i], &DEVICE_PATH_GUID, (void **)&dp);
+        if (boot && dp) {                               // (the BIOS bridge has one disk and no paths)
+            UINTN l = dp_len(dp, b->Media->LogicalPartition);
+            int same = l == bl;
+            for (UINTN k = 0; same && k < l; k++) same = dp[k] == boot[k];
+            if (!same) continue;
+        }
+        int rw = !b->Media->ReadOnly;
+        if (b->Media->LogicalPartition) { root = exfat_mount(disk_io, b, 0, rw); continue; }
+        u8 mbr[512];                                    // a whole disk: its MBR's exFAT partitions
+        if (!disk_io(b, 0, 1, mbr, 0) || mbr[510] != 0x55 || mbr[511] != 0xaa) continue;
+        for (int k = 0; k < 4 && !root; k++)
+            if (mbr[446 + k * 16 + 4] == 7) root = exfat_mount(disk_io, b, *(u32 *)(mbr + 446 + k * 16 + 8), rw);
+    }
+    BS->FreePool(hs);
+    return root;
+}
+
+// The top: the root file system (inner), plus "boot" when listing it if that's separate.
+typedef struct { FILE f; FILE *inner; int listed_boot; } TOP;
+static FILE *fat_vol, *root_vol;                        // root_vol: exFAT's top, or fat_vol
+static TOP top_vol;
+static FILE top_proto;
+static const CHAR16 *under(const CHAR16 *p, const char *name) {  // \name or \name\...: what's after it
+    while (*p == '\\') p++;
+    for (; *name; p++, name++) if ((*p | 32) != *name) return 0;
+    return *p && *p != '\\' ? 0 : p;
+}
+static int top_path(const CHAR16 *p) {                  // "", "\", "\." ...
+    for (; *p; p++) if (*p != '\\' && !(*p == '.' && (p[1] == 0 || p[1] == '\\'))) return 0;
+    return 1;
+}
+static EFI_STATUS top_open(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 attr) {
+    (void)self;
+    const CHAR16 *rest;
+    static CHAR16 slash[] = { '\\', 0 };
+    if (root_vol != fat_vol && (rest = under(path, "boot")))
+        return fat_vol->Open(fat_vol, out, *rest ? (CHAR16 *)rest : slash, mode, attr);
+    static int data_models = -1;                        // /models: /data/models, if that's there
+    if ((rest = under(path, "models"))) {
+        if (data_models < 0) {
+            static CHAR16 dm[] = { '\\', 'd', 'a', 't', 'a', '\\', 'm', 'o', 'd', 'e', 'l', 's', 0 };
+            FILE *f;
+            data_models = !ERR(root_vol->Open(root_vol, &f, dm, MODE_READ, 0));
+            if (data_models) f->Close(f);
+        }
+        if (data_models) {
+            CHAR16 p[420] = { '\\', 'd', 'a', 't', 'a', '\\', 'm', 'o', 'd', 'e', 'l', 's', 0 };
+            for (int k = 0; rest[k] && k < 400; k++) p[12 + k] = rest[k], p[13 + k] = 0;
+            return root_vol->Open(root_vol, out, p, mode, attr);
+        }
+    }
+    FILE *f;
+    EFI_STATUS s = root_vol->Open(root_vol, &f, path, mode, attr);
+    if (ERR(s)) return s;
+    if (!top_path(path) || root_vol == fat_vol) { *out = f; return s; }
+    TOP *t = malloc(sizeof *t);
+    if (!t) { f->Close(f); return X_DEVICE_ERROR; }
+    t->f = top_proto; t->inner = f; t->listed_boot = 0;
+    *out = &t->f;
+    return 0;
+}
+static EFI_STATUS top_close(FILE *self) {
+    TOP *t = (TOP *)self;
+    if (t == &top_vol) return 0;
+    EFI_STATUS s = t->inner->Close(t->inner);
+    free(t);
+    return s;
+}
+static EFI_STATUS top_delete(FILE *self) { top_close(self); return 2; }   // a "warning": the top stays
+static EFI_STATUS top_read(FILE *self, UINTN *n, void *buf) {
+    TOP *t = (TOP *)self;
+    UINTN room = *n;
+    EFI_STATUS s = t->inner->Read(t->inner, n, buf);
+    if (ERR(s) || *n || t->listed_boot || root_vol == fat_vol) return s;
+    static const CHAR16 name[] = { 'b', 'o', 'o', 't', 0 };
+    if (room < 90) { *n = 90; return X_TOO_SMALL; }
+    FILE_INFO *i = buf;
+    memset(i, 0, 90);
+    i->Size = 90; i->Attribute = 0x10;
+    for (int k = 0; k < 5; k++) i->Name[k] = name[k];
+    t->listed_boot = 1;
+    *n = 90;
+    return 0;
+}
+static EFI_STATUS top_write(FILE *self, UINTN *n, void *buf) { FILE *f = ((TOP *)self)->inner; return f->Write(f, n, buf); }
+static EFI_STATUS top_get_pos(FILE *self, u64 *pos) { FILE *f = ((TOP *)self)->inner; return ((EFI_STATUS (*)(FILE *, u64 *))f->GetPosition)(f, pos); }
+static EFI_STATUS top_set_pos(FILE *self, u64 pos) {
+    TOP *t = (TOP *)self;
+    t->listed_boot = 0;
+    return ((EFI_STATUS (*)(FILE *, u64))t->inner->SetPosition)(t->inner, pos);
+}
+static EFI_STATUS top_get_info(FILE *self, EFI_GUID *g, UINTN *n, void *buf) { FILE *f = ((TOP *)self)->inner; return f->GetInfo(f, g, n, buf); }
+static EFI_STATUS top_set_info(FILE *self, EFI_GUID *g, UINTN n, void *buf) { FILE *f = ((TOP *)self)->inner; return f->SetInfo(f, g, n, buf); }
+static EFI_STATUS top_flush(FILE *self) { FILE *f = ((TOP *)self)->inner; return f->Flush(f); }
+
 // ---------------------------------------------------------------- start-up
 int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     ST = st; BS = st->BootServices; IMAGE = image;
@@ -22,7 +194,15 @@ int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     LOADED_IMAGE *li; FS *fs;
     if (ERR(BS->HandleProtocol(image, &LOADED_IMAGE_GUID, (void **)&li))) return 0;
     BOOTDEV = li->DeviceHandle;
-    if (ERR(BS->HandleProtocol(BOOTDEV, &FS_GUID, (void **)&fs)) || ERR(fs->OpenVolume(fs, &vol))) return 0;
+    if (ERR(BS->HandleProtocol(BOOTDEV, &FS_GUID, (void **)&fs)) || ERR(fs->OpenVolume(fs, &fat_vol))) return 0;
+    top_proto = (FILE){ 0x10000, top_open, top_close, top_delete, top_read, top_write, (void *)top_get_pos,
+                        (void *)top_set_pos, top_get_info, top_set_info, top_flush };
+    root_vol = fat_vol;                     // exFAT is the top if it's on this stick with TryonOS on it
+    FILE *x = exfat_on_boot_disk(), *bin;
+    static CHAR16 bin_path[] = { '\\', 'b', 'i', 'n', 0 };
+    if (x && !ERR(x->Open(x, &bin, bin_path, MODE_READ, 0))) { bin->Close(bin); root_vol = x; }
+    top_vol = (TOP){ top_proto, root_vol, 0 };
+    vol = &top_vol.f;
     return 1;
 }
 
@@ -364,8 +544,12 @@ CHAR16 *mkpath(const char *name) {
 int is_protected(const char *name) {
     char p[512];
     full_path(name, p);
-    return (p[0] == '\\' && upper(p[1]) == 'E' && upper(p[2]) == 'F' && upper(p[3]) == 'I' &&
-            (p[4] == 0 || p[4] == '\\'));
+    for (const char *top = "EFI"; top; top = top[0] == 'E' ? "BOOT" : 0) {   // \EFI, \boot (and all in them)
+        int k = 0;
+        while (top[k] && upper(p[1 + k]) == top[k]) k++;
+        if (p[0] == '\\' && !top[k] && (p[1 + k] == 0 || p[1 + k] == '\\')) return 1;
+    }
+    return 0;
 }
 FILE *fopen_(const char *name, u64 mode, u64 attr) {
     FILE *f;

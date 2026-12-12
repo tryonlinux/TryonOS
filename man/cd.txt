@@ -22,6 +22,12 @@ DESCRIPTION
         /home    your files; you start here
         /EFI     what makes the stick boot (protected: it can't be changed)
 
+    On an exFAT stick (make usb-format on the Mac), there is no 4 GB limit
+    on a file, and two more:
+
+        /boot    the small FAT32 part PCs boot from, with /EFI (protected)
+        /data    big things, a folder each: /data/models, /data/wikipedia
+
     cd <dir>    go into <dir>, which must be inside the current one
     cd ..       go up one level
     cd /        go to the top of the stick

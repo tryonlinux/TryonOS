@@ -370,7 +370,39 @@ static EFI_GUID FS_ID           = { 0x964e5b22, 0x6459, 0x11d2, { 0x8e, 0x39, 0x
 static EFI_GUID GOP_ID          = { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
 static int guid_is(EFI_GUID *a, EFI_GUID *b) { const u8 *x = (u8 *)a, *y = (u8 *)b; for (int i = 0; i < 16; i++) if (x[i] != y[i]) return 0; return 1; }
 
+// The whole disk as UEFI's Block I/O, for lib.c to find the exFAT partition on (TryonOS's /).
+static EFI_GUID BLOCK_IO_ID = { 0x964e5b21, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
+typedef struct { u32 MediaId; u8 Removable, Present, LogicalPartition, ReadOnly, WriteCaching; u32 BlockSize, IoAlign; u64 LastBlock; } BLOCK_MEDIA;
+typedef struct BLOCK_IO {
+    u64 Revision; BLOCK_MEDIA *Media; void *Reset;
+    EFI_STATUS (*ReadBlocks)(struct BLOCK_IO *, u32 media, u64 lba, UINTN size, void *buf);
+    EFI_STATUS (*WriteBlocks)(struct BLOCK_IO *, u32 media, u64 lba, UINTN size, void *buf);
+    void *FlushBlocks;
+} BLOCK_IO;
+static BLOCK *disk;
+static BLOCK_MEDIA media;
+static EFI_STATUS blocks(u64 lba, UINTN n, u8 *p, int write) {
+    if (n % 512) return UNSUPPORTED;
+    while (n) {
+        u32 c = n / 512 > 0x8000 ? 0x8000 : (u32)(n / 512);
+        if (!(write ? disk->write(disk, lba, c, p) : disk->read(disk, lba, c, p))) return 0x8000000000000007ULL;   // a device error
+        lba += c; p += (u64)c * 512; n -= (u64)c * 512;
+    }
+    return 0;
+}
+static EFI_STATUS read_blocks(BLOCK_IO *b, u32 id, u64 lba, UINTN n, void *buf) { (void)b; (void)id; return blocks(lba, n, buf, 0); }
+static EFI_STATUS write_blocks(BLOCK_IO *b, u32 id, u64 lba, UINTN n, void *buf) { (void)b; (void)id; return blocks(lba, n, buf, 1); }
+static BLOCK_IO blockio = { 0x10000, &media, 0, read_blocks, write_blocks, 0 };
+static EFI_STATUS locate_handle_buffer(u32 how, EFI_GUID *g, void *key, UINTN *n, EFI_HANDLE **out) {
+    (void)key;
+    if (how != 2 || !guid_is(g, &BLOCK_IO_ID) || !(*out = mem_alloc(sizeof(EFI_HANDLE), 16))) return NOT_FOUND;
+    (*out)[0] = &disk_handle;
+    *n = 1;
+    return 0;
+}
+
 static EFI_STATUS handle_protocol(EFI_HANDLE h, EFI_GUID *g, void **out) {
+    if (guid_is(g, &BLOCK_IO_ID) && h == &disk_handle) { *out = &blockio; return 0; }
     if (guid_is(g, &LOADED_IMAGE_ID) && h && h != &disk_handle && h != &conin_handle && h != &conout_handle &&
         ((IMAGE *)h)->magic == IMAGE_MAGIC) { *out = &((IMAGE *)h)->li; return 0; }
     if (guid_is(g, &FS_ID) && h == &disk_handle) { *out = fs; return 0; }
@@ -450,7 +482,8 @@ EFI_STATUS bridge_main(BOOTINFO *b) {
     clock = cmos_clock();
     kb = bios_keyboard();
     power = apm_power();
-    BLOCK *disk = bios_disk(b->drive);
+    disk = bios_disk(b->drive);
+    media = (BLOCK_MEDIA){ 0, 0, 1, 0, 0, 0, 512, 0, disk->sectors ? disk->sectors - 1 : 0 };
     fs = fat_mount(disk, clock);
     if (!fs) stop("no FAT32 partition on the disk we started from");
 
@@ -465,6 +498,7 @@ EFI_STATUS bridge_main(BOOTINFO *b) {
     bs.AllocatePool = allocate_pool; bs.FreePool = free_pool;
     bs.CreateEvent = create_event; bs.WaitForEvent = wait_for_event; bs.CloseEvent = close_event; bs.CheckEvent = check_event;
     bs.HandleProtocol = handle_protocol; bs.LocateProtocol = locate_protocol;
+    bs.LocateHandleBuffer = locate_handle_buffer;
     bs.LoadImage = load_image; bs.StartImage = start_image;
     bs.Stall = stall; bs.SetWatchdogTimer = watchdog;
     bs.InstallConfigurationTable = install_table;

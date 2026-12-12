@@ -21,7 +21,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     char from_full[400], to_full[400];
     full_path(w[0], from_full); full_path(to, to_full);
     if (sieq(from_full, to_full)) return 0;                     // nothing to do
-    if (is_protected(w[0]) || is_protected(to)) { print("mv: /EFI is protected: it is what makes the USB stick boot\n"); return 1; }
+    if (is_protected(w[0]) || is_protected(to)) { print("mv: /EFI and /boot are protected: they make the USB stick boot\n"); return 1; }
     if (kind(to)) { print("mv: %s already exists (del it first)\n", to); return 1; }
 
     // Moving is renaming: we give the file a new full name in its file information.

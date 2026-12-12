@@ -22,7 +22,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     char a[400], b[400];
     full_path(w[0], a); full_path(to, b);
     if (seq(a, b)) { print("cp: that is the same file\n"); return 1; }
-    if (is_protected(to)) { print("cp: /EFI is protected: it is what makes the USB stick boot\n"); return 1; }
+    if (is_protected(to)) { print("cp: /EFI and /boot are protected: they make the USB stick boot\n"); return 1; }
     UINTN n;
     char *data = read_file(w[0], &n);
     if (!data) { print("cp: cannot read %s\n", w[0]); return 1; }

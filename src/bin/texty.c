@@ -135,7 +135,7 @@ static void run_it(void) {
 }
 static int save_file(void) {
     if (!write_file(ename, text, tlen)) {
-        scpy(emsg, is_protected(ename) ? "Can't save: /EFI is protected (it makes the USB stick boot)"
+        scpy(emsg, is_protected(ename) ? "Can't save: /EFI and /boot are protected (they make the USB stick boot)"
                                        : "Could not save! Is the USB stick full or write-protected?");
         return 0;
     }

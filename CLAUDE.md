@@ -24,6 +24,7 @@ Tests run on the Mac, not in QEMU:
 ```sh
 make keys-test               # keyboard parser (tests/keys_test.c)
 make crypto-test             # diary crypto vs reference vectors / hashlib / OpenSSL
+make exfat-test              # src/exfat.c vs images macOS writes; fsck_exfat on what it writes
 make gbc-test                # Game Boy core vs test ROMs (needs make fetch → tests/gbc-roms)
 build/gbc/gbc_test ROM [frames] [out.ppm]   # one ROM; stops on Passed/Failed
 make host / make host-whisper                # chat / whisper as native Mac programs (tests/host.c)
@@ -69,8 +70,15 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   `lua` and `awk` (unchanged sources in `third_party/`, from `make fetch`) are compiled by
   `build/tcc/cross` against that libc, the same way as a `tcc -o` program. So a missing libc
   function shows up there as an undefined symbol. Export new libc functions in `symbols.c` too.
-- **Portable cores:** `src/gbc/` (Game Boy emulator) and `src/crypto.c` are plain C with no
-  lib.h dependency. That's what lets them build on the Mac for tests. Keep them that way.
+- **Portable cores:** `src/gbc/` (Game Boy emulator), `src/crypto.c` and `src/exfat.c` are
+  plain C with no lib.h dependency. That's what lets them build on the Mac for tests. Keep
+  them that way.
+- **exFAT sticks:** `make usb-format` makes a small FAT32 `BOOT` partition at 1 MB (room for
+  the BIOS code) and an exFAT `TRYONOS` one. When the boot disk has an exFAT partition with
+  `/bin`, it is `/` (`src/exfat.c`, read/write, included into lib.c, through Block I/O; the
+  BIOS bridge offers Block I/O for its disk) and FAT32 is `/boot`. `vol` is lib.c's own FILE
+  doing that; `/models` means `/data/models` when that exists. FAT32-only sticks (and QEMU's
+  `build/usb.img`) work as before. `make exfat-test` checks writes with macOS's `fsck_exfat`.
 - **gbc:**
   - The core is cycle-stepped. Each CPU memory access calls `gb_cycle`, which steps the timer,
     PPU, APU and HDMA.

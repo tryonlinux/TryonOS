@@ -17,7 +17,7 @@ CFLAGS  := --target=x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red
 # TEST=-DLANDER_TEST (with make -B) builds a program's test setup, for trying it in QEMU.
 TEST    ?=
 LDFLAGS := -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_application
-LIB     := src/drivers/sound/hda/hda.c src/keys.c src/lib.c src/lib.h src/efi.h src/math.c src/gfx.c src/gfx.h src/bin/games/game.h src/bin/games/pip.h
+LIB     := src/drivers/sound/hda/hda.c src/keys.c src/lib.c src/exfat.c src/lib.h src/efi.h src/math.c src/gfx.c src/gfx.h src/bin/games/game.h src/bin/games/pip.h
 
 OS    := build/EFI/BOOT/BOOTX64.EFI
 # Programs: src/bin/x.c is /bin/x.efi on the stick, src/bin/games/x.c is /bin/games/x.efi, and
@@ -256,8 +256,9 @@ define install
 	@# Older images used BIN and HOME in capitals: rename them (FAT ignores case, so via a temp name)
 	@cd "$(1)" && for d in BIN HOME MAN; do \
 	  if ls | grep -qx $$d; then l=$$(echo $$d | tr A-Z a-z); mv $$d $$l.tmp && mv $$l.tmp $$l; fi; done
-	mkdir -p "$(1)/EFI/BOOT" "$(1)/bin" "$(1)/man" "$(1)/home/examples" "$(1)/home/roms" "$(1)/models"
-	cp -X $(OS) "$(1)/EFI/BOOT/"
+	mkdir -p "$(1)/bin" "$(1)/man" "$(1)/home/examples" "$(1)/home/roms"
+	@# What PCs boot: on this volume, or (an exFAT stick) on its FAT32 boot partition, $(3)
+	mkdir -p "$(or $(3),$(1))/EFI/BOOT" && cp -X $(OS) "$(or $(3),$(1))/EFI/BOOT/"
 	@# Older sticks had every program in /bin, and copies for second names: remove those, or
 	@# an old copy in /bin would run instead of the new one in its folder
 	@cd "$(1)/bin" && rm -f nano.efi edit.efi rm.efi dir.efi cls.efi less.efi type.efi rename.efi ren.efi calendar.efi hello.efi \
@@ -273,18 +274,21 @@ define install
 	cp -X docs/voice.md "$(1)/bin/apps/say-credits/README.md"
 	cp -RX examples/ "$(1)/home/examples/"
 	rm -rf "$(1)/home/examples/native"    # built on the Mac with clang (needs src/lib.h): not for tcc
-	@if [ -d models/pocket-tts ]; then mkdir -p "$(1)/models/pocket-tts" && cp -RX models/pocket-tts/ "$(1)/models/pocket-tts/"; fi
+	@# Models: in /data/models on an exFAT stick ($(2) is its /data), whole; on a FAT32 one in
+	@# /models, in 1 GB parts when over 4 GB. TryonOS finds them as /models either way.
+	@mkdir -p "$(if $(2),$(2)/models,$(1)/models)"
+	@if [ -d models/pocket-tts ]; then mkdir -p "$(if $(2),$(2)/models,$(1)/models)/pocket-tts" && cp -RX models/pocket-tts/ "$(if $(2),$(2)/models,$(1)/models)/pocket-tts/"; fi
 	@if [ -d bible ]; then mkdir -p "$(1)/bible" && cp -X bible/*.txt "$(1)/bible/"; fi
 	@if [ -d tests/corpus ]; then mkdir -p "$(1)/home/games" && cp -X tests/corpus/* "$(1)/home/games/"; fi
 	@for f in models/*.gguf models/ggml-*.bin; do [ -f "$$f" ] || continue; b=$$(basename "$$f"); \
 	  size=$$(stat -f%z "$$f"); \
-	  have=$$(stat -f%z "$(1)/models/$$b" 2>/dev/null || echo 0); [ -f "$(1)/models/$$b.000" ] && have=$$size; \
-	  room=$$(df -k "$(1)" | awk 'NR==2 {print $$4 * 1024}'); \
+	  have=$$(stat -f%z "$(if $(2),$(2)/models,$(1)/models)/$$b" 2>/dev/null || echo 0); [ -f "$(if $(2),$(2)/models,$(1)/models)/$$b.000" ] && have=$$size; \
+	  room=$$(df -k "$(if $(2),$(2)/models,$(1)/models)" | awk 'NR==2 {print $$4 * 1024}'); \
 	  if [ $$have -ne $$size ] && [ $$size -gt $$room ]; then echo "skipping $$b: not enough room on $(1)"; continue; fi; \
-	  if [ $$size -lt 4000000000 ]; then \
-	    [ "$$(stat -f%z "$(1)/models/$$b" 2>/dev/null)" = "$$size" ] || { echo "copying $$b"; cp -X "$$f" "$(1)/models/"; }; \
+	  if [ $$size -lt 4000000000 ] || [ -n "$(2)" ]; then \
+	    [ "$$(stat -f%z "$(if $(2),$(2)/models,$(1)/models)/$$b" 2>/dev/null)" = "$$size" ] || { echo "copying $$b"; cp -X "$$f" "$(if $(2),$(2)/models,$(1)/models)/"; }; \
 	  else \
-	    [ -f "$(1)/models/$$b.000" ] || { echo "splitting $$b into 1 GB parts"; split -b 1000m -a 3 -d "$$f" "$(1)/models/$$b."; }; \
+	    [ -f "$(if $(2),$(2)/models,$(1)/models)/$$b.000" ] || { echo "splitting $$b into 1 GB parts"; split -b 1000m -a 3 -d "$$f" "$(if $(2),$(2)/models,$(1)/models)/$$b."; }; \
 	  fi; done
 	@# NVIDIA's GPU firmware, if it's on this Mac (nvidia/, private: see nvidia/README.txt)
 	@if [ "$(NVIDIA)" = 1 ] && [ -f nvidia/firmware/gsp_ga10x.bin ] && [ -f nvidia/boot-ga10x.bin ]; then mkdir -p "$(1)/nvidia"; \
@@ -296,7 +300,7 @@ define install
 	    cmp -s "$$f" "$(1)/$$f" || { echo "copying $$f"; cp -X "$$f" "$(1)/sof/"; }; done; fi
 	@# macOS leaves ._name files beside copies on FAT disks; TryonOS would list them
 	@# (skipping macOS's own folders there, like .Spotlight-V100, which it won't let us read)
-	find "$(1)/" \( -name '.Spotlight-V100' -o -name '.fseventsd' -o -name '.Trashes' \) -prune -o -type f -name '._*' -exec rm -f {} +
+	find "$(1)/" $(3) \( -name '.Spotlight-V100' -o -name '.fseventsd' -o -name '.Trashes' \) -prune -o -type f -name '._*' -exec rm -f {} +
 endef
 
 # A FAT32 disk image ($(IMG_SIZE)) that acts like the USB stick, for testing in QEMU.
@@ -314,14 +318,27 @@ image: all $(wildcard nvidia/boot-ga10x.bin)
 	$(call install_bios,$(IMG))
 
 # A real USB stick, formatted FAT32 (in Disk Utility: "MS-DOS (FAT)", scheme "Master Boot
-# Record" or "GUID"). Plug it in, then: make usb USB=/Volumes/<its name>
+# Record" or "GUID"), or laid out by make usb-format (exFAT, with a FAT32 boot partition: the
+# boot file goes there, everything else on the exFAT one, models in /data/models).
+# Plug it in, then: make usb USB=/Volumes/<its name>
+USB_EXFAT = $(shell diskutil info "$(USB)" 2>/dev/null | grep -q 'Personality: *ExFAT' && echo yes)
+USB_BOOT = $(shell d=$$(diskutil info "$(USB)" 2>/dev/null | sed -n 's/.*Part of Whole: *//p'); \
+  [ -n "$$d" ] && diskutil info "$${d}s1" 2>/dev/null | grep -q 'Personality: *MS-DOS FAT32' && \
+  diskutil info "$${d}s1" | sed -n 's/.*Mount Point: *//p')
 usb: all $(wildcard nvidia/boot-ga10x.bin)
 	@case "$(USB)" in /Volumes/?*) ;; *) echo 'Usage: make usb USB=/Volumes/<your USB stick>'; exit 1;; esac
 	@[ -d "$(USB)" ] || { echo "$(USB) is not plugged in"; exit 1; }
-	$(call install,$(USB))
+	@[ -z "$(USB_EXFAT)" ] || [ -n "$(USB_BOOT)" ] || { echo "$(USB) is exFAT, but its disk has no FAT32 boot partition mounted (make usb-format makes both)"; exit 1; }
+	$(call install,$(USB),$(if $(USB_EXFAT),$(USB)/data),$(if $(USB_EXFAT),$(USB_BOOT)))
 	@sync; diskutil eject "$(USB)" >/dev/null && echo "Done, and ejected: unplug the stick, plug it into the PC and boot from it (F12 on most laptops)." \
 	  || echo "Done, but macOS couldn't eject $(USB) (a window or program using it?): eject it in Finder before unplugging."
 	@echo "(For PCs with a BIOS instead of UEFI, also: make usb-bios DISK=/dev/diskN)"
+
+# ERASES a stick and makes it a small FAT32 "BOOT" partition (what PCs boot from; FAT=256M
+# unless given) + exFAT "TRYONOS" with everything else (no 4 GB limit). Then make usb
+# USB=/Volumes/TRYONOS (it finds BOOT itself) and make usb-bios. See tools/usb_format.sh.
+usb-format:
+	@sh tools/usb_format.sh "$(DISK)" "$(FAT)"
 
 # The same stick, made to boot on BIOS PCs too (see tools/usb_bios.sh; it checks a lot first).
 usb-bios: $(BIOS)
@@ -370,7 +387,7 @@ crypto-test: src/crypto.c src/crypto.h tests/crypto_test.c tests/crypto_test.py
 clean:
 	rm -rf build
 
-.PHONY: all image usb usb-bios run run-bios clean host crypto-test fetch
+.PHONY: all image usb usb-format usb-bios run run-bios clean host crypto-test fetch
 
 # Hardware-independent keyboard parser, held-state and cleanup tests.
 keys-test: tests/keys_test.c src/keys.c src/lib.h src/efi.h
@@ -379,6 +396,14 @@ keys-test: tests/keys_test.c src/keys.c src/lib.h src/efi.h
 	build/keys_test
 
 .PHONY: keys-test
+
+# exFAT (src/exfat.c, /data) against disk images macOS's own exFAT writes.
+exfat-test: tests/exfat_test.c tests/exfat_test.py src/exfat.c src/efi.h
+	@mkdir -p build
+	cc -std=c11 -O2 -fno-builtin -Wall -Wextra tests/exfat_test.c -o build/exfat_test
+	python3 tests/exfat_test.py
+
+.PHONY: exfat-test
 
 # gbc's emulator (src/gbc) on the Mac with test ROMs (make fetch: "Game Boy test ROMs"): the
 # CPU and timing tests must say Passed, the acid2 pictures must match their references.
