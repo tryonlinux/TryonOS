@@ -30,6 +30,12 @@ typedef struct { int quot, rem; } div_t;
 div_t div(int a, int b);
 int rand(void);
 void srand(unsigned seed);
+long random(void);
+#define MB_CUR_MAX 1                    /* text is single bytes (the C locale) */
+int mblen(const char *s, size_t n);
+int mbtowc(wchar_t *wc, const char *s, size_t n);
+int wctomb(char *s, wchar_t wc);
+void srandom(unsigned seed);
 void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
 void *bsearch(const void *key, const void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
 char *getenv(const char *name);

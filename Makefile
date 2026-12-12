@@ -34,6 +34,13 @@ PROGS := $(patsubst src/bin/%.c,build/bin/%.efi,$(wildcard src/bin/*.c src/bin/*
 # tcc, the C compiler (src/tcc), if make fetch has downloaded TinyCC's source
 TINYCC   := third_party/tinycc
 TCC      := $(if $(wildcard $(TINYCC)/libtcc.c),build/bin/tcc/tcc.efi)
+# Lua (src/lua), if make fetch has downloaded its source too: built by TinyCC (cross) against
+# tcc's C library, like a program tcc -o makes
+LUA_DIR  := third_party/lua
+LUA      := $(if $(and $(TCC),$(wildcard $(LUA_DIR)/src/lua.h)),build/bin/lua.efi)
+# awk (the One True AWK), the same way, if it's downloaded and bison is here
+AWK_DIR  := third_party/awk
+AWK      := $(if $(and $(TCC),$(wildcard $(AWK_DIR)/awkgram.y),$(shell command -v bison)),build/bin/awk.efi)
 
 -include config.mk
 PROFILE ?= pc
@@ -59,7 +66,7 @@ PAGES := $(patsubst man/%,build/man/%,$(wildcard man/*.txt))
 
 # build/ is laid out like the USB stick: EFI/BOOT/BOOTX64.EFI, bin/, man/
 BIOS  := build/bios/mbr.bin build/bios/boot.bin build/bios/bridge.efi
-all: $(OS) $(PROGS) $(PAGES) $(BIOS) $(TCC)
+all: $(OS) $(PROGS) $(PAGES) $(BIOS) $(TCC) $(LUA) $(AWK)
 
 # ---- booting on BIOS PCs (src/bios, src/drivers): the boot sector, the loader, and the bridge
 # (a small stand-in for UEFI). They go in the disk's first MB, before the FAT32 partition:
@@ -204,13 +211,45 @@ TCC_LIBSRC := src/tcc/libc.c src/lib.c src/keys.c src/math.c src/gfx.c
 $(CROSS): src/tcc/cross.c $(wildcard $(TINYCC)/*.c $(TINYCC)/*.h) src/tcc/config.h
 	@mkdir -p build/tcc
 	cc -O1 -w -DTCC_TARGET_PE -DTCC_TARGET_X86_64 -DONE_SOURCE=1 -DCONFIG_TCC_STATIC -Isrc/tcc -o $@ src/tcc/cross.c $(TINYCC)/libtcc.c
-TCC_XFLAGS := -Isrc/tcc/include -I$(TINYCC)/include -Dmalloc=lib_malloc -Dfree=lib_free
+# (split renamed too: a common name in C programs, awk's for one)
+TCC_XFLAGS := -Isrc/tcc/include -I$(TINYCC)/include -Dmalloc=lib_malloc -Dfree=lib_free -Dsplit=lib_split
 build/bin/tcc/lib/tryonos.a: $(CROSS) $(TCC_LIBSRC) src/tcc/start.c $(LIB) $(TCC_HDRS)
 	@mkdir -p build/bin/tcc/lib
 	for f in $(TCC_LIBSRC); do $(CROSS) $(TCC_XFLAGS) -c $$f -o build/tcc/$$(basename $$f .c).to || exit 1; done
 	$(CROSS) $(TCC_XFLAGS) -c src/tcc/start.c -o build/bin/tcc/lib/start.o
 	rm -f $@
 	$(AR) --format=gnu rcs $@ $(patsubst %.c,build/tcc/%.to,$(notdir $(TCC_LIBSRC)))
+
+# Lua: every file but luac.c, each with src/lua/config.h first (TryonOS isn't Windows)
+LUA_SRC := $(filter-out %/luac.c,$(wildcard $(LUA_DIR)/src/*.c)) src/lua/about.c
+LUA_OBJ := $(patsubst %.c,build/lua/%.o,$(notdir $(LUA_SRC)))
+build/lua/%.o: $(LUA_DIR)/src/%.c src/lua/config.h $(CROSS) $(TCC_HDRS)
+	@mkdir -p build/lua
+	$(CROSS) -include src/lua/config.h -Isrc/tcc/include -I$(TINYCC)/include -c $< -o $@
+build/lua/about.o: src/lua/about.c $(CROSS)
+	@mkdir -p build/lua
+	$(CROSS) -c $< -o $@
+build/bin/lua.efi: $(LUA_OBJ) build/bin/tcc/lib/tryonos.a
+	$(CROSS) $(LUA_OBJ) build/bin/tcc/lib/start.o build/bin/tcc/lib/tryonos.a -o $@
+
+# awk: its grammar through bison, and the table of what runs each token (tools/awk_proctab.py,
+# which does what awk's maketab does)
+AWK_OBJ := $(patsubst %,build/awk/%.o,b lex lib main parse run tran awkgram.tab proctab about)
+build/awk/awkgram.tab.c build/awk/awkgram.tab.h: $(AWK_DIR)/awkgram.y
+	@mkdir -p build/awk
+	bison -d -o build/awk/awkgram.tab.c $< 2>/dev/null
+build/awk/proctab.c: build/awk/awkgram.tab.h $(AWK_DIR)/maketab.c tools/awk_proctab.py
+	python3 -I tools/awk_proctab.py $(AWK_DIR)/maketab.c build/awk/awkgram.tab.h > $@
+AWK_CC = $(CROSS) -I$(AWK_DIR) -Ibuild/awk -Isrc/tcc/include -I$(TINYCC)/include -w
+build/awk/%.o: $(AWK_DIR)/%.c build/awk/awkgram.tab.h $(CROSS) $(TCC_HDRS)
+	$(AWK_CC) -c $< -o $@
+build/awk/%.o: build/awk/%.c $(CROSS) $(TCC_HDRS)
+	$(AWK_CC) -c $< -o $@
+build/awk/about.o: src/awk/about.c $(CROSS)
+	@mkdir -p build/awk
+	$(CROSS) -c $< -o $@
+build/bin/awk.efi: $(AWK_OBJ) build/bin/tcc/lib/tryonos.a
+	$(CROSS) $(AWK_OBJ) build/bin/tcc/lib/start.o build/bin/tcc/lib/tryonos.a -o $@
 
 define install
 	@case "$(1)" in ""|/) echo "install: no disk folder given"; exit 1;; esac

@@ -90,7 +90,8 @@ make run
 `make fetch` asks before each download and verifies the selected files against pinned
 SHA-256 hashes. You can skip models (chat, whisper, and the say voice), Bible texts, classic
 BASIC games, and NVIDIA and Intel firmware.
-Choose TinyCC if you want the C compiler. The default PC build does not need NVIDIA or
+Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
+with TinyCC; awk needs `bison`, which macOS has). The default PC build does not need NVIDIA or
 llm.asm's GPU kernels.
 
 Useful host commands:
@@ -164,6 +165,8 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C or BASIC files. |
 | [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file. |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
+| [`lua`](man/lua.txt) | Lua 5.4: a prompt, or run `.lua` programs. Built by TinyCC; optional download. |
+| [`awk`](man/awk.txt) | The One True AWK: find lines and work with their fields. Built by TinyCC; optional download. |
 | [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features; loads text, C64 PRG, and tokenized GW-BASIC files. |
 | [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools; `-say` speaks replies as they're written, `-paddy` answers as the hey paddy assistant. Requires model files. |
 | [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels; Qwen3-4B unless you name another (`gpuchat 8b`). Optional hardware build and downloads. |
@@ -210,6 +213,11 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`head`](man/head.txt) | Show the first lines of a file. |
 | [`tail`](man/tail.txt) | Show the last lines of a file. |
 | [`grep`](man/grep.txt) | Find matching lines, with case, numbering, inversion, and count options. |
+| [`wc`](man/wc.txt) | Count lines, words, and bytes. |
+| [`sort`](man/sort.txt) | Put lines in order: reverse, by number, ignoring case, or unique. |
+| [`uniq`](man/uniq.txt) | Drop repeated lines, or count them. |
+| [`tr`](man/tr.txt) | Change or delete characters (`tr a-z A-Z`). |
+| [`echo`](man/echo.txt) | Print words, e.g. into a file with `>>`. |
 | [`hexdump`](man/hexdump.txt) | Inspect a file's bytes in hexadecimal. |
 | [`cp`](man/cp.txt) | Copy a file. |
 | [`mv`](man/mv.txt) | Move or rename a file or folder. |
@@ -376,6 +384,10 @@ currently tailored to macOS; other host platforms need build-workflow changes.
   for the model, and per-voice licences (two voices are non-commercial). See `help credits`.
 - **TinyCC:** Fabrice Bellard and contributors, [LGPL 2.1](third_party/tinycc/COPYING).
   Downloaded separately and built with the integration in `src/tcc/`.
+- **Lua 5.4.9:** Lua.org, PUC-Rio, [MIT](third_party/lua/LICENSE). Downloaded separately; built
+  unchanged by TinyCC with `src/lua/config.h`.
+- **The One True AWK:** Aho, Weinberger and Kernighan, [Lucent's licence](third_party/awk/LICENSE),
+  from FreeBSD's copy. Downloaded separately; built unchanged by TinyCC.
 - **Sound Open Firmware:** Intel Corporation, BSD 3-clause. Intel's signed build runs on the
   audio DSP for the built-in microphones; downloaded separately by `make fetch` (its licence
   is copied to `/sof/LICENCE.txt`). The steps that load it follow Zephyr's `cavstool.py`

@@ -12,6 +12,7 @@ void libc_close_all(void);
 void libc_gfx_done(void);
 void libc_free_all(void);
 int tryonos_setjmp(void *env);
+int tryonos_args(char *s, char **w, int max);
 
 static unsigned long long jump[32];
 static char *argv[66];
@@ -19,8 +20,8 @@ static int argc, status;
 
 EFI_STATUS _dllstart(EFI_HANDLE image, SYSTEM_TABLE *st) {     // tcc's name for the entry point
     if (!prog_init(image, st)) return 1;
-    argv[0] = "program";
-    argc = 1 + split(args, argv + 1, 64);
+    argv[0] = prog_name[0] ? prog_name : "program";     // its own name, as the shell ran it
+    argc = 1 + tryonos_args(args, argv + 1, 64);      // quotes as Unix shells read them
     argv[argc] = 0;
     libc_exit_point = jump;
     if (tryonos_setjmp(jump)) status = libc_exit_status;       // the program called exit()

@@ -8,7 +8,7 @@
 typedef void *EFI_HANDLE;
 int prog_init(EFI_HANDLE image, void *st);
 extern char args[400];
-int split(char *s, char **words, int max);
+int tryonos_args(char *s, char **words, int max);
 void print(const char *fmt, ...);
 void flush(void);
 int printf(const char *fmt, ...);
@@ -39,7 +39,7 @@ static unsigned long long jump[32] __attribute__((aligned(16)));
 unsigned long long efi_main(EFI_HANDLE image, void *st) {
     if (!prog_init(image, st)) return 1;
     char *w[64];
-    int n = split(args, w, 64);
+    int n = tryonos_args(args, w, 64);          // quotes as Unix shells read them (libc.c)
     TCCState *s = tcc_new();
     if (!s) { print("tcc: out of memory\n"); return 1; }
     // -o name.efi makes a program file; without it the program runs straight from memory
@@ -75,6 +75,8 @@ unsigned long long efi_main(EFI_HANDLE image, void *st) {
     }
     for (; i < n; i++) {
         if (!strcmp(w[i], "--")) { i++; break; }
+        // after the .c files, the rest is the program's own (its -options too), unless it's -o
+        if (files && !out[0] && !ends_with_c(w[i])) break;
         if (w[i][0] == '-' && (w[i][1] == 'I' || w[i][1] == 'D')) {
             const char *v = w[i][2] ? w[i] + 2 : i + 1 < n ? w[++i] : "";
             if (w[i - (v == w[i])][1] == 'I') tcc_add_include_path(s, v);

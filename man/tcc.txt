@@ -9,7 +9,9 @@ SYNOPSIS
 
 DESCRIPTION
     Compiles C and runs it at once, all in memory: no files are made.
-    The words after the .c files are the program's arguments (argv).
+    The words after the .c files are the program's arguments (argv), read
+    as Unix shells read them: 'single quotes' or "double quotes" keep
+    spaces and | and > in one argument. argv[0] is the program's name.
     Errors show the file and line: hello.c:4: error: ';' expected.
 
     With -o it makes a program file instead, a .efi like every program
@@ -25,8 +27,18 @@ DESCRIPTION
 WHAT A PROGRAM CAN USE
     The standard C library: stdio.h (printf, files, scanf), stdlib.h
     (malloc, qsort, rand), string.h, ctype.h, math.h, time.h, setjmp.h,
-    stdint.h, limits.h, assert.h. Files are on the stick, with paths
-    like the shell's: fopen("notes.txt", "r"), fopen("/home/x.txt", "w").
+    stdint.h, limits.h, assert.h, signal.h, locale.h. Files are on the
+    stick, with paths like the shell's: fopen("notes.txt", "r"),
+    fopen("/home/x.txt", "w").
+
+    Some of POSIX too, for programs from Unix:
+      dirent.h      opendir, readdir, closedir: what's in a folder
+      unistd.h      read, write, access, rmdir, getopt, getcwd, chdir ...
+      sys/stat.h    stat, fstat, mkdir
+      stdio.h       popen ("ls" to read its output; "sort" to give it
+                    input), getline, tmpfile, freopen
+    There are no processes, no environment (getenv gives NULL) and no
+    signals from outside (raise calls a program's own handler).
 
     tryonos.h has TryonOS's own things:
       getkey(), pollkey()                   keys (K_UP, K_ESC ...)
@@ -61,7 +73,8 @@ EXAMPLES
     tcc bounce.c -o /bin/games/bounce.efi
     cat lines.txt | tcc count.c  a program's stdin can be a pipe
 
-    The examples are in /home/examples.
+    The examples are in /home/examples. lua and awk are built this way,
+    from their own unchanged source.
 
 SEE ALSO
-    texty, basic, chat, credits
+    texty, basic, lua, awk, chat, credits

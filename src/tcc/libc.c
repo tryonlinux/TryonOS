@@ -633,6 +633,7 @@ static int flush_file(CFile *f) {
     if (f->con) { flush(); return 0; }
     if (!f->dirty) return 0;
     f->dirty = 0;
+    if (!f->name[0]) return 0;                  // in memory only: a tmpfile, or a pipe's text
     if (!write_file(f->name, f->data ? f->data : "", f->len)) { f->error = 1; err_no = 5; return -1; }
     return 0;
 }
@@ -1276,4 +1277,335 @@ int system(const char *command) {          // runs a TryonOS command
     while (isspace(*command)) command++;
     flush();
     return run_program(name, command, 0, 0);
+}
+
+// ---------------------------------------------------------------- more of POSIX
+// What programs from Unix expect beyond standard C, as far as TryonOS has it: folders
+// (dirent.h), pipes to and from TryonOS commands (popen), temporary files, access, getopt,
+// getline, signals (raise calls the handler; nothing else sends them) and the C locale.
+
+// folders: opendir, readdir, closedir
+struct dirent { char d_name[256]; unsigned char d_type; long long d_ino; };
+typedef struct DIR_ { FILE *f; struct dirent e; } DIR_;
+DIR_ *opendir(const char *name) {
+    if (!name) { err_no = 22; return 0; }
+    if (name[0] == '.' && !name[1]) name = "";
+    if (name[0]) {
+        int k = valid_path(name) ? kind(name) : 0;
+        if (k != 2) { err_no = k ? 20 : 2; return 0; }     // ENOTDIR, ENOENT
+    }
+    FILE *f = fopen_(name, MODE_READ, 0);
+    if (!f) { err_no = 2; return 0; }
+    DIR_ *d = calloc(1, sizeof *d);
+    if (!d) { f->Close(f); return 0; }
+    d->f = f;
+    return d;
+}
+struct dirent *readdir(DIR_ *d) {
+    static union { FILE_INFO fi; u8 raw[1024]; } e;
+    for (;;) {
+        UINTN size = sizeof e;
+        if (!d || ERR(d->f->Read(d->f, &size, &e)) || size == 0) return 0;
+        int k = 0;
+        for (; e.fi.Name[k] && k < 255; k++) d->e.d_name[k] = (char)e.fi.Name[k];
+        d->e.d_name[k] = 0;
+        if (!k) continue;
+        d->e.d_type = (e.fi.Attribute & ATTR_DIR) ? 4 : 8;      // DT_DIR, DT_REG
+        d->e.d_ino++;
+        return &d->e;
+    }
+}
+void rewinddir(DIR_ *d) {
+    if (d) ((EFI_STATUS (*)(FILE *, u64))d->f->SetPosition)(d->f, 0);
+}
+int closedir(DIR_ *d) {
+    if (!d) { err_no = 9; return -1; }
+    d->f->Close(d->f);
+    free(d);
+    return 0;
+}
+int rmdir(const char *name) {                   // only an empty folder
+    if (!name || !valid_path(name) || is_protected(name)) { err_no = 13; return -1; }
+    if (kind(name) != 2) { err_no = kind(name) ? 20 : 2; return -1; }
+    DIR_ *d = opendir(name);
+    struct dirent *e;
+    while (d && (e = readdir(d)))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { closedir(d); err_no = 39; return -1; }   // ENOTEMPTY
+    if (d) closedir(d);
+    FILE *f = fopen_(name, MODE_READ | MODE_WRITE, 0);
+    if (!f || ERR(f->Delete(f))) { err_no = 5; return -1; }
+    return 0;
+}
+int access(const char *name, int mode) {        // F_OK 0, X_OK 1, W_OK 2, R_OK 4
+    int k = name && valid_path(name) ? kind(name) : 0;
+    if (!k) { err_no = 2; return -1; }
+    if ((mode & 2) && is_protected(name)) { err_no = 13; return -1; }
+    return 0;
+}
+int getpid(void) { return 1; }
+int getppid(void) { return 0; }
+int getuid(void) { return 0; }
+int geteuid(void) { return 0; }
+int getgid(void) { return 0; }
+int getegid(void) { return 0; }
+int fstat(int fd, struct stat *st) {
+    if (fd < 0 || fd >= MAX_FILES || !files[fd]) { err_no = 9; return -1; }
+    CFile *f = files[fd];
+    st->st_mode = f->con ? 0020000 : 0100000;     // the screen and keyboard: a character device
+    st->st_size = f->con ? 0 : (long long)f->len;
+    return 0;
+}
+
+// temporary files: in memory, gone when closed
+CFile *tmpfile(void) {
+    CFile *f = calloc(1, sizeof *f);
+    if (!f) return 0;
+    f->readable = f->writable = 1;
+    f->ungot = -1;
+    if (add_fd(f) < 0) { free(f); return 0; }
+    return f;
+}
+char *tmpnam(char *buf) {
+    static char own[40];
+    static int n;
+    char *b = buf ? buf : own;
+    do snprintf(b, 40, "/home/.tmp%d", ++n); while (kind(b));
+    return b;
+}
+CFile *freopen(const char *name, const char *mode, CFile *f) {
+    if (!f) return 0;
+    if (!name) return f;                        // only a new mode: TryonOS's files don't mind
+    CFile *g = open_file(name, mode);
+    if (!g) return 0;
+    flush_file(f);
+    if (!f->con) free(f->data);
+    *f = *g;                                    // keeps its number (stdin stays stdin)
+    free(g);
+    return f;
+}
+
+// pipes: popen("cmd args", "r") runs it at once and what it printed is what's read;
+// "w" keeps what's written and gives it to the command as its input at pclose.
+static CFile *pipes[MAX_FILES];
+static char pipe_cmd[MAX_FILES][300];
+static void split_cmd(const char *c, char *name, const char **rest) {
+    int i = 0;
+    while (isspace(*c)) c++;
+    while (*c && !isspace(*c) && i < 63) name[i++] = *c++;
+    name[i] = 0;
+    while (isspace(*c)) c++;
+    *rest = c;
+}
+CFile *popen(const char *command, const char *mode) {
+    if (!command || !mode || (mode[0] != 'r' && mode[0] != 'w')) { err_no = 22; return 0; }
+    CFile *f = calloc(1, sizeof *f);
+    if (!f) return 0;
+    f->ungot = -1;
+    int fd = add_fd(f);
+    if (fd < 0) { free(f); return 0; }
+    pipes[fd] = f;
+    if (mode[0] == 'w') {
+        f->writable = 1;
+        size_t n = strlen(command);
+        if (n > 299) n = 299;
+        memcpy(pipe_cmd[fd], command, n); pipe_cmd[fd][n] = 0;
+        return f;
+    }
+    f->readable = 1;
+    enum { MAXOUT = 4 << 20 };
+    char *buf = malloc(MAXOUT + 1), name[64];
+    const char *rest;
+    if (!buf) { files[fd] = 0; pipes[fd] = 0; free(f); return 0; }
+    split_cmd(command, name, &rest);
+    flush();
+    if (!run_piped(name, rest, 0, 0, buf, MAXOUT)) { free(buf); files[fd] = 0; pipes[fd] = 0; free(f); err_no = 2; return 0; }
+    size_t n = 0;
+    for (size_t i = 0; buf[i]; i++) if (buf[i] != '\r') buf[n++] = buf[i];     // the screen's line ends
+    f->data = buf; f->len = n; f->cap = MAXOUT + 1;
+    return f;
+}
+int pclose(CFile *f) {
+    int fd = fd_of(f);
+    if (fd < 3 || pipes[fd] != f) { err_no = 9; return -1; }
+    int r = 0;
+    if (f->writable && pipe_cmd[fd][0]) {
+        char name[64];
+        const char *rest;
+        split_cmd(pipe_cmd[fd], name, &rest);
+        flush();
+        r = run_piped(name, rest, f->data ? f->data : "", f->len, 0, 0) ? 0 : 127;
+        pipe_cmd[fd][0] = 0;
+    }
+    pipes[fd] = 0;
+    files[fd] = 0;
+    free(f->data);
+    free(f);
+    return r;
+}
+
+// getline: a whole line of any length, into a buffer that grows
+long long getdelim(char **line, size_t *cap, int delim, CFile *f) {
+    if (!line || !cap || !f) { err_no = 22; return -1; }
+    size_t n = 0;
+    int c;
+    while ((c = fgetc(f)) != -1) {
+        if (n + 2 > *cap) {
+            size_t nc = *cap ? *cap * 2 : 128;
+            char *p = realloc(*line, nc);
+            if (!p) return -1;
+            *line = p; *cap = nc;
+        }
+        (*line)[n++] = (char)c;
+        if (c == delim) break;
+    }
+    if (!n) return -1;
+    (*line)[n] = 0;
+    return (long long)n;
+}
+long long getline(char **line, size_t *cap, CFile *f) { return getdelim(line, cap, '\n', f); }
+
+// getopt: options like -a -b value -bvalue, up to the first that isn't one (or --)
+char *optarg;
+int optind = 1, opterr = 1, optopt;
+char **tryonos_optarg(void) { return &optarg; }
+int *tryonos_optind(void) { return &optind; }
+int *tryonos_opterr(void) { return &opterr; }
+int *tryonos_optopt(void) { return &optopt; }
+int getopt(int argc, char *const argv[], const char *opts) {
+    static int at = 1;                          // where we are inside a group like -abc
+    optarg = 0;
+    if (optind >= argc || !argv[optind] || argv[optind][0] != '-' || !argv[optind][1]) return -1;
+    if (!strcmp(argv[optind], "--")) { optind++; return -1; }
+    int c = argv[optind][at];
+    const char *o = c == ':' ? 0 : strchr(opts, c);
+    optopt = c;
+    if (!o) {
+        if (opterr && opts[0] != ':') fprintf(tryonos_std(2), "%s: unknown option -%c\n", argv[0], c);
+        if (!argv[optind][++at]) { optind++; at = 1; }
+        return '?';
+    }
+    if (o[1] == ':') {
+        if (argv[optind][at + 1]) optarg = argv[optind] + at + 1;
+        else if (optind + 1 < argc) optarg = argv[++optind];
+        else {
+            optind++; at = 1;
+            if (opts[0] == ':') return ':';
+            if (opterr) fprintf(tryonos_std(2), "%s: -%c needs a value\n", argv[0], c);
+            return '?';
+        }
+        optind++; at = 1;
+        return c;
+    }
+    if (!argv[optind][++at]) { optind++; at = 1; }
+    return c;
+}
+
+// random numbers with more bits than rand's
+long random(void) { seed = seed * 6364136223846793005ULL + 1442695040888963407ULL; return (long)(seed >> 33); }
+void srandom(unsigned s) { seed = s; }
+
+// signals: TryonOS doesn't send any (Ctrl+C stops a program its own way), but raise calls
+// the handler a program set, and abort-like defaults end the program
+typedef void (*sig_handler)(int);
+static sig_handler handlers[32];
+sig_handler signal(int sig, sig_handler h) {
+    if (sig < 1 || sig >= 32) { err_no = 22; return (sig_handler)-1; }
+    sig_handler old = handlers[sig];
+    handlers[sig] = h;
+    return old;
+}
+int raise(int sig) {
+    if (sig < 1 || sig >= 32) { err_no = 22; return -1; }
+    sig_handler h = handlers[sig];
+    if (h == (sig_handler)1) return 0;          // SIG_IGN
+    if (h) { h(sig); return 0; }
+    exit(128 + sig);                            // SIG_DFL ends the program
+    return 0;
+}
+
+// the locale: always "C"
+struct lconv { char *decimal_point, *thousands_sep, *grouping, *int_curr_symbol, *currency_symbol,
+               *mon_decimal_point, *mon_thousands_sep, *mon_grouping, *positive_sign, *negative_sign;
+               char int_frac_digits, frac_digits, p_cs_precedes, p_sep_by_space, n_cs_precedes,
+                    n_sep_by_space, p_sign_posn, n_sign_posn; };
+char *setlocale(int category, const char *name) {
+    (void)category;
+    if (!name || !*name || !strcmp(name, "C") || !strcmp(name, "POSIX")) return "C";
+    return 0;
+}
+struct lconv *localeconv(void) {
+    static struct lconv c = { ".", "", "", "", "", "", "", "", "", "-", 127, 127, 127, 127, 127, 127, 127, 127 };
+    return &c;
+}
+
+// wide characters: TryonOS's text is single bytes, so each is its own value
+typedef unsigned short wchar_t_;
+int mblen(const char *s, size_t n) { return !s ? 0 : !n ? -1 : *s != 0; }
+int mbtowc(wchar_t_ *wc, const char *s, size_t n) {
+    if (!s) return 0;
+    if (!n) return -1;
+    if (wc) *wc = (unsigned char)*s;
+    return *s != 0;
+}
+int wctomb(char *s, wchar_t_ wc) {
+    if (!s) return 0;
+    if (wc > 255) { err_no = 84; return -1; }   // EILSEQ
+    *s = (char)wc;
+    return 1;
+}
+int iswalpha(unsigned c) { return c < 256 && isalpha((int)c); }
+int iswdigit(unsigned c) { return c < 256 && isdigit((int)c); }
+int iswalnum(unsigned c) { return c < 256 && isalnum((int)c); }
+int iswspace(unsigned c) { return c < 256 && isspace((int)c); }
+int iswupper(unsigned c) { return c < 256 && isupper((int)c); }
+int iswlower(unsigned c) { return c < 256 && islower((int)c); }
+int iswprint(unsigned c) { return c < 256 && isprint((int)c); }
+int iswpunct(unsigned c) { return c < 256 && ispunct((int)c); }
+unsigned towupper(unsigned c) { return c < 256 ? (unsigned)toupper((int)c) : c; }
+unsigned towlower(unsigned c) { return c < 256 ? (unsigned)tolower((int)c) : c; }
+
+// the environment: TryonOS has none
+static char *no_env[1];
+char **environ = no_env;
+int fcntl(int fd, int cmd, ...) {
+    if (fd < 0 || fd >= MAX_FILES || !files[fd]) { err_no = 9; return -1; }
+    if (cmd == 3) return files[fd]->writable ? (files[fd]->readable ? 2 : 1) : 0;   // F_GETFL
+    return 0;
+}
+
+// A command line into words, as Unix shells do it, for C programs' argv: 'single quotes' keep
+// everything as it is, "double quotes" too but for \" and \\, and quoted parts join the
+// letters around them (-F':' is -F:). An apostrophe between letters (don't) is only a letter,
+// unless another closes it before the next space (-F'a').
+int tryonos_args(char *s, char **w, int max) {
+    int n = 0;
+    char *out = s;
+    while (*s && n < max) {
+        while (*s == ' ' || *s == '\t') s++;
+        if (!*s) break;
+        w[n++] = out;
+        char *start = out;
+        while (*s && *s != ' ' && *s != '\t') {
+            char q = *s;
+            int apostrophe = q == '\'' && out > start && isalpha((unsigned char)out[-1]) && isalpha((unsigned char)s[1]);
+            if (apostrophe) {                   // unless it closes in this word: -F'a'
+                const char *c = s + 1;
+                while (*c && *c != ' ' && *c != '\'') c++;
+                if (*c == '\'') apostrophe = 0;
+            }
+            if ((q == '\'' && !apostrophe) || q == '"') {
+                s++;
+                while (*s && *s != q) {
+                    if (q == '"' && *s == '\\' && (s[1] == '"' || s[1] == '\\')) s++;
+                    *out++ = *s++;
+                }
+                if (*s) s++;                    // the closing quote
+            } else *out++ = *s++;
+        }
+        int more = *s != 0;
+        if (more) s++;
+        *out++ = 0;                             // never past s: quotes only shrink the text
+        if (!more) break;
+    }
+    return n;
 }

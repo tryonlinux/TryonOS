@@ -553,16 +553,29 @@ static int run_one(char *cmd, char *arg, const char *in, UINTN in_len, char *out
 
 // A whole line: commands joined by | (each one's output is the next one's input), and at the
 // end maybe > file (save the output in it) or >> file (add it to the end). Text in "quotes"
-// may hold | and >.
+// or 'quotes' (an apostrophe between letters, as in don't, isn't one unless another closes it
+// in the same word, as in -F'a') may hold | and >.
 enum { PIPE_MAX = 4 << 20, STAGES = 8 };
+static int is_letter(char c) { return (c | 32) >= 'a' && (c | 32) <= 'z'; }
 static void run_line(char *line) {
     wake_len = -1;                          // (wake may change /home/.wake)
     char *stage[STAGES], *to = 0;
-    int n = 1, append = 0, quoted = 0;
+    int n = 1, append = 0;
+    char quoted = 0;
     stage[0] = line;
     for (char *p = line; *p; p++) {
-        if (*p == '"') quoted = !quoted;
-        if (quoted) continue;
+        if (quoted) {
+            if (quoted == '"' && *p == '\\' && p[1]) p++;     // \" inside "..."
+            else if (*p == quoted) quoted = 0;
+            continue;
+        }
+        int apostrophe = *p == '\'' && p > line && is_letter(p[-1]) && is_letter(p[1]);
+        if (apostrophe) {                   // unless it closes in this word: -F'a'
+            const char *c = p + 1;
+            while (*c && *c != ' ' && *c != '\'') c++;
+            if (*c == '\'') apostrophe = 0;
+        }
+        if (*p == '"' || (*p == '\'' && !apostrophe)) { quoted = *p; continue; }
         if (*p == '|') {
             if (n == STAGES) { print("too many |s (at most %d commands)\n", STAGES); return; }
             *p = 0; stage[n++] = p + 1;

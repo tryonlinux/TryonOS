@@ -14,4 +14,14 @@ int *tryonos_errno(void);
 #define ENOSPC 28
 #define ERANGE 34
 #define EDOM 33
+#define EINTR 4
+#define EAGAIN 11
+#define EXDEV 18
+#define ENOTDIR 20
+#define EISDIR 21
+#define EMFILE 24
+#define ESPIPE 29
+#define EPIPE 32
+#define ENOSYS 38
+#define ENOTEMPTY 39
 #endif

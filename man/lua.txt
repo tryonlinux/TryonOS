@@ -1,0 +1,43 @@
+LUA                           TryonOS manual                         LUA
+
+NAME
+    lua - the Lua programming language
+
+SYNOPSIS
+    lua                           type Lua and see the answer
+    lua <file.lua> [arguments]    run a program
+    lua -e "statement"            run a line of Lua
+
+DESCRIPTION
+    Lua is a small, fast language for scripts and games: tables, closures,
+    coroutines, string patterns. This is Lua 5.4.9, from lua.org, built
+    unchanged by TinyCC with TryonOS's C library.
+
+    With no file, lua shows a > prompt: type a line and press Enter.
+    = 6 * 7 (or just 6 * 7) prints the answer. Ctrl+C or os.exit() to
+    leave.
+
+    A program's arguments are in the table arg: arg[0] is the file's name,
+    arg[1] the first argument.
+
+WHAT WORKS
+    All of Lua's own libraries: string, table, math, utf8, coroutine, os,
+    io, debug. Files are on the stick, with paths like the shell's:
+    io.open("notes.txt"), io.lines("/home/x.txt"), os.remove, os.rename.
+    io.popen("ls") reads a TryonOS command's output; io.popen("sort",
+    "w") gives a command its input. os.execute("date") runs a command.
+    os.time, os.date and os.clock tell the time.
+
+    require finds .lua files (./name.lua); there are no C modules.
+
+EXAMPLES
+    lua
+    > for i = 1, 5 do print(i, i * i) end
+    > t = { "pear", "fig", "apple" }; table.sort(t); print(table.concat(t, " "))
+
+    lua game.lua                 run a program
+    lua -e "print(math.pi)"
+    cat words.txt | lua count.lua    io.read() reads what's piped in
+
+SEE ALSO
+    awk, tcc, basic, credits

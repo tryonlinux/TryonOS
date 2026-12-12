@@ -1,0 +1,13 @@
+TR - change or delete characters
+
+  cat notes.txt | tr a-z A-Z    every small letter becomes a capital
+  tr a-z A-Z notes.txt          the same, from the file
+  tr -d 0-9 notes.txt           delete every digit
+  tr " " _ notes.txt            spaces become underlines
+  tr -d "\r" a.txt > b.txt      \n, \t and \r are a new line, a tab, a return
+
+<from> and <to> are lists of characters: a-z is a to z. The first
+character of <from> becomes the first of <to>, and so on; if <to> is
+shorter, its last character is used for the rest.
+
+See also: sort, awk

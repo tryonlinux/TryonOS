@@ -1,0 +1,8 @@
+ECHO - print words
+
+  echo hello there              prints: hello there
+  echo "two   spaces"           quotes keep the spaces
+  echo buy milk >> todo.txt     add a line to a file
+  echo -n no new line           no new line after it
+
+See also: cat, say

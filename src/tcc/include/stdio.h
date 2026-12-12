@@ -14,6 +14,7 @@ FILE *tryonos_std(int n);               /* 0 stdin, 1 stdout, 2 stderr */
 #define SEEK_END 2
 #define BUFSIZ 512
 #define FILENAME_MAX 260
+#define FOPEN_MAX 60
 typedef long long fpos_t;
 int printf(const char *fmt, ...);
 int fprintf(FILE *f, const char *fmt, ...);
@@ -52,6 +53,16 @@ int remove(const char *name);
 int rename(const char *from, const char *to);
 void perror(const char *s);
 int setvbuf(FILE *f, char *buf, int mode, size_t size);
+FILE *freopen(const char *name, const char *mode, FILE *f);
+FILE *tmpfile(void);                    /* in memory: gone when closed */
+char *tmpnam(char *buf);
+#define L_tmpnam 40
+#define TMP_MAX 10000
+/* POSIX: a TryonOS command's output to read ("r"), or input to write ("w", run at pclose) */
+FILE *popen(const char *command, const char *mode);
+int pclose(FILE *f);
+long long getline(char **line, size_t *cap, FILE *f);
+long long getdelim(char **line, size_t *cap, int delim, FILE *f);
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2

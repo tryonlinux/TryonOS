@@ -26,6 +26,7 @@ int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     return 1;
 }
 
+char prog_name[64];
 // The shell passes "<cwd>|<arguments>" as the program's load options.
 int prog_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!lib_init(image, st)) return 0;
@@ -54,6 +55,9 @@ int prog_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
         piped = (const char *)(UINTN)v[0];
         piped_len = (UINTN)v[1];
         if (!piped) piped_len = 0;
+        i += 36;
+        if (i < n && o[i] == 2)                // then "\2<its name>": what argv[0] is
+            for (int k = 0; ++i < n && o[i] && k < (int)sizeof prog_name - 1; k++) { prog_name[k] = (char)o[i]; prog_name[k + 1] = 0; }
     }
     return 1;
 }
@@ -115,6 +119,13 @@ void putw(CHAR16 c) {
 void putch(int c) {
     c &= 0xff;
     if (c == '\n') { putw('\r'); putw('\n'); flush(); return; }
+    if (c == '\t') {                        // to the next column of 8 (into a pipe: the tab itself)
+        if (output_caught) { putw('\t'); return; }
+        flush();
+        int col = (int)ST->ConOut->Mode->CursorColumn;
+        do putw(' '); while (++col % 8);
+        return;
+    }
     if (c != '\r' && c != '\b' && (c < 32 || c > 126)) c = '?';
     putw((CHAR16)c);
 }
@@ -569,6 +580,12 @@ static int run(const char *name, const char *a, const char *input, UINTN input_l
         opts[k++] = ' ';
         for (int d = 15; d >= 0; d--) opts[k++] = (CHAR16)"0123456789abcdef"[(v >> (d * 4)) & 15];
     }
+    opts[k++] = 2;                          // its name, without folders or .efi
+    { const char *b = p;
+      for (const char *c = p; *c; c++) if (*c == '/') b = c + 1;
+      int bl = slen(b);
+      if (bl > 4 && sieq(b + bl - 4, ".efi")) bl -= 4;
+      for (int j = 0; j < bl && j < 60; j++) opts[k++] = (u8)b[j]; }
     opts[k++] = 0;
     LOADED_IMAGE *li;
     BS->HandleProtocol(child, &LOADED_IMAGE_GUID, (void **)&li);
@@ -859,9 +876,10 @@ int split(char *s, char **w, int max) {
     while (*s && n < max) {
         while (*s == ' ') s++;
         if (!*s) break;
-        if (*s == '"') {                                    // "a name with spaces"
+        if (*s == '"' || *s == '\'') {                     // "a name with spaces", 'or this'
+            char q = *s;
             w[n++] = ++s;
-            while (*s && *s != '"') s++;
+            while (*s && *s != q) s++;
         } else {
             w[n++] = s;
             while (*s && *s != ' ') s++;

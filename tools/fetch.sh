@@ -5,6 +5,9 @@
 # It asks before each download, and skips what's already here and correct.
 #
 #   TinyCC 0.9.27        third_party/tinycc/   the C compiler (LGPL), from savannah.gnu.org
+#   Lua 5.4.9            third_party/lua/      the Lua language (MIT), from lua.org
+#   awk                  third_party/awk/      the One True AWK (Aho, Weinberger, Kernighan; Lucent's
+#                                          permissive licence), from FreeBSD's copy
 #   llm.asm              third_party/llm.asm/      gpuchat's GPU code (MIT), github.com/alesha-pro/llm.asm
 #   Bibles               bible/            KJV, ASV, Douay-Rheims (public domain), from
 #                                          github.com/scrollmapper/bible_databases, converted
@@ -31,6 +34,9 @@ TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
 TCC_URL=https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27.tar.bz2
+LUA_URL=https://www.lua.org/ftp/lua-5.4.9.tar.gz
+AWK_COMMIT=b45a181a74c816cfc553e8210954916887fb94dc
+AWK_URL=https://raw.githubusercontent.com/freebsd/freebsd-src/$AWK_COMMIT/contrib/one-true-awk
 LLM_COMMIT=4329d9dd47dbe6484dba1863e0409ae3583f8409
 LLM_URL=https://codeload.github.com/alesha-pro/llm.asm/tar.gz/$LLM_COMMIT
 BIBLE_COMMIT=d15df503c89c10537166df5bac530abbb43d7749
@@ -85,6 +91,27 @@ if step "TinyCC 0.9.27" third_party/tinycc/ "about 1 MB" "the C compiler TryonOS
         done
         verify third_party/tinycc/
     else echo "  download failed"; fi
+fi
+
+# ---------------------------------------------------------------- Lua
+if step "Lua 5.4.9" third_party/lua/ "about 400 KB" "the Lua language, built as /bin/lua.efi (MIT), from $LUA_URL"; then
+    if get "$LUA_URL" "$TMP/lua.tar.gz" && tar -xzf "$TMP/lua.tar.gz" -C "$TMP"; then
+        mkdir -p third_party/lua/src
+        grep "  third_party/lua/" "$SUMS" | sed 's|^[0-9a-f]*  third_party/lua/||' | while read -r f; do
+            cp "$TMP/lua-5.4.9/$f" "third_party/lua/$f"
+        done
+        verify third_party/lua/
+    else echo "  download failed"; fi
+fi
+
+# ---------------------------------------------------------------- awk
+if step "awk" third_party/awk/ "about 300 KB" "the One True AWK, 20250804, built as /bin/awk.efi (needs bison), from" \
+        "FreeBSD's copy (commit ${AWK_COMMIT:0:12}): the original at github.com/onetrue-awk is gone"; then
+    mkdir -p third_party/awk
+    grep "  third_party/awk/" "$SUMS" | sed 's|^[0-9a-f]*  third_party/awk/||' | while read -r f; do
+        get "$AWK_URL/$f" "third_party/awk/$f" || echo "  download failed: $f"
+    done
+    verify third_party/awk/
 fi
 
 # ---------------------------------------------------------------- llm.asm

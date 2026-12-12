@@ -35,6 +35,33 @@ TinyCC
   TryonOS builds it is in TryonOS's src/tcc. Its licence is on the stick:
   /bin/tcc/LICENSE.txt (and see /bin/tcc/README.txt).
 
+Lua
+  lua is Lua 5.4.9, by Roberto Ierusalimschy, Luiz Henrique de
+  Figueiredo and Waldemar Celes at PUC-Rio: lua.org. Its source is used
+  unchanged, from www.lua.org/ftp/lua-5.4.9.tar.gz. Copyright (C)
+  1994-2026 Lua.org, PUC-Rio. MIT license (below).
+
+The One True AWK
+  awk is the original AWK, by Alfred Aho, Peter Weinberger and Brian
+  Kernighan, version 20250804, from FreeBSD's copy of it
+  (github.com/freebsd/freebsd-src, contrib/one-true-awk), unchanged.
+  Copyright (C) Lucent Technologies 1997, All Rights Reserved.
+  Permission to use, copy, modify, and distribute this software and its
+  documentation for any purpose and without fee is hereby granted,
+  provided that the above copyright notice appear in all copies and that
+  both that the copyright notice and this permission notice and warranty
+  disclaimer appear in supporting documentation, and that the name
+  Lucent Technologies or any of its entities not be used in advertising
+  or publicity pertaining to distribution of the software without
+  specific, written prior permission. LUCENT DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL LUCENT OR ANY OF ITS
+  ENTITIES BE LIABLE FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES
+  OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+  WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+  ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS
+  SOFTWARE.
+
 Pocket TTS C engine
   say uses taf2/pocket-tts.c, by the PocketTTS C contributors (MIT).
   github.com/taf2/pocket-tts.c, commit d7c7fe975bb88b8cfa1362719223826e74e97aa0.

@@ -10,3 +10,4 @@
 /* TinyCC opens Windows DLLs only for .def files, which we never give it */
 #define LoadLibrary(name) ((void *)0)
 #define GetProcAddress(h, name) ((void *)0)
+#define TRYONOS_NO_GETOPT 1     /* see unistd.h */

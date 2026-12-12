@@ -1,0 +1,13 @@
+SORT - put lines in order
+
+  sort names.txt          A to Z (capitals before small letters)
+  sort -r names.txt       Z to A
+  sort -f names.txt       ignoring case: apple, Banana, cherry
+  sort -n scores.txt      by the number each line starts with: 9 before 10
+  sort -u names.txt       each line once
+  ls | sort -r            works on anything piped in
+
+Options can go together: -nr is the biggest number first.
+sort prints the lines; to keep them: sort names.txt > sorted.txt
+
+See also: uniq, wc, tr, awk

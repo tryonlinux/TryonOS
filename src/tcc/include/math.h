@@ -16,4 +16,7 @@ double fabs(double x); double fmod(double x, double y); double ldexp(double x, i
 double frexp(double x, int *e); double modf(double x, double *ip); double hypot(double x, double y);
 float sqrtf(float x); float sinf(float x); float cosf(float x); float fabsf(float x); float floorf(float x);
 int isnan(double x); int isinf(double x);
+#define signbit(x) (__builtin_signbit_tryonos((double)(x)))
+static inline int __builtin_signbit_tryonos(double x) { union { double d; unsigned long long u; } v; v.d = x; return (int)(v.u >> 63); }
+#define isfinite(x) (!isnan(x) && !isinf(x))
 #endif

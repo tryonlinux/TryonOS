@@ -1,0 +1,12 @@
+UNIQ - drop repeated lines
+
+uniq prints each line once where the same line comes several times in a
+row. Sort first to bring them together:
+
+  uniq list.txt                 the same line twice in a row: printed once
+  sort words.txt | uniq         each different line once
+  sort words.txt | uniq -c      with how many times each came
+  sort words.txt | uniq -d      only the lines that came more than once
+  uniq -i list.txt              Apple and apple count as the same
+
+See also: sort, wc, awk

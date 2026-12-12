@@ -1,0 +1,50 @@
+AWK                           TryonOS manual                         AWK
+
+NAME
+    awk - find lines and work with the words (fields) in them
+
+SYNOPSIS
+    awk [-F sep] [-v name=value] 'program' [files]
+    awk [-F sep] [-v name=value] -f program.awk [files]
+
+DESCRIPTION
+    awk reads text a line at a time (from files, or what's piped in),
+    splits each line into fields, $1, $2 ... ($0 is the whole line, NF
+    how many fields, NR the line number), and runs the program on it.
+
+    A program is patterns and actions: pattern { action }. An action
+    without a pattern runs for every line; a pattern without an action
+    prints the line. BEGIN { } runs first, END { } after the last line.
+
+    This is the One True AWK, the original by Al Aho, Peter Weinberger
+    and Brian Kernighan ("version 20250804"), built by TinyCC with
+    TryonOS's C library. Its language is the one in their book, The AWK
+    Programming Language.
+
+    Put the program in 'single quotes' so the shell leaves $, | and >
+    inside it alone.
+
+OPTIONS
+    -F sep        split fields at sep (a character, or a pattern) instead
+                  of spaces: -F, for commas, -F: for colons
+    -v name=value set a variable before BEGIN
+    -f file.awk   the program is in a file
+    --version     which awk this is
+
+EXAMPLES
+    awk '{ print $1 }' people.txt            the first word of each line
+    awk '$2 > 30' people.txt                 lines whose 2nd field is over 30
+    awk -F, '{ s += $3 } END { print s }' a.csv    add up column 3
+    awk 'NR % 2' notes.txt                   every other line
+    awk '/milk/ { n++ } END { print n }' todo.txt  count lines with milk
+    ls | awk '{ print length($0), $0 }'      works on anything piped in
+    awk 'BEGIN { print 2 ^ 10, sqrt(2) }'    a calculator
+
+    Some of what it can do: printf, length, substr, index, split, sub,
+    gsub, match, sprintf, tolower, toupper, sin, cos, exp, log, sqrt,
+    int, rand, arrays (a[key]), for (key in a), getline, and
+    print > "file.txt". "command" | getline and system("command") run
+    TryonOS commands.
+
+SEE ALSO
+    lua, grep, sort, tcc, credits

@@ -27,6 +27,12 @@
     X(getcwd) X(chdir) X(sleep) X(usleep) X(isatty) X(stat) X(chmod) X(mkdir) X(time) X(clock) \
     X(localtime) X(gmtime) X(mktime) X(difftime) X(strftime) X(ctime) X(asctime) X(gettimeofday) \
     X(tryonos_setjmp) X(tryonos_longjmp) X(tryonos_assert) \
+    /* POSIX */ X(opendir) X(readdir) X(rewinddir) X(closedir) X(rmdir) X(access) X(getpid) \
+    X(getppid) X(getuid) X(geteuid) X(getgid) X(getegid) X(fstat) X(tmpfile) X(tmpnam) X(freopen) \
+    X(popen) X(pclose) X(getline) X(getdelim) X(getopt) X(random) X(srandom) X(signal) X(raise) \
+    X(setlocale) X(localeconv) X(mblen) X(mbtowc) X(wctomb) X(iswalpha) \
+    X(iswdigit) X(iswalnum) X(iswspace) X(iswupper) X(iswlower) X(iswprint) X(iswpunct) X(towupper) \
+    X(towlower) X(fcntl) X(tryonos_optarg) X(tryonos_optind) X(tryonos_opterr) X(tryonos_optopt) \
     /* tryonos.h */ X(pollkey) X(con_attr) X(con_clear) X(con_goto) X(con_size) \
     X(con_cursor) X(flush) X(gfx_show) X(gfx_clear) X(gfx_pixel) \
     X(gfx_line) X(gfx_rect) X(gfx_circle) X(gfx_text) X(gfx_text_width) X(sound_play) \

@@ -1,0 +1,11 @@
+WC - count the lines, words and bytes of a file
+
+  wc notes.txt            lines, words and bytes
+  wc -l notes.txt         just the lines
+  wc -w notes.txt         just the words
+  ls | wc -l              how many files are here
+  help | wc -l            works on anything piped in
+
+Options can go together: -lw is -l and -w.
+
+See also: sort, uniq, grep, awk

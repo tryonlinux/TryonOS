@@ -25,6 +25,7 @@ extern EFI_HANDLE BOOTDEV;    // the USB stick
 extern FILE *vol;             // root directory of the USB stick
 extern char cwd[400];         // current directory: "" (the top of the stick) or "\home\notes"
 extern char args[400];        // command-line arguments (programs only)
+extern char prog_name[64];    // the program's own name, as run ("lua" for /bin/lua.efi); "" if unknown
 extern EFI_GUID LOADED_IMAGE_GUID;
 
 #define TRYONOS_VERSION "0.1.0"
@@ -98,7 +99,8 @@ int firmware_key(void);                         // internal: never calls the dir
 void firmware_keys_reset(void);                 // discard buffered game input at handoff
 int readline(char *buf, int max);               // line input with echo; -1 if Ctrl+C
 
-// Arguments: splits s into words, in place (quotes keep spaces: "my notes.txt"). Returns how many.
+// Arguments: splits s into words, in place (quotes keep spaces: "my notes.txt" or 'my notes.txt').
+// Returns how many.
 int split(char *s, char **words, int max);
 
 // Sizes as people read them: 512 bytes, 14.2 KB, 3.1 MB, 7.8 GB

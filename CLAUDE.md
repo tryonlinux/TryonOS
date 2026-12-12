@@ -66,6 +66,9 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
 - **tcc:** `src/tcc/` is TinyCC (fetched into `third_party/tinycc`) built as a PE-targeting
   `.efi`. It has its own libc (`src/tcc/libc.c`), and lib is recompiled with
   `malloc→lib_malloc`. `say` and `voiced` link through those same `build/tcc/*.o` objects.
+  `lua` and `awk` (unchanged sources in `third_party/`, from `make fetch`) are compiled by
+  `build/tcc/cross` against that libc, the same way as a `tcc -o` program. So a missing libc
+  function shows up there as an undefined symbol. Export new libc functions in `symbols.c` too.
 - **Portable cores:** `src/gbc/` (Game Boy emulator) and `src/crypto.c` are plain C with no
   lib.h dependency. That's what lets them build on the Mac for tests. Keep them that way.
 - **gbc:**

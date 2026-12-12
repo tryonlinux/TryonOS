@@ -12,6 +12,10 @@ __pycache__/
 /third_party/llm.asm/*
 !/third_party/llm.asm/README.md
 !/third_party/llm.asm/LICENSE
+/third_party/lua/*
+/third_party/awk/*
+!/third_party/awk/LICENSE
+!/third_party/lua/LICENSE
 /bible/
 /examples/classic/
 # this machine's build choices (see the Makefile: PROFILE, NVIDIA ...)
