@@ -391,4 +391,4 @@ bundle those external assets.
 
 ---
 
-<p align="center"><strong>A prompt. A compiler. A penguin. A whole computer to figure out.</strong></p>
+<p align="center"><strong>A prompt. A compiler. A whole computer to figure out.</strong></p>
