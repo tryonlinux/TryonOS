@@ -153,6 +153,7 @@ void gfx_rect(int x, int y, int w, int h, u32 color);           // a filled box,
 void gfx_circle(int cx, int cy, int r, u32 color);               // a filled circle
 void gfx_text(int x, int y, int scale, u32 color, const char *s);   // A-Z 0-9 : - . ! and space
 int gfx_text_width(const char *s, int scale);
+const u8 *gfx_glyph(int c);    // c's 5x7 picture (7 rows, 5 bits: 16 is the left), any printable ASCII but space; 0 if none
 
 // Sound, from the PC speaker: one square-wave tone at a time, like old computers.
 // A tune is pairs of {pitch in Hz, length in ms}, ending with 0; pitch 0 is a rest.

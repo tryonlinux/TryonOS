@@ -43,7 +43,11 @@ static int forced_mode = -1;  // set by -c64 / -gw
  X(PLAY,"PLAY",0) X(SCREEN,"SCREEN",0) X(USING,"USING",0) X(OFF,"OFF",0) X(XOR,"XOR",0) X(EQV,"EQV",0) \
  X(IMP,"IMP",0) X(MOD,"MOD",0) X(INKEYS,"INKEY$",0) X(FIX,"FIX",0) X(CINT,"CINT",0) X(CSNG,"CSNG",0) \
  X(CDBL,"CDBL",0) X(INSTR,"INSTR",0) X(SPACES,"SPACE$",0) X(STRINGS,"STRING$",0) X(HEXS,"HEX$",0) \
- X(OCTS,"OCT$",0) X(TIMER,"TIMER",0) X(CSRLIN,"CSRLIN",0) X(LCASES,"LCASE$",0) X(UCASES,"UCASE$",0)
+ X(OCTS,"OCT$",0) X(TIMER,"TIMER",0) X(CSRLIN,"CSRLIN",0) X(LCASES,"LCASE$",0) X(UCASES,"UCASE$",0) \
+ X(RESUME,"RESUME",0) X(ERROR,"ERROR",0) X(PSET,"PSET",0) X(PRESET,"PRESET",0) X(CIRCLE,"CIRCLE",0) \
+ X(WRITE,"WRITE",0) X(KILL,"KILL",0) X(PAINT,"PAINT",0) X(DRAW,"DRAW",0)
+// (No room for more: tokens are one byte. OPEN's OUTPUT, APPEND and AS are read as words, and
+// ERR, ERL, EOF, LOF and POINT as names: see read_word and e_atom.)
 
 enum {
 #define X(id, s, c) T_##id,
@@ -67,18 +71,51 @@ _Static_assert(T_COUNT <= 127, "too many keywords");
 // ================================================================ errors
 enum { E_SYNTAX, E_RETURN, E_DATA, E_QTY, E_OVERFLOW, E_MEMORY, E_LINE, E_SUBSCRIPT, E_REDIM,
        E_DIV0, E_DIRECT, E_TYPE, E_STRLONG, E_CONT, E_UNDEF_FN, E_NEXT, E_FILE, E_WEND, E_WHILE,
-       E_UNSUP, E_PROTECTED };
+       E_UNSUP, E_PROTECTED, E_BADFILE, E_FILEOPEN, E_PASTEND, E_MODE, E_NORESUME, E_RESUME,
+       E_DEVICE, E_USER };
 static const char *err_c64[] = {
     "SYNTAX", "RETURN WITHOUT GOSUB", "OUT OF DATA", "ILLEGAL QUANTITY", "OVERFLOW", "OUT OF MEMORY",
     "UNDEF'D STATEMENT", "BAD SUBSCRIPT", "REDIM'D ARRAY", "DIVISION BY ZERO", "ILLEGAL DIRECT",
     "TYPE MISMATCH", "STRING TOO LONG", "CAN'T CONTINUE", "UNDEF'D FUNCTION", "NEXT WITHOUT FOR",
-    "FILE NOT FOUND", "WEND WITHOUT WHILE", "WHILE WITHOUT WEND", "NOT SUPPORTED", "PROTECTED FILE" };
+    "FILE NOT FOUND", "WEND WITHOUT WHILE", "WHILE WITHOUT WEND", "NOT SUPPORTED", "PROTECTED FILE",
+    "FILE NOT OPEN", "FILE OPEN", "INPUT PAST END", "BAD FILE MODE", "NO RESUME", "RESUME WITHOUT ERROR",
+    "DEVICE NOT PRESENT", "UNPRINTABLE" };
 static const char *err_gw[] = {
     "Syntax error", "RETURN without GOSUB", "Out of DATA", "Illegal function call", "Overflow",
     "Out of memory", "Undefined line number", "Subscript out of range", "Duplicate Definition",
     "Division by zero", "Illegal direct", "Type mismatch", "String too long", "Can't continue",
     "Undefined user function", "NEXT without FOR", "File not found", "WEND without WHILE",
-    "WHILE without WEND", "Feature not supported", "Protected file" };
+    "WHILE without WEND", "Feature not supported", "Protected file", "Bad file number",
+    "File already open", "Input past end", "Bad file mode", "No RESUME", "RESUME without error",
+    "Device unavailable", "Unprintable error" };
+// GW-BASIC's number for each (what ERR gives, and ERROR n makes)
+static const u8 gw_errnum[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 18, 1, 53, 30, 29, 73, 70,
+                                52, 55, 62, 54, 19, 20, 68, 0 };
+_Static_assert(sizeof gw_errnum == E_USER + 1, "a number for each error");
+
+// Files a program opens (OPEN), by number: their whole text is kept in memory, and written
+// back to the stick at CLOSE (and when the program ends).
+enum { NFILES = 16 };
+typedef struct {
+    char mode;              // 0 closed, 'I' input, 'O' output, 'A' append, 'S' the screen (C64
+                            // devices 3 and 4), 'C' the C64 disk drive's command channel
+    char name[120];
+    char *data;
+    UINTN len, cap, pos;
+    int col;                // for PRINT #'s commas and TAB
+} BFile;
+static BFile bfiles[NFILES];
+static BFile *sink;         // where PRINT is going now: 0 is the screen
+static int file_st;         // the C64's ST: 64 at the end of a file
+static void close_all(void);
+static BFile *file_of(int n);
+static int file_eof(BFile *f);
+static u64 pace_t0, pace_n;  // basic -slow: see pace
+
+// ON ERROR GOTO: where errors go, and what RESUME needs
+static int on_error_line, in_handler, err_num, err_line, user_errnum, trapped_code;
+static int stmt_li, resume_li;
+static u8 *stmt_p, *resume_p;
 // Our own setjmp/longjmp for the UEFI (Microsoft x64) calling convention: errors jump
 // straight back to the prompt from anywhere inside the interpreter.
 __attribute__((returns_twice)) int b_setjmp(u64 *buf);
@@ -108,7 +145,7 @@ __asm__(
 static u64 jb[30];
 static int errcode;
 static const char *errwhat;   // extra detail for E_UNSUP
-__attribute__((noreturn)) static void error(int e) { errcode = e; b_longjmp(jb, 1); }
+__attribute__((noreturn)) static void error(int e) { errcode = e; sink = 0; b_longjmp(jb, 1); }
 __attribute__((noreturn)) static void unsupported(const char *what) { errwhat = what; error(E_UNSUP); }
 
 // ================================================================ math (no libc here)
@@ -451,14 +488,117 @@ static int fg = 7, bg = 0, rvs;
 static u8 ram[65536];          // what PEEK and POKE see
 static u8 scr[1000], colram[1000];   // C64 screen memory (40 x 25)
 
-static void apply_attr(void) { con_attr(rvs ? ((fg & 7) << 4) | bg : fg | (bg & 7) << 4); }
-static void cursor_pos(int *c, int *r) { flush(); *c = ST->ConOut->Mode->CursorColumn; *r = ST->ConOut->Mode->CursorRow; }
-static void newline(void) { putw('\r'); putw('\n'); col = 0; flush(); }
+// ---------------------------------------------------------------- GW-BASIC graphics
+// SCREEN 1, 2, 7, 8, 9 and 12: the picture is kept as colour numbers in canvas, at the mode's
+// own size, and shown stretched into a 4:3 box on the real screen, at most 30 times a second.
+// Text on a graphics screen (PRINT, LOCATE, INPUT, the Ok prompt) is drawn into it too, in
+// cells 8 pixels wide.
+static int gmode;                          // the SCREEN mode; 0 is text
+static int gw_w, gw_h, gcolors;            // its size, and how many colours (2, 4 or 16)
+static u8 *canvas;
+static int gpalette = 1, gbgc, gfg;        // SCREEN 1's palette (0 or 1), the background, the colour
+static int lastx, lasty;                   // the last point: STEP(x, y) is from here
+static int gdirty;
+static u64 gshown;
+static u32 *fbuf;                          // the real screen
+static int fbw, fbh, gox, goy, gdw, gdh, *xmap, *ymap;
+static int tcols, trows, cell_h, gcol, grow;   // the text cursor on a graphics screen
+static int text_cols, text_rows, text_width;   // the text screen's, while graphics are on
+
+static const u32 ega[16] = { 0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xaa5500, 0xaaaaaa,
+                             0x555555, 0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff };
+static u32 gcolor(int i) {                 // colour number -> 0xRRGGBB, as the mode shows it
+    if (i == 0) return ega[gbgc & 15];
+    if (gmode == 1) { static const u8 pal[2][3] = { { 10, 12, 14 }, { 11, 13, 15 } }; return ega[pal[gpalette & 1][(i - 1) % 3]]; }
+    if (gmode == 2) return 0xffffff;
+    return ega[i & 15];
+}
+static void gshow(void) {
+    if (!gmode) return;
+    u32 pal[16];
+    for (int i = 0; i < 16; i++) pal[i] = gcolor(i);
+    for (int y = 0; y < gdh; y++) {
+        u32 *d = fbuf + (u64)(goy + y) * fbw + gox;
+        const u8 *s = canvas + ymap[y] * gw_w;
+        for (int x = 0; x < gdw; x++) d[x] = pal[s[xmap[x]] & 15];
+    }
+    gfx_show();
+    gdirty = 0;
+    gshown = time_us();
+}
+static void gmaybe_show(void) { if (gdirty && time_us() - gshown > 33000) gshow(); }
+static void gpset(int x, int y, int c) {
+    if ((unsigned)x < (unsigned)gw_w && (unsigned)y < (unsigned)gw_h) { canvas[y * gw_w + x] = (u8)(c & (gcolors - 1)); gdirty = 1; }
+}
+static void gline(int x0, int y0, int x1, int y1, int c) {
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
+    int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
+    for (int guard = 0; guard < 100000; guard++) {
+        gpset(x0, y0, c);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x0 += sx; }
+        if (e2 <= dx) { e += dx; y0 += sy; }
+    }
+}
+static int tcolor(void) { return gmode == 1 ? 3 : gmode == 2 ? 1 : gfg; }
+static void gcell(int ch, int cx, int cy) {   // a character (ASCII, or the Unicode of a block) in a text cell
+    int x0 = cx * 8, y0 = cy * cell_h, tc = tcolor();
+    for (int y = 0; y < cell_h; y++) for (int x = 0; x < 8; x++) {
+        int on = 0;
+        switch (ch) {
+            case 0x2588: on = 1; break;                                     // full block
+            case 0x2584: on = y >= cell_h / 2; break;                       // lower half
+            case 0x2580: on = y < cell_h / 2; break;                        // upper half
+            case 0x258c: on = x < 4; break;                                 // left half
+            case 0x2590: on = x >= 4; break;                                // right half
+            case 0x2591: on = !(x & 1) && !(y & 1); break;                  // shades
+            case 0x2592: on = (x + y) & 1; break;
+            case 0x2593: on = (x & 1) || (y & 1); break;
+        }
+        gpset(x0 + x, y0 + y, on ? tc : 0);
+    }
+    if (ch >= 0x2500 && ch < 0x2580) ch = '+';                              // box lines
+    const u8 *g = ch > 32 && ch < 127 ? gfx_glyph(ch) : 0;
+    if (g) for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
+        if (g[r] >> (4 - b) & 1) gpset(x0 + 1 + b, y0 + (cell_h - 7) / 2 + r, tc);
+}
+static void gnewline(void) {
+    gcol = 0;
+    if (++grow < trows) return;
+    grow = trows - 1;                                                       // scroll up a line
+    memmove(canvas, canvas + cell_h * gw_w, (UINTN)cell_h * (trows - 1) * gw_w);
+    memset(canvas + cell_h * (trows - 1) * gw_w, 0, (UINTN)(gw_h - cell_h * (trows - 1)) * gw_w);
+    gdirty = 1;
+}
+
+static void apply_attr(void) { if (!gmode) con_attr(rvs ? ((fg & 7) << 4) | bg : fg | (bg & 7) << 4); }
+static void cursor_pos(int *c, int *r) {
+    if (gmode) { *c = gcol; *r = grow; return; }
+    flush(); *c = ST->ConOut->Mode->CursorColumn; *r = ST->ConOut->Mode->CursorRow;
+}
+static void goto_rc(int c, int r) { if (gmode) { gcol = c; grow = r; } else con_goto(c, r); }
+static void newline(void) {
+    col = 0;
+    if (gmode) { gnewline(); return; }
+    putw('\r'); putw('\n'); flush();
+}
 static void out_glyph(CHAR16 w) {
-    putw(w);
+    if (gmode) { if (gcol >= tcols) gnewline(); gcell(w, gcol++, grow); }
+    else putw(w);
     if (++col >= width) { if (width < scr_cols) newline(); else col = 0; }
 }
-static void cls(void) { apply_attr(); con_clear(); col = 0; memset(scr, 32, sizeof scr); }
+static void cls(void) {
+    col = 0;
+    if (gmode) {
+        memset(canvas, 0, (UINTN)gw_w * gw_h);
+        gcol = grow = 0;
+        lastx = gw_w / 2; lasty = gw_h / 2;
+        gdirty = 1;
+        return;
+    }
+    apply_attr(); con_clear(); memset(scr, 32, sizeof scr);
+}
 
 // C64 colour number -> UEFI colour
 static const u8 c64_fg[16] = {0, 15, 4, 11, 5, 2, 1, 14, 6, 6, 12, 8, 7, 10, 9, 7};
@@ -530,7 +670,7 @@ static void move_cursor(int dc, int dr) {
     if (c >= scr_cols) { c = 0; r++; }
     if (r < 0) r = 0;
     if (r >= scr_rows) r = scr_rows - 1;
-    con_goto(c, r);
+    goto_rc(c, r);
     col = c % width;
 }
 
@@ -542,7 +682,7 @@ static void out_char(int c) {
         switch (c) {
             case 13: case 10: newline(); return;
             case 147: cls(); return;
-            case 19: con_goto(0, 0); col = 0; return;
+            case 19: goto_rc(0, 0); col = 0; return;
             case 17: move_cursor(0, 1); return;
             case 145: move_cursor(0, -1); return;
             case 29: move_cursor(1, 0); return;
@@ -560,7 +700,7 @@ static void out_char(int c) {
             case 7: return;
             case 9: do out_glyph(' '); while (col % 8); return;
             case 10: case 13: newline(); return;
-            case 11: con_goto(0, 0); col = 0; return;
+            case 11: goto_rc(0, 0); col = 0; return;
             case 12: cls(); return;
             case 28: move_cursor(1, 0); return;
             case 29: move_cursor(-1, 0); return;
@@ -600,6 +740,7 @@ static u64 deadline;               // and stop it at this time_us(), if it's sti
 static int timed_out;
 static void poll_keys(void) {
     int k;
+    if (gmode) gmaybe_show();
     if (deadline && time_us() > deadline) { broken = timed_out = 1; return; }
     while ((k = pollkey()) >= 0) {
         if (k == CTRL('c')) { broken = 1; kq_head = kq_tail = 0; return; }
@@ -694,6 +835,9 @@ static void clear_all(void) {
     nfor = ngosub = nwhile = 0;
     dli = 0; dp = 0;
     cont_li = -2;
+    close_all();
+    on_error_line = in_handler = err_num = err_line = 0;
+    pace_t0 = 0;
 }
 
 static void sp(void) { while (*p == ' ') p++; }
@@ -999,6 +1143,12 @@ static Val func(int k) {
     return a;
 }
 
+static int name_at(const char *w) {      // the whole name w at p (the tokenizer wrote it in capitals)
+    int i = 0;
+    while (w[i] && p[i] == w[i]) i++;
+    u8 n = p[i];
+    return !w[i] && !is_letter(n) && !is_digit(n) && n != '$' && n != '%' && n != '!' && n != '#' && n != '.';
+}
 static Val e_atom(void) {
     sp();
     u8 c = *p;
@@ -1028,7 +1178,23 @@ static Val e_atom(void) {
             return num_v((double)((elapsed_ms() + ti_offset_ms) * 60 / 1000));
         }
         if (classic && upper(c) == 'S' && upper(p[1]) == 'T' && !is_letter(p[2]) && !is_digit(p[2]) &&
-            p[2] != '$' && p[2] != '(' && p[2] != '%') { p += 2; return num_v(0); }
+            p[2] != '$' && p[2] != '(' && p[2] != '%') { p += 2; return num_v(file_st); }
+        if (!classic) {                     // GW-BASIC's functions that aren't keywords (see KEYWORDS)
+            if (name_at("ERR")) { p += 3; return num_v(err_num); }
+            if (name_at("ERL")) { p += 3; return num_v(err_line); }
+            if ((name_at("EOF") || name_at("LOF")) && p[3] == '(') {
+                int lof = upper(*p) == 'L';
+                p += 4;
+                BFile *f = file_of(eval_int());
+                expect(')');
+                return num_v(lof ? (double)f->len : file_eof(f) ? -1 : 0);
+            }
+            if (name_at("POINT") && p[5] == '(') {
+                p += 6;
+                int x = eval_int(); expect(','); int y = eval_int(); expect(')');
+                return num_v(gmode && x >= 0 && y >= 0 && x < gw_w && y < gw_h ? canvas[y * gw_w + x] : -1);
+            }
+        }
         Ref r = get_ref();
         if (r.type == 's') return str_v(r.s->s ? r.s->s : "", r.s->len);
         return num_v(*r.n);
@@ -1208,15 +1374,378 @@ static int read_linenum(void) {
     return n;
 }
 
-static void tab_to(int target) {
-    if (target < col) { if (classic) return; newline(); }
-    spaces(target - col);
+// ---------------------------------------------------------------- files
+static void file_arg(char *name);
+static int parse_num_text(const char *t, int n, double *out);
+static BFile *file_of(int n) {
+    if (n < 1 || n >= NFILES || !bfiles[n].mode) error(E_BADFILE);
+    return &bfiles[n];
 }
+static void file_add(BFile *f, int c) {
+    if (f->mode == 'S') { out_char(c); return; }
+    if (f->mode == 'C') return;                     // disk commands: none is carried out
+    if (f->len + 1 > f->cap) {
+        UINTN cap = f->cap ? f->cap * 2 : 4096;
+        char *d = malloc(cap);
+        if (!d) error(E_MEMORY);
+        if (f->len) memcpy(d, f->data, f->len);
+        free(f->data);
+        f->data = d; f->cap = cap;
+    }
+    f->data[f->len++] = (char)c;
+    f->col = c == '\n' ? 0 : f->col + 1;
+}
+static int file_close(BFile *f) {                   // 0 if it couldn't be saved
+    int ok = 1;
+    if (f->mode == 'O' || f->mode == 'A') ok = write_file(f->name, f->data ? f->data : "", f->len);
+    free(f->data);
+    memset(f, 0, sizeof *f);
+    return ok;
+}
+static void close_all(void) { for (int i = 1; i < NFILES; i++) if (bfiles[i].mode) file_close(&bfiles[i]); }
+static void file_open(int n, char mode, const char *name, int len) {
+    if (n < 1 || n >= NFILES) error(E_BADFILE);
+    BFile *f = &bfiles[n];
+    if (f->mode) error(E_FILEOPEN);
+    if (len <= 0 || len >= (int)sizeof f->name) error(E_FILE);
+    memcpy(f->name, name, len);
+    f->name[len] = 0;
+    if (!valid_path(f->name) || kind(f->name) == 2) { f->name[0] = 0; error(E_FILE); }
+    if (mode != 'O' && kind(f->name) == 1) {
+        UINTN size;
+        char *d = read_file(f->name, &size);
+        if (!d) error(E_FILE);
+        f->data = d; f->len = f->cap = size;
+    } else if (mode == 'I') error(E_FILE);
+    if (mode != 'I' && (is_protected(f->name) || !write_file(f->name, f->data ? f->data : "", f->len))) {
+        free(f->data); memset(f, 0, sizeof *f);
+        error(E_PROTECTED);
+    }
+    f->mode = mode;
+    f->pos = 0;
+    f->col = 0;
+}
+static int file_peek(BFile *f) { return f->pos < f->len ? (u8)f->data[f->pos] : -1; }
+static int file_getc(BFile *f) { return f->pos < f->len ? (u8)f->data[f->pos++] : -1; }
+static int file_eof(BFile *f) { return f->mode == 'I' || f->mode == 'C' ? f->pos >= f->len : 1; }
+
+// A plain word in the program at p (OUTPUT, AS ...: words that aren't keywords).
+static int read_word(const char *w) {
+    sp();
+    int i = 0;
+    while (w[i] && upper(p[i]) == w[i]) i++;
+    if (w[i] || is_letter(p[i]) || is_digit(p[i])) return 0;
+    p += i;
+    return 1;
+}
+// GW-BASIC: OPEN "name" FOR INPUT|OUTPUT|APPEND AS #n, or OPEN "I"|"O"|"A", #n, "name".
+// C64: OPEN n, 8, channel, "name,S,R|W|A" (the disk drive), OPEN n, 3 or 4 (the screen).
+static void st_open(void) {
+    char name[120];
+    int n, len = 0;
+    char mode = 0;
+    if (classic) {
+        int dev = 1, sa = 0;
+        Val nm = str_v("", 0);
+        n = eval_int();
+        if (accept(',')) { dev = eval_int(); if (accept(',')) { sa = eval_int(); if (accept(',')) { vfree(&nm); nm = eval_str(); } } }
+        if (n < 1 || n >= NFILES) { vfree(&nm); error(E_QTY); }
+        if (bfiles[n].mode) { vfree(&nm); error(E_FILEOPEN); }
+        if (dev == 3 || dev == 4) { bfiles[n].mode = 'S'; vfree(&nm); return; }
+        if (dev < 8 || dev > 11) { vfree(&nm); error(E_DEVICE); }
+        const char *s = nm.s;
+        int l = nm.len;
+        if (sa == 15) {                         // the command channel: S0:NAME deletes; the status is OK
+            if (l > 2 && upper(s[0]) == 'S') {
+                int c = 1;
+                while (c < l && s[c] != ':') c++;
+                if (c < l - 1 && l - c - 1 < 100) {
+                    memcpy(name, s + c + 1, l - c - 1); name[l - c - 1] = 0;
+                    FILE *f = valid_path(name) && kind(name) == 1 ? fopen_(name, MODE_READ | MODE_WRITE, 0) : 0;
+                    if (f) f->Delete(f);
+                }
+            }
+            vfree(&nm);
+            BFile *f = &bfiles[n];
+            f->mode = 'C';
+            f->data = malloc(16);
+            if (f->data) { memcpy(f->data, "00, OK,00,00\n", 13); f->len = f->cap = 13; }
+            return;
+        }
+        if (l && s[0] == '@') { s++; l--; }     // @0:NAME (save over)
+        for (int c = 0; c < l && c < 3; c++) if (s[c] == ':') { s += c + 1; l -= c + 1; break; }   // 0:NAME
+        while (len < l && s[len] != ',' && len < 100) { name[len] = s[len]; len++; }
+        mode = sa == 1 ? 'O' : 'I';
+        for (int c = len; c + 1 < l; c++)
+            if (s[c] == ',') { char m = (char)upper(s[c + 1]); if (m == 'W') mode = 'O'; else if (m == 'A') mode = 'A'; else if (m == 'R') mode = 'I'; }
+        vfree(&nm);
+        file_open(n, mode, name, len);
+        return;
+    }
+    Val a = eval_str();
+    if (accept(',')) {                          // OPEN "O", #1, "NAME"
+        mode = a.len ? (char)upper(a.s[0]) : 0;
+        vfree(&a);
+        accept('#');
+        n = eval_int();
+        expect(',');
+        Val nm = eval_str();
+        len = nm.len < 100 ? nm.len : 100;
+        memcpy(name, nm.s, len);
+        vfree(&nm);
+        while (accept(',')) eval_num();         // a record length
+    } else {                                    // OPEN "NAME" FOR OUTPUT AS #1
+        len = a.len < 100 ? a.len : 100;
+        memcpy(name, a.s, len);
+        vfree(&a);
+        mode = 'R';
+        if (accept(TOK(FOR))) {
+            sp();
+            if (*p == TOK(INPUT)) { p++; mode = 'I'; }
+            else if (read_word("OUTPUT")) mode = 'O';
+            else if (read_word("APPEND")) mode = 'A';
+            else if (read_word("RANDOM")) mode = 'R';
+            else error(E_SYNTAX);
+        }
+        if (read_word("ACCESS")) { while (*p && !read_word("AS")) p++; }    // ACCESS READ WRITE: all files are
+        else if (!read_word("AS")) error(E_SYNTAX);
+        accept('#');
+        n = eval_int();
+        if (read_word("LEN")) { expect('='); eval_num(); }
+    }
+    if (mode == 'R') unsupported("random-access files (FOR RANDOM)");
+    if (mode != 'I' && mode != 'O' && mode != 'A') error(E_MODE);
+    file_open(n, mode, name, len);
+}
+static void st_close(void) {
+    if (at_end()) { close_all(); return; }
+    do {
+        accept('#');
+        int n = eval_int();
+        if (n >= 1 && n < NFILES && bfiles[n].mode && !file_close(&bfiles[n])) error(E_PROTECTED);
+    } while (accept(','));
+}
+static void st_kill(void) {
+    char name[110];
+    file_arg(name);
+    if (!valid_path(name) || kind(name) != 1) error(E_FILE);
+    for (int i = 1; i < NFILES; i++) if (bfiles[i].mode && sieq(bfiles[i].name, name)) error(E_FILEOPEN);
+    FILE *f = is_protected(name) ? 0 : fopen_(name, MODE_READ | MODE_WRITE, 0);
+    if (!f || ERR(f->Delete(f))) error(E_PROTECTED);
+}
+// One item for INPUT #: "a quoted string", or text up to a comma or the end of the line (for a
+// number, up to a space too). LINE INPUT #: the whole line.
+static int file_item(BFile *f, char *out, int line_mode, int number) {
+    int n = 0, c;
+    if (line_mode) {
+        while ((c = file_getc(f)) >= 0 && c != '\n') if (c != '\r' && n < MAXSTR) out[n++] = (char)c;
+        return n;
+    }
+    while ((c = file_peek(f)) == ' ' || c == '\t' || c == '\r' || c == '\n') f->pos++;
+    if (!number && file_peek(f) == '"') {
+        f->pos++;
+        while ((c = file_getc(f)) >= 0 && c != '"') if (n < MAXSTR) out[n++] = (char)c;
+    } else {
+        while ((c = file_peek(f)) >= 0 && c != ',' && c != '\n' && c != '\r' && !(number && c == ' ')) {
+            f->pos++;
+            if (n < MAXSTR) out[n++] = (char)c;
+        }
+        while (n && out[n - 1] == ' ') n--;
+    }
+    while (file_peek(f) == ' ') f->pos++;
+    c = file_peek(f);
+    if (c == ',') f->pos++;
+    else if (c == '\r') { f->pos++; if (file_peek(f) == '\n') f->pos++; }
+    else if (c == '\n') f->pos++;
+    return n;
+}
+static void st_input_file(int line_mode) {     // INPUT #n, a, b$   LINE INPUT #n, a$
+    p++;
+    BFile *f = file_of(eval_int());
+    if (f->mode != 'I' && f->mode != 'C') error(E_MODE);
+    if (!accept(',')) expect(';');
+    file_st = 0;
+    do {
+        Ref r = get_ref();
+        if (line_mode && r.type != 's') error(E_TYPE);
+        if (f->mode == 'C' && file_eof(f)) f->pos = 0;      // the drive's status, again
+        Val v;
+        if (file_eof(f)) {
+            if (!classic) error(E_PASTEND);
+            file_st = 66;                       // a C64 reads nothing more, and says so in ST
+            v = r.type == 's' ? str_v("", 0) : num_v(0);
+        } else {
+            char item[MAXSTR + 1];
+            int n = file_item(f, item, line_mode, r.type != 's');
+            double x;
+            if (r.type == 's') v = str_v(item, n);
+            else v = num_v(parse_num_text(item, n, &x) ? x : 0);
+        }
+        assign(&r, &v);
+    } while (!line_mode && accept(','));
+    if (file_eof(f) && !file_st) file_st = 64;
+}
+
+// PRINT goes to the screen, or to a file (PRINT #): these send it to the right one.
+static int pr_col(void) { return sink ? sink->col : col; }
+static void pr_char(int c) { if (sink) file_add(sink, c); else out_char(c); }
+static void pr_newline(void) { if (sink) file_add(sink, '\n'); else newline(); }
+static void pr_spaces(int n) { while (n-- > 0) pr_char(' '); }
+static void tab_to(int target) {
+    if (target < pr_col()) { if (classic) return; pr_newline(); }
+    pr_spaces(target - pr_col());
+}
+
+// ---------------------------------------------------------------- PRINT USING
+// A format's fields: # a digit, . the point, , thousands, + and - signs, ** and $$ before the
+// number, ^^^^ E notation; ! & and \  \ for strings; _ shows the next character as it is.
+static int using_string_len(const char *f, int i, int n) {   // a string field's width in the format, or 0
+    if (f[i] == '!' || f[i] == '&') return 1;
+    if (f[i] == '\\') { int j = i + 1; while (j < n && f[j] == ' ') j++; if (j < n && f[j] == '\\') return j - i + 1; }
+    return 0;
+}
+static int using_number_at(const char *f, int i, int n) {
+    char c = f[i], d = i + 1 < n ? f[i + 1] : 0, e = i + 2 < n ? f[i + 2] : 0;
+    if (c == '+') { c = d; d = e; }
+    return c == '#' || (c == '.' && d == '#') || (c == '*' && d == '*') || (c == '$' && d == '$');
+}
+static int using_field_at(const char *f, int i, int n) { return using_string_len(f, i, n) || using_number_at(f, i, n); }
+static double pow10i(int e) { double r = 1; while (e > 0) { r *= 10; e--; } while (e < 0) { r /= 10; e++; } return r; }
+static void using_number(const char *f, int *pi, int n, double x) {
+    int i = *pi, lead = 0, star = 0, dollar = 0, left = 0, comma = 0, point = 0, dec = 0, expo = 0;
+    char trail = 0;
+    if (f[i] == '+') { lead = 1; left++; i++; }
+    if (i + 1 < n && f[i] == '*' && f[i + 1] == '*') { star = 1; left += 2; i += 2; if (i < n && f[i] == '$') { dollar = 1; left++; i++; } }
+    else if (i + 1 < n && f[i] == '$' && f[i + 1] == '$') { dollar = 1; left += 2; i += 2; }
+    while (i < n && (f[i] == '#' || f[i] == ',')) { if (f[i] == ',') comma = 1; left++; i++; }
+    if (i < n && f[i] == '.') { point = 1; i++; while (i < n && f[i] == '#') { dec++; i++; } }
+    if (i + 3 < n && f[i] == '^' && f[i + 1] == '^' && f[i + 2] == '^' && f[i + 3] == '^') {
+        expo = 2; i += 4;
+        if (i < n && f[i] == '^') { expo = 3; i++; }
+    }
+    if (!lead && i < n && (f[i] == '+' || f[i] == '-')) trail = f[i++];
+    *pi = i;
+    if (dec > 15) dec = 15;
+    int neg = x < 0;
+    double a = neg ? -x : x;
+    char sign = lead ? (neg ? '-' : '+') : !trail && neg ? '-' : 0;
+    char out[100];
+    int k = 0;
+    if (expo) {                                 // d.ddE+xx, with as many digits before the point as there's room for
+        int nd = left - (trail ? 0 : 1) - dollar;
+        if (nd < 0) nd = 0;
+        if (nd > 15) nd = 15;
+        int e = 0;
+        double m = 0;
+        if (a > 0) {
+            e = (int)m_floor(m_log(a) / 2.302585092994046) + 1 - nd;
+            for (int tries = 0; tries < 3; tries++) {
+                m = m_floor(a / pow10i(e) * pow10i(dec) + 0.5);
+                if (m >= pow10i(nd + dec) && (nd || m >= pow10i(dec))) e++;
+                else break;
+            }
+        }
+        u64 v = (u64)m, sc = (u64)pow10i(dec);
+        if (!trail) out[k++] = sign ? sign : ' ';
+        if (dollar) out[k++] = '$';
+        char t[24]; int tl = 0;
+        u64 ip = v / sc;
+        if (nd) { do { t[tl++] = (char)('0' + ip % 10); ip /= 10; } while (ip); }
+        while (tl) out[k++] = t[--tl];
+        if (point) {
+            out[k++] = '.';
+            u64 fp = v % sc;
+            for (int d = dec - 1; d >= 0; d--) { out[k + d] = (char)('0' + fp % 10); fp /= 10; }
+            k += dec;
+        }
+        int ee = a > 0 ? e : 0;
+        out[k++] = 'E'; out[k++] = ee < 0 ? '-' : '+';
+        if (ee < 0) ee = -ee;
+        if (expo == 3) out[k++] = (char)('0' + ee / 100 % 10);
+        out[k++] = (char)('0' + ee / 10 % 10); out[k++] = (char)('0' + ee % 10);
+    } else {
+        double sc = pow10i(dec), r = m_floor(a * sc + 0.5);
+        if (r >= 1e17) {                        // too big to show this way: %, then as PRINT would
+            char t[40]; fmt_num(x, t);
+            pr_char('%');
+            for (char *q = t[0] == ' ' ? t + 1 : t; *q; q++) pr_char(*q);
+            return;
+        }
+        u64 v = (u64)r, isc = (u64)sc, ip = v / isc;
+        char digits[40]; int dl = 0;               // the whole part, backwards
+        do { digits[dl++] = (char)('0' + ip % 10); ip /= 10; } while (ip);
+        int whole = 0;
+        char w[60];
+        for (int d = dl - 1; d >= 0; d--) { w[whole++] = digits[d]; if (comma && d > 0 && d % 3 == 0) w[whole++] = ','; }
+        int pre = (sign ? 1 : 0) + dollar;
+        if (v / isc == 0 && point && pre + whole > left) whole = 0;      // .50 when there's no room for 0.50
+        if (pre + whole > left) out[k++] = '%';
+        else for (int pad = left - pre - whole; pad > 0; pad--) out[k++] = star ? '*' : ' ';
+        if (sign) out[k++] = sign;
+        if (dollar) out[k++] = '$';
+        memcpy(out + k, w, whole); k += whole;
+        if (point) {
+            out[k++] = '.';
+            u64 fp = v % isc;
+            for (int d = dec - 1; d >= 0; d--) { out[k + d] = (char)('0' + fp % 10); fp /= 10; }
+            k += dec;
+        }
+    }
+    if (trail) out[k++] = trail == '+' ? (neg ? '-' : '+') : (neg ? '-' : ' ');
+    for (int j = 0; j < k; j++) pr_char(out[j]);
+}
+static void print_using(void) {
+    p++;                                        // USING
+    Val fv = eval_str();
+    if (!accept(';')) expect(',');
+    const char *f = fv.s;
+    int n = fv.len, i = 0, nl = 1, any = 0;
+    for (int j = 0; j < n; j++) if (using_field_at(f, j, n)) any = 1;
+    if (!any) { vfree(&fv); error(E_QTY); }
+    while (!at_end()) {
+        Val v = eval();
+        for (;;) {                              // the text before the next field (from the start again at the end)
+            if (i >= n) i = 0;
+            if (f[i] == '_' && i + 1 < n) { pr_char(f[i + 1]); i += 2; continue; }
+            if (using_field_at(f, i, n)) break;
+            pr_char(f[i++]);
+        }
+        int sl = using_string_len(f, i, n);
+        if (sl) {
+            if (!v.str) { vfree(&fv); error(E_TYPE); }
+            int w = f[i] == '!' ? 1 : f[i] == '&' ? v.len : sl;
+            for (int j = 0; j < w; j++) pr_char(j < v.len ? (u8)v.s[j] : ' ');
+            i += sl;
+        } else {
+            if (v.str) { vfree(&v); vfree(&fv); error(E_TYPE); }
+            using_number(f, &i, n, v.n);
+        }
+        vfree(&v);
+        nl = 1;
+        sp();
+        if (*p == ';' || *p == ',') { p++; nl = 0; continue; }
+        if (!at_end()) { vfree(&fv); error(E_SYNTAX); }
+    }
+    while (i < n && !using_field_at(f, i, n)) {         // the text after the last field
+        if (f[i] == '_' && i + 1 < n) { pr_char(f[i + 1]); i += 2; }
+        else pr_char(f[i++]);
+    }
+    vfree(&fv);
+    if (nl) pr_newline();
+}
+
 static void st_print(void) {
     sp();
-    if (*p == '#') unsupported("PRINT# (files)");
-    if (*p == TOK(USING)) unsupported("PRINT USING");
-    int nl = 1;
+    if (*p == '#') {                            // PRINT #n, ...: into a file
+        p++;
+        BFile *f = file_of(eval_int());
+        if (f->mode == 'I' || f->mode == 'C') { if (f->mode == 'C') { skip_stmt(); return; } error(E_MODE); }
+        sink = f->mode == 'S' ? 0 : f;
+        if (!accept(',')) accept(';');
+    }
+    sp();
+    if (*p == TOK(USING)) { print_using(); sink = 0; return; }
+    int nl = 1, w = sink ? 255 : width;
     for (;;) {
         sp();
         u8 c = *p;
@@ -1224,8 +1753,8 @@ static void st_print(void) {
         if (c == ';') { p++; nl = 0; continue; }
         if (c == ',') {
             p++; nl = 0;
-            int zone = classic ? 10 : 14, next = (col / zone + 1) * zone;
-            if (next >= width) newline(); else spaces(next - col);
+            int zone = classic ? 10 : 14, next = (pr_col() / zone + 1) * zone;
+            if (next >= w) pr_newline(); else pr_spaces(next - pr_col());
             continue;
         }
         if (c == TOK(TAB) || c == TOK(SPC)) {
@@ -1233,21 +1762,65 @@ static void st_print(void) {
             int n = eval_int();
             expect(')');
             if (n < 0 || n > 255) error(E_QTY);
-            if (c == TOK(SPC)) spaces(n); else tab_to(classic ? n : n - 1);
+            if (c == TOK(SPC)) pr_spaces(n); else tab_to(classic ? n : n - 1);
             nl = 0;
             continue;
         }
         Val v = eval();
-        if (v.str) { for (int i = 0; i < v.len; i++) out_char((u8)v.s[i]); vfree(&v); }
-        else { char t[40]; fmt_num(v.n, t); scat(t, " "); for (char *q = t; *q; q++) out_glyph((u8)*q); }
+        if (v.str) { for (int i = 0; i < v.len; i++) pr_char((u8)v.s[i]); vfree(&v); }
+        else { char t[40]; fmt_num(v.n, t); scat(t, " "); for (char *q = t; *q; q++) { if (sink) pr_char((u8)*q); else out_glyph((u8)*q); } }
         nl = 1;
     }
-    if (nl) newline();
+    if (nl) pr_newline();
+    sink = 0;
+}
+static void st_write(void) {                    // WRITE [#n,] a, b$: commas between, strings in quotes
+    sp();
+    if (*p == '#') {
+        p++;
+        BFile *f = file_of(eval_int());
+        if (f->mode == 'I' || f->mode == 'C') error(E_MODE);
+        sink = f->mode == 'S' ? 0 : f;
+        expect(',');
+    }
+    int first = 1;
+    while (!at_end()) {
+        Val v = eval();
+        if (!first) pr_char(',');
+        first = 0;
+        if (v.str) { pr_char('"'); for (int i = 0; i < v.len; i++) pr_char((u8)v.s[i]); pr_char('"'); vfree(&v); }
+        else { char t[40]; fmt_num(v.n, t); for (char *q = t[0] == ' ' ? t + 1 : t; *q; q++) pr_char((u8)*q); }
+        if (!accept(',') && !accept(';')) break;
+    }
+    pr_newline();
+    sink = 0;
 }
 
+static int g_readline(char *buf, int max) {     // a line typed on a graphics screen
+    int n = 0;
+    for (;;) {
+        int cx = gcol < tcols ? gcol : tcols - 1;
+        gcell('_', cx, grow);
+        gshow();
+        int k;
+        while ((k = next_key()) < 0 && !broken) sleep_ms(10);
+        gcell(' ', cx, grow);
+        if (broken) { gdirty = 1; return -1; }
+        if (k == '\r' || k == '\n') { buf[n] = 0; newline(); gshow(); return n; }
+        if (k == 8 || k == 127) {
+            if (!n) continue;
+            n--;
+            if (gcol > 0) gcol--; else if (grow > 0) { grow--; gcol = tcols - 1; }
+            gcell(' ', gcol, grow);
+            col = gcol;
+            continue;
+        }
+        if (k >= 32 && k < 127 && n < max - 1) { buf[n++] = (char)k; out_glyph((CHAR16)k); }
+    }
+}
 static int read_input_line(char *buf, int max) {
     flush();
-    int n = readline(buf, max);
+    int n = gmode ? g_readline(buf, max) : readline(buf, max);
     if (deadline) deadline = time_us() + 20000000;      // time spent typing doesn't count
     col = 0;
     if (n < 0) { broken = 1; return -1; }
@@ -1288,7 +1861,7 @@ static int parse_num_text(const char *t, int n, double *out) {   // whole text m
 
 static void st_input(int line_mode) {
     sp();
-    if (*p == '#') unsupported("INPUT# (files)");
+    if (*p == '#') { st_input_file(line_mode); return; }
     if (*p == ';') p++;
     int question = !line_mode;
     Val prompt = {0};
@@ -1345,7 +1918,22 @@ static void st_input(int line_mode) {
 
 static void st_get(void) {                 // C64 GET: read a key without waiting
     sp();
-    if (*p == '#') unsupported("GET# (files)");
+    if (*p == '#') {                       // GET #n, a$: the next character of a file
+        p++;
+        BFile *f = file_of(eval_int());
+        if (f->mode != 'I' && f->mode != 'C') error(E_MODE);
+        expect(',');
+        file_st = 0;
+        do {
+            Ref r = get_ref();
+            int c = file_getc(f);
+            if (file_eof(f)) file_st = 64;
+            char ch = (char)c;
+            Val v = r.type == 's' ? (c < 0 ? str_v("", 0) : str_v(&ch, 1)) : num_v(c >= '0' && c <= '9' ? c - '0' : 0);
+            assign(&r, &v);
+        } while (accept(','));
+        return;
+    }
     do {
         Ref r = get_ref();
         int c = next_key();
@@ -1508,7 +2096,282 @@ static void st_if(void) {
     while (*p) p++;
 }
 
+// ---------------------------------------------------------------- graphics statements
+static void need_graphics(void) { if (!gmode) error(E_QTY); }
+static int round_i(double d) { return (int)m_floor(d + 0.5); }
+static void read_xy(int *x, int *y) {           // (x, y), or STEP(dx, dy) from the last point
+    sp();
+    int rel = 0;
+    if (*p == TOK(STEP)) { p++; rel = 1; }
+    expect('(');
+    double a = eval_num(); expect(',');
+    double b = eval_num(); expect(')');
+    *x = round_i(a) + (rel ? lastx : 0);
+    *y = round_i(b) + (rel ? lasty : 0);
+}
+static void screen_mode(int m) {
+    if (m == 0) {
+        if (gmode) {
+            gmode = 0;
+            gfx_end();
+            free(canvas); free(xmap); free(ymap);
+            canvas = 0; xmap = ymap = 0;
+            scr_cols = text_cols; scr_rows = text_rows; width = text_width;
+        }
+        cls();
+        return;
+    }
+    int w, h, n;
+    switch (m) {
+        case 1: w = 320; h = 200; n = 4; break;
+        case 2: w = 640; h = 200; n = 2; break;
+        case 7: w = 320; h = 200; n = 16; break;
+        case 8: w = 640; h = 200; n = 16; break;
+        case 9: w = 640; h = 350; n = 16; break;
+        case 12: w = 640; h = 480; n = 16; break;
+        default: error(E_QTY);
+    }
+    if (!gmode) {
+        flush();
+        fbuf = gfx_start(&fbw, &fbh);
+        if (!fbuf) unsupported("graphics (this screen has no pixels)");
+        text_cols = scr_cols; text_rows = scr_rows; text_width = width;
+    }
+    free(canvas); free(xmap); free(ymap);
+    gdh = fbh; gdw = fbh * 4 / 3;                 // a 4:3 box, as big as fits
+    if (gdw > fbw) { gdw = fbw; gdh = fbw * 3 / 4; }
+    gox = (fbw - gdw) / 2; goy = (fbh - gdh) / 2;
+    canvas = malloc((UINTN)w * h);
+    xmap = malloc(sizeof(int) * gdw);
+    ymap = malloc(sizeof(int) * gdh);
+    if (!canvas || !xmap || !ymap) { gmode = m; screen_mode(0); error(E_MEMORY); }
+    for (int x = 0; x < gdw; x++) xmap[x] = x * w / gdw;
+    for (int y = 0; y < gdh; y++) ymap[y] = y * h / gdh;
+    gmode = m; gw_w = w; gw_h = h; gcolors = n;
+    gfg = n - 1; gbgc = 0; gpalette = 1;
+    cell_h = h >= 480 ? 16 : h >= 350 ? 14 : 8;
+    tcols = w / 8; trows = h / cell_h;
+    scr_cols = width = tcols; scr_rows = trows;
+    gfx_clear(0);
+    cls();
+    gshow();
+}
+static void st_screen(void) {
+    int m = eval_int();
+    while (accept(',')) { if (!at_end() && *p != ',') eval_num(); }     // colour switch, pages: not needed
+    screen_mode(m);
+}
+static int colour_arg(int def) {                // [, colour]
+    if (!accept(',')) return def;
+    sp();
+    if (*p == ',' || at_end()) return def;
+    return eval_int();
+}
+static void st_line_graphics(void) {            // LINE [(x1, y1)]-(x2, y2) [, colour [, B | BF]]
+    need_graphics();
+    int x0 = lastx, y0 = lasty, x1, y1, box = 0;
+    sp();
+    if (*p == '(' || *p == TOK(STEP)) read_xy(&x0, &y0);
+    expect('-');
+    lastx = x0; lasty = y0;                     // STEP for the end is from the start
+    read_xy(&x1, &y1);
+    int c = colour_arg(gfg);
+    if (accept(',')) {
+        sp();
+        if (upper(*p) == 'B') { p++; box = 1; if (upper(*p) == 'F') { p++; box = 2; } }
+        while (accept(',')) { if (!at_end() && *p != ',') eval_num(); }   // a dash pattern: drawn solid
+    }
+    if (box) {
+        int ax = x0 < x1 ? x0 : x1, bx = x0 < x1 ? x1 : x0, ay = y0 < y1 ? y0 : y1, by = y0 < y1 ? y1 : y0;
+        if (box == 2) { for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) gpset(x, y, c); }
+        else { gline(ax, ay, bx, ay, c); gline(ax, by, bx, by, c); gline(ax, ay, ax, by, c); gline(bx, ay, bx, by, c); }
+    } else gline(x0, y0, x1, y1, c);
+    lastx = x1; lasty = y1;
+    gmaybe_show();
+}
+static void st_circle(void) {                   // CIRCLE (x, y), r [, colour [, start, end [, aspect]]]
+    need_graphics();
+    int cx, cy;
+    read_xy(&cx, &cy);
+    expect(',');
+    double r = eval_num(), a0 = 0, a1 = 2 * PI_, aspect = 4.0 / 3.0 * gw_h / gw_w;
+    int c = gfg;
+    if (accept(',')) {
+        sp(); if (*p != ',' && !at_end()) c = eval_int();
+        if (accept(',')) { sp(); if (*p != ',' && !at_end()) a0 = eval_num();
+            if (accept(',')) { sp(); if (*p != ',' && !at_end()) a1 = eval_num();
+                if (accept(',')) aspect = eval_num(); } }
+    }
+    int spoke0 = a0 < 0, spoke1 = a1 < 0;       // a minus angle: a line from the middle too (a pie slice)
+    if (a0 < 0) a0 = -a0;
+    if (a1 < 0) a1 = -a1;
+    if (a1 <= a0) a1 += 2 * PI_;
+    double rx = r, ry = r;
+    if (aspect < 1) ry = r * aspect; else rx = r / aspect;
+    int steps = (int)((rx + ry) * 4 * (a1 - a0) / (2 * PI_)) + 8;
+    int px = 0, py = 0;
+    for (int i = 0; i <= steps; i++) {
+        double a = a0 + (a1 - a0) * i / steps;
+        int x = cx + round_i(rx * m_cos(a)), y = cy - round_i(ry * m_sin(a));
+        if (i) gline(px, py, x, y, c); else gpset(x, y, c);
+        if (i == 0 && spoke0) gline(cx, cy, x, y, c);
+        if (i == steps && spoke1) gline(cx, cy, x, y, c);
+        px = x; py = y;
+    }
+    lastx = cx; lasty = cy;
+    gmaybe_show();
+}
+static void gpaint(int x, int y, int c, int border) {   // fill from (x, y) out to the border colour
+    if (x < 0 || y < 0 || x >= gw_w || y >= gw_h) return;
+    c &= gcolors - 1; border &= gcolors - 1;
+    int total = gw_w * gw_h, *stack = malloc(sizeof(int) * total), n = 0;
+    u8 *seen = malloc(total);
+    if (!stack || !seen) { free(stack); free(seen); error(E_MEMORY); }
+    memset(seen, 0, total);
+    int start = y * gw_w + x;
+    if (canvas[start] != border) { stack[n++] = start; seen[start] = 1; }
+    while (n) {
+        int i = stack[--n], px = i % gw_w, py = i / gw_w;
+        canvas[i] = (u8)c;
+        int next[4] = { px > 0 ? i - 1 : -1, px < gw_w - 1 ? i + 1 : -1, py > 0 ? i - gw_w : -1, py < gw_h - 1 ? i + gw_w : -1 };
+        for (int k = 0; k < 4; k++)
+            if (next[k] >= 0 && !seen[next[k]] && canvas[next[k]] != border) { seen[next[k]] = 1; stack[n++] = next[k]; }
+    }
+    free(stack); free(seen);
+    gdirty = 1;
+}
+static void st_paint(void) {                    // PAINT (x, y) [, colour [, border]]
+    need_graphics();
+    int x, y;
+    read_xy(&x, &y);
+    int c = gfg;
+    if (accept(',')) {
+        sp();
+        if (*p != ',' && !at_end()) { Val v = eval(); if (v.str) vfree(&v); else c = to_int(v.n); }   // a tile pattern: plain colour
+    }
+    int border = colour_arg(c);
+    while (accept(',')) { if (!at_end() && *p != ',') { Val v = eval(); vfree(&v); } }
+    gpaint(x, y, c, border);
+    lastx = x; lasty = y;
+    gmaybe_show();
+}
+// DRAW "U10 R10 D10 L10": a little language for lines. U D L R E F G H move (up, down, left,
+// right, and the diagonals), M x,y moves to a point (M +x,-y: by that much), B moves without
+// drawing, N comes back after; C colour, S scale (4 = 1 pixel a step), A turn (0-3 quarter
+// turns), TA turn in degrees, P colour,border paints.
+static int draw_scale = 4, draw_angle, draw_colour = -1;
+static int draw_number(const Val *s, int *i, int *v) {  // 0 none, 1 a number, 2 one with a sign
+    while (*i < s->len && s->s[*i] == ' ') (*i)++;
+    int sign = 0, neg = 0, n = 0, any = 0;
+    if (*i < s->len && (s->s[*i] == '+' || s->s[*i] == '-')) { sign = 1; neg = s->s[*i] == '-'; (*i)++; }
+    while (*i < s->len && is_digit(s->s[*i])) { n = n * 10 + (s->s[*i] - '0'); (*i)++; any = 1; }
+    *v = neg ? -n : n;
+    return any ? 1 + sign : 0;
+}
+static void st_draw(void) {
+    need_graphics();
+    Val s = eval_str();
+    int i = 0;
+    while (i < s.len) {
+        int c = upper((u8)s.s[i++]), nodraw = 0, back = 0, v;
+        if (c == ' ' || c == ';') continue;
+        while ((c == 'B' || c == 'N') && i < s.len) {
+            if (c == 'B') nodraw = 1; else back = 1;
+            c = upper((u8)s.s[i++]);
+        }
+        if (c == 'T' && i < s.len && upper((u8)s.s[i]) == 'A') { i++; c = 'Q'; }
+        double dx = 0, dy = 0;
+        int absolute = 0, tx = 0, ty = 0;
+        switch (c) {
+        case 'U': case 'D': case 'L': case 'R': case 'E': case 'F': case 'G': case 'H': {
+            int n = draw_number(&s, &i, &v) ? v : 1;
+            static const char dirs[] = "UDLREFGH";
+            static const signed char ddx[] = { 0, 0, -1, 1, 1, 1, -1, -1 }, ddy[] = { -1, 1, 0, 0, -1, 1, 1, -1 };
+            int d = 0;
+            while (dirs[d] != c) d++;
+            dx = ddx[d] * n; dy = ddy[d] * n;
+            break;
+        }
+        case 'M': {
+            int kind_x = draw_number(&s, &i, &v), x = v;
+            while (i < s.len && (s.s[i] == ',' || s.s[i] == ' ')) i++;
+            draw_number(&s, &i, &v);
+            if (kind_x == 2) { dx = x; dy = v; } else { absolute = 1; tx = x; ty = v; }
+            break;
+        }
+        case 'C': draw_number(&s, &i, &v); draw_colour = v; continue;
+        case 'S': draw_number(&s, &i, &v); draw_scale = v > 0 ? v : 4; continue;
+        case 'A': draw_number(&s, &i, &v); draw_angle = (v & 3) * 90; continue;
+        case 'Q': draw_number(&s, &i, &v); draw_angle = v; continue;
+        case 'P': {
+            int fill = draw_number(&s, &i, &v) ? v : gfg, border = fill;
+            while (i < s.len && (s.s[i] == ',' || s.s[i] == ' ')) i++;
+            if (draw_number(&s, &i, &v)) border = v;
+            gpaint(lastx, lasty, fill, border);
+            continue;
+        }
+        default: vfree(&s); error(E_QTY);
+        }
+        if (!absolute) {                        // scaled and turned (counter-clockwise; y grows downwards)
+            double k = draw_scale / 4.0, a = draw_angle * PI_ / 180, ca = m_cos(a), sa = m_sin(a);
+            dx *= k; dy *= k;
+            tx = lastx + round_i(dx * ca + dy * sa);
+            ty = lasty + round_i(-dx * sa + dy * ca);
+        }
+        if (!nodraw) gline(lastx, lasty, tx, ty, draw_colour >= 0 ? draw_colour : gfg);
+        if (!back) { lastx = tx; lasty = ty; }
+    }
+    vfree(&s);
+    gmaybe_show();
+}
+
+// ---------------------------------------------------------------- errors a program handles
+// ON ERROR GOTO n sends errors to line n (while the program runs); RESUME goes back.
+static int trap_error(void) {                   // 1 if the program's ON ERROR takes this error
+    if (!on_error_line || in_handler || li < 0 || broken) return 0;
+    int exact, i = find_line(on_error_line, &exact);
+    if (!exact) return 0;
+    err_num = errcode == E_USER ? user_errnum : gw_errnum[errcode];
+    err_line = cur_line_num();
+    trapped_code = errcode;
+    resume_li = stmt_li; resume_p = stmt_p;
+    in_handler = 1;
+    errwhat = 0;
+    li = i; p = lines[i].tok;
+    return 1;
+}
+static void st_resume(void) {                   // RESUME, RESUME NEXT, RESUME line
+    if (!in_handler) error(E_RESUME);
+    in_handler = 0;
+    sp();
+    if (*p == TOK(NEXT)) {
+        li = resume_li; p = resume_p;
+        skip_stmt();
+        if (*p == TOK(ELSE)) while (*p) p++;
+    } else if (is_digit(*p) && !(*p == '0' && !is_digit(p[1]))) goto_line(read_linenum());
+    else { if (*p == '0') p++; li = resume_li; p = resume_p; }
+    jumped = 1;
+}
+static void st_error(void) {                    // ERROR n: as if error n happened
+    int n = eval_int();
+    if (n < 1 || n > 255) error(E_QTY);
+    int code = E_USER;
+    for (int k = 0; k < E_USER; k++) if (gw_errnum[k] == n) code = k;
+    user_errnum = n;
+    error(code);
+}
+
 static void st_on(void) {
+    sp();
+    if (*p == TOK(ERROR)) {                     // ON ERROR GOTO n (0: errors stop the program again)
+        p++;
+        if (!accept(TOK(GOTO))) error(E_SYNTAX);
+        int n = read_linenum(), exact;
+        if (n) { find_line(n, &exact); if (!exact) error(E_LINE); }
+        on_error_line = n;
+        if (!n && in_handler) { in_handler = 0; li = resume_li; error(trapped_code); }   // in the handler: stop with its error
+        return;
+    }
     int n = eval_int();
     sp();
     int sub = 0;
@@ -1570,11 +2433,21 @@ static void st_locate(void) {
     if (accept(',')) { sp(); if (*p != ',' && !at_end()) c = eval_int() - 1; }
     while (accept(',')) { if (!at_end() && *p != ',') eval_num(); }
     if (r < 0 || r >= scr_rows || c < 0 || c >= scr_cols) error(E_QTY);
-    con_goto(c, r);
+    goto_rc(c, r);
     col = c % width;
 }
 static void st_color(void) {
     sp();
+    if (gmode) {                            // SCREEN 1: COLOR background, palette; 7-12: COLOR colour, background
+        int a = -1, b = -1;
+        if (*p != ',' && !at_end()) a = eval_int();
+        if (accept(',')) { sp(); if (*p != ',' && !at_end()) b = eval_int(); }
+        while (accept(',')) { if (!at_end() && *p != ',') eval_num(); }
+        if (gmode == 1) { if (a >= 0) gbgc = a & 15; if (b >= 0) gpalette = b & 1; }
+        else if (gmode != 2) { if (a >= 0) gfg = a & 15; if (b >= 0) gbgc = b & 15; }
+        gdirty = 1;
+        return;
+    }
     if (*p != ',' && !at_end()) fg = eval_int() & 15;
     if (accept(',')) { sp(); if (*p != ',' && !at_end()) bg = eval_int() & 7; }
     while (accept(',')) { if (!at_end() && *p != ',') eval_num(); }
@@ -1681,7 +2554,7 @@ static void statement(void) {
     case T_INPUT: st_input(0); break;
     case T_LINE:
         if (accept(TOK(INPUT))) { st_input(1); break; }
-        unsupported("LINE (graphics)");
+        st_line_graphics(); break;
     case T_GET: st_get(); break;
     case T_DIM: st_dim(); break;
     case T_ON: st_on(); break;
@@ -1691,7 +2564,7 @@ static void statement(void) {
     case T_DEFDBL: st_deftype('d'); break;
     case T_DEFSTR: st_deftype('s'); break;
     case T_POKE: { int a = eval_int(); expect(','); poke(a, eval_int()); break; }
-    case T_END: halted = 1; cont_li = li; cont_p = p; break;
+    case T_END: halted = 1; cont_li = li; cont_p = p; close_all(); break;
     case T_STOP:
         new_line_if_needed();
         if (classic) { out_text("BREAK IN "); } else { out_text("Break in "); }
@@ -1719,7 +2592,23 @@ static void statement(void) {
     case T_TRON: case T_TROFF: case T_BEEP:
         skip_stmt(); break;
     case T_WIDTH: { int w = eval_int(); if (w != 40 && w != 80) error(E_QTY); width = w < scr_cols ? w : scr_cols; skip_stmt(); break; }
-    case T_SCREEN: { int m = eval_int(); skip_stmt(); if (m) unsupported("SCREEN (graphics)"); break; }
+    case T_SCREEN: st_screen(); break;
+    case T_PSET: case T_PRESET: {
+        need_graphics();
+        int x, y;
+        read_xy(&x, &y);
+        gpset(x, y, colour_arg(c == TOK(PSET) ? gfg : 0));
+        lastx = x; lasty = y;
+        gmaybe_show();
+        break;
+    }
+    case T_CIRCLE: st_circle(); break;
+    case T_PAINT: st_paint(); break;
+    case T_DRAW: st_draw(); break;
+    case T_WRITE: st_write(); break;
+    case T_KILL: st_kill(); break;
+    case T_RESUME: st_resume(); break;
+    case T_ERROR: st_error(); break;
     case T_CLS: cls(); break;
     case T_LOCATE: st_locate(); break;
     case T_COLOR: st_color(); break;
@@ -1776,11 +2665,25 @@ static void statement(void) {
     case T_FILES: st_files(); break;
     case T_SYSTEM: case T_BYE: case T_QUIT: quit = 1; halted = 1; break;
     case T_SYS: unsupported("SYS (machine code)");
-    case T_OPEN: case T_CLOSE: case T_CMD: unsupported("files and devices (OPEN/CLOSE/CMD)");
+    case T_OPEN: st_open(); break;
+    case T_CLOSE: st_close(); break;
+    case T_CMD: unsupported("CMD (printing to a device)");
     default: error(E_SYNTAX);
     }
 }
 
+// basic -slow: about as fast as a Commodore 64, for games written for its speed. A C64 runs
+// roughly a thousand simple statements a second (FOR I=1 TO 1000:NEXT takes about a second).
+static int speed_limit;                         // statements a second; 0 = as fast as it goes
+static void pace(void) {
+    if (++pace_n & 7) return;
+    u64 now = time_us(), due = pace_t0 + pace_n * 1000000 / (u64)speed_limit;
+    if (!pace_t0 || now > due + 200000) { pace_t0 = now; pace_n = 0; return; }   // waited for a key: count afresh
+    if (due <= now) return;
+    flush();
+    if (gdirty) gshow();
+    while (time_us() < due && !broken) poll_keys();
+}
 static void exec(void) {
     halted = 0;
     broken = 0;
@@ -1790,7 +2693,13 @@ static void exec(void) {
         u8 c = *p;
         if (c == ':') { p++; continue; }
         if (c == 0) {
-            if (li < 0 || ++li >= nlines) { cont_li = -2; break; }
+            if (li < 0) { cont_li = -2; break; }
+            if (++li >= nlines) {               // the end of the program
+                if (in_handler) { in_handler = 0; li = nlines - 1; error(E_NORESUME); }
+                close_all();
+                cont_li = -2;
+                break;
+            }
             p = lines[li].tok;
             continue;
         }
@@ -1805,7 +2714,9 @@ static void exec(void) {
             break;
         }
         jumped = 0;
+        stmt_li = li; stmt_p = p;               // where RESUME goes back to
         statement();
+        if (speed_limit) pace();
         if (broken) continue;
         if (halted) break;
         if (jumped) continue;
@@ -1813,6 +2724,15 @@ static void exec(void) {
         if (*p == TOK(ELSE) || *p == TOK(REM)) while (*p) p++;     // ELSE after a true IF; ' comment
         else if (*p != ':' && *p != 0) error(E_SYNTAX);
     }
+    if (gdirty) gshow();
+}
+// exec, with errors going to the program's ON ERROR GOTO line when it has one
+static void run_exec(void) {
+    u64 outer[30];
+    memcpy(outer, jb, sizeof jb);
+    if (b_setjmp(jb) && !trap_error()) { memcpy(jb, outer, sizeof jb); b_longjmp(jb, 1); }
+    exec();
+    memcpy(jb, outer, sizeof jb);
 }
 
 // ================================================================ loading and saving
@@ -2133,7 +3053,7 @@ static void interpreter(void) {
                 newline();
             } else {
                 start_run(-1);
-                if (!halted) exec();
+                if (!halted) run_exec();
             }
         }
         if (run_only) { new_line_if_needed(); return; }
@@ -2157,7 +3077,7 @@ static void interpreter(void) {
         tokenize(s, imm);
         li = -1;
         p = imm;
-        exec();
+        run_exec();
         if (!quit) ready();
     }
 }
@@ -2182,6 +3102,11 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         if (sieq(a, "-c64") || sieq(a, "-classic")) forced_mode = 1;
         else if (sieq(a, "-run")) { run_only = 1; deadline = time_us() + 20000000; }
         else if (sieq(a, "-gw")) forced_mode = 0;
+        else if (sieq(a, "-slow")) speed_limit = 1000;
+        else if (a[0] == '-' && upper(a[1]) == 'S' && upper(a[2]) == 'L' && a[5] == '=') {   // -slow=N statements a second
+            speed_limit = 0;
+            for (const char *d = a + 6; *d >= '0' && *d <= '9'; d++) speed_limit = speed_limit * 10 + (*d - '0');
+        }
         else if (*a) { int n = slen(a) < 100 ? slen(a) : 100; memcpy(startfile, a, n); startfile[n] = 0; }
         *e = save;
         a = e;
@@ -2201,6 +3126,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         newline();
     }
     interpreter();
+    close_all();
+    if (gmode) gfx_end();
     con_attr(0x07);
     return 0;
 }

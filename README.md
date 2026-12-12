@@ -30,7 +30,7 @@ booting and the low-level pieces.
 
 - **A real prompt.** Files and directories, command history, Tab completion, pipes,
   redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
-- **Programming on the machine itself.** Edit with `texty` (F5 runs C or BASIC), or with
+- **Programming on the machine itself.** Edit with `texty` (F5 runs C, BASIC or Lua), or with
   `tvim`, a vi-style editor with modes, operators, registers, macros and `:s`.
   TinyCC can run C immediately or produce a standalone `.efi` program.
 - **An arcade in the box.** Sixteen games, from text-mode snake and falling blocks to
@@ -90,6 +90,7 @@ make run
 `make fetch` asks before each download and verifies the selected files against pinned
 SHA-256 hashes. You can skip models (chat, whisper, and the say voice), Bible texts, classic
 BASIC games, and NVIDIA and Intel firmware.
+The classic BASIC games (Super Star Trek, Hammurabi, Lunar and others) are there too.
 Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
 with TinyCC; awk needs `bison`, which macOS has). The default PC build does not need NVIDIA or
 llm.asm's GPU kernels.
@@ -162,12 +163,12 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 
 | Program | What it does |
 | --- | --- |
-| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C or BASIC files. |
+| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C, BASIC or Lua files. |
 | [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file. |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
 | [`lua`](man/lua.txt) | Lua 5.4: a prompt, or run `.lua` programs. Built by TinyCC; optional download. |
 | [`awk`](man/awk.txt) | The One True AWK: find lines and work with their fields. Built by TinyCC; optional download. |
-| [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features; loads text, C64 PRG, and tokenized GW-BASIC files. |
+| [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features: graphics (`SCREEN`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`), files, `PRINT USING`, `ON ERROR`, and `-slow` for C64 speed. Loads text, C64 PRG, and tokenized GW-BASIC files. |
 | [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools; `-say` speaks replies as they're written, `-paddy` answers as the hey paddy assistant. Requires model files. |
 | [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels; Qwen3-4B unless you name another (`gpuchat 8b`). Optional hardware build and downloads. |
 | [`whisper`](man/whisper.txt) | Speech to text from a `.wav` file with OpenAI's Whisper models: beam search, translation to English, and `-gpu` on the NVIDIA build. Requires model files. |

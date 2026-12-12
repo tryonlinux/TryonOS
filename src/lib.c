@@ -1263,7 +1263,10 @@ void gfx_line(int x0, int y0, int x1, int y1, u32 c) {
 }
 
 // A 5x7 pixel font: each character is 7 rows, each row 5 bits (16 = left pixel).
-static const char font_chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:-.!$,'/()%?+=<>#*\"";
+// gfx_text shows capitals only; the small letters and the rest are for gfx_glyph (BASIC's
+// graphics screens).
+static const char font_chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:-.!$,'/()%?+=<>#*\""
+                                 "abcdefghijklmnopqrstuvwxyz;[]_@&^\\|{}~`";
 static const u8 font[][7] = {
     {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31}, {31,2,4,2,1,17,14},
     {2,6,10,18,31,2,2}, {31,16,30,1,1,17,14}, {6,8,16,30,17,17,14}, {31,1,2,4,8,8,8},
@@ -1280,12 +1283,29 @@ static const u8 font[][7] = {
     {2,4,8,8,8,4,2}, {8,4,2,2,2,4,8}, {24,25,2,4,8,19,3}, {14,17,1,2,4,0,4},        // ( ) % ?
     {0,4,4,31,4,4,0}, {0,0,31,0,31,0,0}, {2,4,8,16,8,4,2}, {8,4,2,1,2,4,8},          // + = < >
     {10,10,31,10,31,10,10}, {0,4,21,14,21,4,0}, {10,10,0,0,0,0,0},                   // # * "
+    {0,0,14,1,15,17,15}, {16,16,22,25,17,17,30}, {0,0,14,16,16,17,14}, {1,1,13,19,17,17,15},   // a b c d
+    {0,0,14,17,31,16,14}, {6,9,8,28,8,8,8}, {0,15,17,17,15,1,14}, {16,16,22,25,17,17,17},      // e f g h
+    {4,0,12,4,4,4,14}, {2,0,6,2,2,18,12}, {16,16,18,20,24,20,18}, {12,4,4,4,4,4,14},           // i j k l
+    {0,0,26,21,21,17,17}, {0,0,22,25,17,17,17}, {0,0,14,17,17,17,14}, {0,0,30,17,30,16,16},    // m n o p
+    {0,0,13,19,15,1,1}, {0,0,22,25,16,16,16}, {0,0,14,16,14,1,30}, {8,8,28,8,8,9,6},           // q r s t
+    {0,0,17,17,17,19,13}, {0,0,17,17,17,10,4}, {0,0,17,17,21,21,10}, {0,0,17,10,4,10,17},      // u v w x
+    {0,17,17,15,1,17,14}, {0,0,31,2,4,8,31},                                                   // y z
+    {0,12,12,0,12,4,8}, {14,8,8,8,8,8,14}, {14,2,2,2,2,2,14}, {0,0,0,0,0,0,31},                // ; [ ] _
+    {14,17,23,21,23,16,14}, {12,18,20,8,21,18,13}, {4,10,17,0,0,0,0}, {16,16,8,4,2,1,1},       // @ & ^ backslash
+    {4,4,4,4,4,4,4}, {2,4,4,8,4,4,2}, {8,4,4,2,4,4,8}, {0,0,8,21,2,0,0}, {8,4,2,0,0,0,0},       // | { } ~ `
 };
+#ifndef __TINYC__
+_Static_assert(sizeof font / sizeof font[0] == sizeof font_chars - 1, "a glyph for each character");
+#endif
+const u8 *gfx_glyph(int c) {
+    for (int i = 0; font_chars[i]; i++) if (font_chars[i] == c) return font[i];
+    return 0;
+}
 int gfx_text_width(const char *s, int scale) { return slen(s) * 6 * scale - scale; }
 void gfx_text(int x, int y, int scale, u32 c, const char *s) {
     for (; *s; s++, x += 6 * scale) {
         int ch = upper(*s), g = -1;
-        for (int i = 0; font_chars[i]; i++) if (font_chars[i] == ch) g = i;
+        for (int i = 0; i < 55 && font_chars[i]; i++) if (font_chars[i] == ch) g = i;   // (as before: the first 55)
         if (g < 0) continue;                                // a space, or a character we don't have
         for (int r = 0; r < 7; r++)
             for (int col = 0; col < 5; col++)

@@ -8,6 +8,7 @@ SYNOPSIS
     basic <program>
     basic -c64 [program]
     basic -gw [program]
+    basic -slow [program]
     basic -run <program>
 
 DESCRIPTION
@@ -18,6 +19,10 @@ DESCRIPTION
     With no program you get the interactive prompt. With a program it
     loads and runs it, then leaves you at the prompt so you can LIST
     it, change it and RUN it again. Type BYE to go back to the shell.
+
+    basic -slow runs about as fast as a Commodore 64 (a thousand
+    statements a second), for games written for its speed that are
+    over in a blink otherwise. -slow=N: N statements a second.
 
     basic -run <program> runs it and goes straight back to the shell,
     stopping it if it's still going after 20 seconds (not counting time
@@ -63,6 +68,50 @@ LANGUAGE
     Strings: LEFT$ RIGHT$ MID$ LEN ASC CHR$ STR$ VAL INSTR SPACE$
     STRING$ HEX$ OCT$ LCASE$ UCASE$, and + to join them
 
+PRINT USING
+    PRINT USING "###.##"; X        numbers in a pattern
+      #  a digit            .  the decimal point     ,  1,234 groups
+      +  the sign (first or last)   -  a minus at the end
+      $$ a $ just before   ** * in front   **$ both   ^^^^ 1.23E+02
+    PRINT USING "& is !"; N$; A$   & the whole string, ! its first
+      letter, \   \ as many letters as the \..\ is wide
+    _# prints # itself. Anything else is printed as it is. A number
+    too big for its pattern is printed after a %.
+
+FILES
+    PC:   OPEN "scores.txt" FOR OUTPUT AS #1   (or INPUT, APPEND)
+          OPEN "O", #1, "scores.txt"            (the old way: I O A)
+          PRINT #1, ...   WRITE #1, A$, B   PRINT #1, USING ...
+          INPUT #1, A$, B   LINE INPUT #1, L$   EOF(1)   LOF(1)
+          CLOSE #1 (CLOSE alone: all)   KILL "old.txt"
+    C64:  OPEN 2,8,2,"SCORES,S,W" (R to read, A to add)  PRINT#2,...
+          INPUT#2,A$  GET#2,A$  ST is 64 at the end  CLOSE 2
+          OPEN 15,8,15,"S0:NAME" deletes NAME; INPUT#15 reads the
+          drive's status (always 00, OK). OPEN n,3 or n,4: the screen.
+    Files are text on the stick, named like the shell's. A file being
+    written is saved at CLOSE, END, or when the program stops.
+
+ERRORS
+    ON ERROR GOTO 500  errors go to line 500 instead of stopping the
+                       program; there ERR is the error's number and
+                       ERL its line (GW-BASIC's numbers)
+    RESUME             try the statement again (RESUME NEXT: the one
+                       after it; RESUME 100: go to line 100)
+    ERROR 200          make error 200 happen
+    ON ERROR GOTO 0    errors stop the program again
+
+GRAPHICS (PC)
+    SCREEN 1   320 x 200, 4 colours    SCREEN 7   320 x 200, 16 colours
+    SCREEN 2   640 x 200, 2 colours    SCREEN 8   640 x 200, 16 colours
+    SCREEN 9   640 x 350, 16 colours   SCREEN 12  640 x 480, 16 colours
+    SCREEN 0   back to text
+    PSET (x,y),c  PRESET (x,y)  LINE (x1,y1)-(x2,y2),c[,B|BF]
+    CIRCLE (x,y),r,c[,start,end,aspect]  PAINT (x,y),c,border
+    DRAW "U10 R10 D10 L10" (U D L R E F G H, M x,y, B, N, C, S, A, TA)
+    POINT(x,y) the colour there; STEP(x,y) is from the last point.
+    COLOR c,background (SCREEN 1: COLOR background,palette 0 or 1).
+    PRINT, LOCATE and INPUT work on graphics screens too.
+
 SCREEN AND KEYBOARD
     PC:   CLS, LOCATE row,col, COLOR fg,bg, INKEY$, CSRLIN, POS, TIMER,
           SLEEP seconds, WIDTH 40/80
@@ -74,15 +123,16 @@ SCREEN AND KEYBOARD
           {wht} {red} ... as the petcat tool writes them.
 
 NOT SUPPORTED
-    PRINT USING, files (OPEN PRINT# INPUT# CLOSE), ON ERROR, graphics
-    (SCREEN, LINE, CIRCLE, PSET), sound, sprites, and machine code
-    (SYS, USR). Programs that use them stop with a message saying so.
-    C64 games that rely on the C64 being slow will run too fast.
+    Random-access files (FOR RANDOM, GET/PUT), sound, sprites, C64
+    graphics, PALETTE, VIEW and WINDOW, and machine code (SYS, USR).
+    Programs that use them stop with a message saying so.
 
 EXAMPLES
     basic                       the interactive prompt
     basic superstartrek.bas     run a program
     basic -c64 game.prg         run a C64 program
+    basic examples/classic/hammurabi.bas
+                                a classic, if make fetch got them
 
 SEE ALSO
     texty

@@ -189,6 +189,19 @@ if step "Super Star Trek" examples/classic/superstartrek.bas "24 KB" \
     mkdir -p examples/classic
     get "$SST_URL" examples/classic/superstartrek.bas && verify examples/classic/superstartrek.bas
 fi
+CLASSICS="01_Acey_Ducey/aceyducey 02_Amazing/amazing 03_Animal/animal 05_Bagels/bagels 43_Hammurabi/hammurabi
+          44_Hangman/hangman 51_Hurkle/hurkle 55_Life/life 59_Lunar_LEM_Rocket/lunar 62_Mugwump/mugwump"
+if step "Ten more classic BASIC games" examples/classic/aceyducey.bas "30 KB" \
+        "Acey Ducey, Amazing, Animal, Bagels, Hammurabi, Hangman, Hurkle, Life, Lunar and Mugwump," \
+        "from the same book and repository (public domain there), for TryonOS's BASIC:" \
+        "basic examples/classic/hammurabi.bas"; then
+    mkdir -p examples/classic
+    for g in $CLASSICS; do               # each checked on its own (Super Star Trek may not be here)
+        get "${SST_URL%/84_Super_Star_Trek/*}/$g.bas" "examples/classic/${g#*/}.bas" &&
+            verify "examples/classic/${g#*/}.bas" >/dev/null || echo "  failed: ${g#*/}.bas"
+    done
+    echo "  done: the ones not listed as failed are here and checked"
+fi
 
 # ---------------------------------------------------------------- Game Boy test ROMs
 GBT_COMMIT=c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15
