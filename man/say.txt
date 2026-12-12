@@ -24,7 +24,7 @@ loading and the audio decoder may take time before cancellation is checked.
 Speech is generated in bounded chunks; this is not realtime streaming.
 
 SETUP (on your build computer, in this worktree)
-  make fetch-voice
+  make fetch          (yes to "Say voice"; or make fetch-voice for just it)
   make HDA=1
   make usb HDA=1 USB=/Volumes/YOUR_STICK
 

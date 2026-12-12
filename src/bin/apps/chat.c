@@ -18,10 +18,11 @@
 // so it never has to re-read the conversation.
 #include "../../lib.h"
 #include "../../voice/settings.h"
+#include "../../voice/voice.h"
 
 // gpuchat (gpuchat.c) is this same program with the model run on the NVIDIA GPU instead: it
 // defines GPU_CHAT and FORWARD, and the parts marked GPU_CHAT below change.
-#ifndef GPU_CHAT
+#if !defined(GPU_CHAT) && !defined(CHAT_DAEMON)      // (chatd builds this file too: src/bin/system/chatd.c)
 ABOUT("[model] [-list] [-p prompt]", "chat with an AI that runs on the CPU; it can use files and commands")
 #endif
 
@@ -1189,6 +1190,9 @@ static void step(int tok, int want) {
     scores = FORWARD(&tok, 1, pos++, want);
 }
 static void print_rate(const char *what, int count, u64 us) {
+#ifdef CHAT_DAEMON
+    (void)what; (void)count; (void)us; return;          // (chatd: just the answer)
+#endif
     int tenths = us ? (int)((u64)count * 10000000 / us) : 0;
     con_attr(0x08); print("  [%s %d tokens, %d.%d per second]\n", what, count, tenths / 10, tenths % 10); con_attr(0x07);
 }
@@ -1231,6 +1235,43 @@ static void speak_reply(void) {
 }
 
 
+// Spoken replies, as they're written: with the voice kept loaded (voiced), each sentence of what
+// appears on the screen is spoken while the next one is written. Without it, the whole reply is
+// spoken at the end (speak_reply).
+static VOICE_SERVICE *vs;                       // speaking as it's written (this turn), or 0
+static char said_text[4096], said_voice[32];
+static int said_n, streamed;
+static void stream_start(void) {
+    VOICE_SERVICE *v = config_table(&VOICE_SERVICE_ID);
+    vs = 0; said_n = 0;
+    if (!spoken_replies || thinking || !v || v->magic != VOICE_SERVICE_MAGIC || v->state(0) <= 0) return;
+    vs = v;
+    if (speech_voice[0]) scpy(said_voice, speech_voice); else voice_default(said_voice);
+}
+static void stream_add(const char *s, int n) {
+    for (int i = 0; i < n && said_n < (int)sizeof said_text - 1; i++) said_text[said_n++] = s[i];
+}
+static void stream_speak(int all) {             // the finished sentences (all: everything left)
+    if (!vs || !said_n) return;
+    int cut = all ? said_n : 0;
+    for (int i = 0; !all && i + 1 < said_n; i++) {
+        char c = said_text[i], next = said_text[i + 1];
+        int end = ((c == '.' || c == '!' || c == '?' || c == ':' || c == ';') && (next == ' ' || next == '\n')) || c == '\n';
+        if (!streamed && c == ',' && next == ' ' && i >= 20) end = 1;   // the first piece: a comma will do
+        if (end) cut = i + 1;
+    }
+    int k = 0;
+    while (k < cut && (said_text[k] == ' ' || said_text[k] == '\n')) k++;
+    if (k == cut) { if (all) said_n = 0; return; }
+    char piece[4096];
+    memcpy(piece, said_text + k, (u64)(cut - k)); piece[cut - k] = 0;
+    memmove(said_text, said_text + cut, (u64)(said_n - cut)); said_n -= cut;
+    cores_stop();                               // (the voice uses every core too)
+    if (!vs->part(piece, said_voice)) vs = 0;   // Esc, or it failed: no more this turn
+    cores_start();
+    streamed = 1;
+}
+
 // Shows the part of the reply that is new since last time, except tool calls: those are kept
 // off the screen (we show what they do instead). Text that might be the start of a
 // "<tool_call>" tag waits until we know.
@@ -1250,6 +1291,7 @@ static void show_reply(int len, int done) {
         if (!started) while (shown < upto && (reply[shown] == '\n' || reply[shown] == ' ')) shown++;
         if (shown < upto) started = 1;
         show((const u8 *)reply + shown, upto - shown);
+        if (vs) stream_add(reply + shown, upto - shown);
         shown = upto;
         if (!f) return;
         shown += 5; in_call = 1;
@@ -1278,11 +1320,13 @@ static void generate(void) {
         if (len + n < (int)sizeof reply - 1) { memcpy(reply + len, b, n); reply[len += n] = 0; }
         if (t == tok_think || t == tok_think_end) shown = len;
         else show_reply(len, 0);
+        if (vs) { stream_speak(0); if (vs) vs->pump(); }
         count++;
         step(t, 1);
     }
     cores_stop();
     show_reply(len, 1);
+    if (vs) { cores_start(); stream_speak(1); cores_stop(); }
     con_attr(0x07);
     if (con_col() != 0) putch('\n');
     if (full) { con_attr(0x0c); print("  [the conversation is full: type /reset to start again]\n"); con_attr(0x07); }
@@ -1301,6 +1345,8 @@ static void turn(const char *text) {
     feed(text, 0, 0);
     feed("<|im_end|>\n<|im_start|>assistant\n", 1, 0);
     if (!thinking) feed(NO_THINK, 1, 0);
+    streamed = 0;
+    stream_start();
     for (int round = 0; round < 10 && !full; round++) {
         generate();
         const char *c = reply;
@@ -1315,7 +1361,8 @@ static void turn(const char *text) {
             feed("\n</tool_response>", 1, 0);
         }
         if (!calls) {
-            if (spoken_replies) speak_reply();
+            if (streamed) { VOICE_SERVICE *v = config_table(&VOICE_SERVICE_ID); if (v) v->wait(); }   // the rest of it
+            else if (spoken_replies && !vs) speak_reply();
             break;
         }
         feed("<|im_end|>\n<|im_start|>assistant\n", 1, 0);
@@ -1326,6 +1373,56 @@ static void turn(const char *text) {
 // What the model is told before you say anything. The tool descriptions follow the exact
 // format Qwen models were trained on.
 static char instructions[12288];
+// -paddy: answering "hey paddy" (the shell runs chat -paddy -say -p "what was said"). The answer
+// is spoken, so it's short and plain; no tools. /home/.paddy.txt, if there, replaces the guidance.
+// "(It is Friday, December 11, 2026, and the time is 11:09 PM.) " before what was said: in the
+// question rather than the instructions, so chatd reads the instructions only once
+static void paddy_question(const char *said, char *out, int max) {
+    static const char *const days[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+    static const char *const months[] = { "January", "February", "March", "April", "May", "June", "July",
+                                          "August", "September", "October", "November", "December" };
+    char b[120] = "";
+    EFI_TIME t;
+    if (get_time(&t)) {
+        int y = t.Year, m = t.Month, d = t.Day;              // the day of the week (Sakamoto)
+        static const int k[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+        if (m < 3) y--;
+        int wd = (y + y / 4 - y / 100 + y / 400 + k[m - 1] + d) % 7;
+        char n[8];
+        scpy(b, "(It is "); scat(b, days[wd]); scat(b, ", "); scat(b, months[t.Month - 1]); scat(b, " ");
+        n[0] = 0; if (d >= 10) { n[0] = '0' + d / 10; n[1] = '0' + d % 10; n[2] = 0; } else { n[0] = '0' + d; n[1] = 0; }
+        scat(b, n); scat(b, ", ");
+        n[0] = '0' + t.Year / 1000 % 10; n[1] = '0' + t.Year / 100 % 10; n[2] = '0' + t.Year / 10 % 10; n[3] = '0' + t.Year % 10; n[4] = 0;
+        scat(b, n); scat(b, ", and the time is ");
+        int h = t.Hour % 12 ? t.Hour % 12 : 12;
+        n[0] = 0; if (h >= 10) { n[0] = '1'; n[1] = '0' + h % 10; n[2] = 0; } else { n[0] = '0' + h; n[1] = 0; }
+        scat(b, n); scat(b, ":");
+        n[0] = '0' + t.Minute / 10; n[1] = '0' + t.Minute % 10; n[2] = 0;
+        scat(b, n); scat(b, t.Hour < 12 ? " AM.) " : " PM.) ");
+    }
+    if (slen(b) + slen(said) < max) { scpy(out, b); scat(out, said); } else scpy(out, "");
+}
+static void make_paddy(void) {
+    scpy(instructions, "<|im_start|>system\n");
+    UINTN len;
+    char *own = read_file("/home/.paddy.txt", &len);
+    if (own && len < 8000) { int l = slen(instructions); memcpy(instructions + l, own, len); instructions[l + len] = 0; }
+    else scat(instructions,
+        "You are Paddy, the voice assistant built into TryonOS, a small operating system that runs from "
+        "a USB stick on the user's laptop. The user talks to you out loud: their words reach you through "
+        "speech recognition, which sometimes gets words wrong, so if something sounds odd, answer what "
+        "they most likely meant. Your answer is read aloud by a text-to-speech voice, so:\n"
+        "- Answer in one to three short, natural spoken sentences. Give the answer first.\n"
+        "- Plain words only: no lists, headings, markdown, asterisks, emoji, code or URLs.\n"
+        "- Write numbers, units and symbols as they are said (\"twenty degrees\", \"five percent\").\n"
+        "- If you don't know, say so in a few words. Don't make up facts.\n"
+        "- You can't run programs, browse the internet or change settings; there is no internet. "
+        "If asked to, say briefly that you can't yet.\n"
+        "- If the request is unclear, ask one short question.\n"
+        "Each question starts with the date and time in brackets: use it when it's asked for.");
+    free(own);
+    scat(instructions, "<|im_end|>\n");
+}
 static void make_instructions(void) {
     static char names[64][64];
     char progs[1200] = "", here[100];
@@ -1510,6 +1607,15 @@ static int load_model(int parts) {
         if (size < 0) break;
         total += size;
     }
+#if defined(GPU_CHAT) && !defined(CHAT_DAEMON)
+    {                                                       // gpuchatd has it in memory already: borrow it
+        CHAT_SERVICE *cs = config_table(&GPUCHAT_SERVICE_ID);
+        const char *path;
+        u64 size;
+        const u8 *f = cs && cs->magic == CHAT_SERVICE_MAGIC && cs->file ? cs->file(&size, &path) : 0;
+        if (f && size == total && sieq(path, model_path)) { file = (u8 *)f; return 1; }
+    }
+#endif
     file = alloc_big(total);
     if (!file) { print("not enough memory to load %s (%u MB)\n", model_path, total >> 20); return 0; }
     loaded = 0;
@@ -1532,19 +1638,22 @@ static int number(const char **a) {
     return n;
 }
 
+#ifndef CHAT_DAEMON
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
 
-    // chat [model] [-list] [-c context] [-t temperature%] [-s seed] [-raw] [-n tokens] [-ids] [-p prompt...]
+    // chat [model] [-list] [-c context] [-t temperature%] [-s seed] [-raw] [-n tokens] [-ids] [-say] [-paddy] [-p prompt...]
     char want[64] = "";
     const char *prompt = 0, *a = args;
-    int raw = 0, max_new = 64, ids = 0;
+    int raw = 0, max_new = 64, ids = 0, paddy = 0;
     ctx = 4096;
     seed = time_us() * 2654435761u + 1;
     while (*a) {
         while (*a == ' ') a++;
         if (!*a) break;
         if (a[0] == '-' && a[1] == 'p' && (a[2] == ' ' || !a[2])) { prompt = a[2] ? a + 3 : a + 2; break; }
+        if (memeq(a, "-say", 4) && (a[4] == ' ' || !a[4])) { spoken_replies = 1; a += 4; continue; }   // speak replies (/say on)
+        if (memeq(a, "-paddy", 6) && (a[6] == ' ' || !a[6])) { paddy = 1; a += 6; continue; }          // answering hey paddy
         if (a[0] == '-' && a[1] == 'c' && a[2] == ' ') { a += 2; ctx = number(&a); continue; }
         if (a[0] == '-' && a[1] == 'n' && a[2] == ' ') { a += 2; max_new = number(&a); continue; }
         if (a[0] == '-' && a[1] == 's' && a[2] == ' ') { a += 2; seed = number(&a) * 2654435761u + 1; continue; }
@@ -1557,7 +1666,14 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         want[i] = 0;
     }
 
-    int parts = find_model(want);
+    int parts;
+#ifdef GPU_CHAT
+    if (!want[0]) {                                         // gpuchat: 4b unless another is named
+        scpy(want, "4b");
+        if (!(parts = find_model(want))) { want[0] = 0; parts = find_model(want); }
+    } else
+#endif
+    parts = find_model(want);
     if (parts < 0) return 0;                                // Ctrl+C at the menu
     if (!parts) {
         print(want[0] ? "chat: no model called %s in /models\n" : "chat: no model in /models%s\n", want);
@@ -1626,9 +1742,10 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
 
     hist = alloc_big((u64)ctx * sizeof *hist);
     if (!hist) { print("chat: no memory\n"); return 1; }
-    make_instructions();
+    if (paddy) make_paddy(); else make_instructions();
     feed(instructions, 1, 1);
     kept = pos;
+    if (prompt && paddy) { static char q[2200]; paddy_question(prompt, q, sizeof q); turn(q); return 0; }
     if (prompt) { turn(prompt); return 0; }
 
     print("Type a message. /think turns thinking on or off, /reset starts over, /bye leaves (/help: more).\n");
@@ -1683,3 +1800,4 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     }
     return 0;
 }
+#endif

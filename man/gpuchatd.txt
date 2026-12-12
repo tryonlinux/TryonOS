@@ -1,0 +1,24 @@
+GPUCHATD - keep a chat model ready on the NVIDIA GPU for hey paddy
+
+  gpuchatd             how it's doing (reading, ready, or didn't load)
+  gpuchatd -m 8b       another model instead (only when it starts)
+
+With wake on, TryonOS starts gpuchatd at boot, and wake on starts it. It
+reads the model wake ai names (gpuchat 4b unless you change it) into memory
+in the background: about a minute for 4b from the stick, while the shell
+keeps working. Then, once the shell is waiting at its prompt and nobody has
+typed for 2 seconds, it quietly starts the GPU and puts the model on it (a
+few seconds; anything typed meanwhile appears after). After that,
+whatever you say after "hey paddy" is answered at once, on the GPU, and
+spoken as it's written.
+
+gpuchat borrows the model from here, so gpuchat (4b) starts without reading
+it from the stick again. Any program that uses the GPU (gpuchat, whisper
+-gpu) takes over its memory, so afterwards the model goes on the GPU again
+the next time the shell is waiting: a few seconds.
+
+The GPU only starts once per power-on, from fully off. If it won't start
+(after a restart), the model runs on the CPU instead: slower, but it still
+answers. Turn the laptop fully off and on to get the GPU back.
+
+See also: wake, gpuchat, chatd, whisperd, micd

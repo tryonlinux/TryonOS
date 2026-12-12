@@ -1,0 +1,35 @@
+WAKE - listen for "hey paddy" and answer
+
+  wake                  how it's set
+  wake on               listen (now, and at every boot)
+  wake off              stop (the default)
+  wake show             on, and also show everything heard, in grey
+  wake ai gpuchat 4b    what answers: gpuchat or chat, and a model in /models
+                        (the default: gpuchat 4b; wake ai chat 0.6b: the CPU)
+  wake reply say        the answer is shown and spoken (the default)
+  wake reply print      the answer is only shown
+  wake reply off        no answer: just show what you said
+
+With wake on, say "hey paddy" and then what you want while the shell waits
+at its prompt:
+
+  hey paddy: what time is it
+  It is 11:09 PM.
+
+"Hey paddy", then a pause, works too: the next thing you say is it.
+
+whisper writes down what you said, then the AI answers it as Paddy (-paddy:
+short spoken answers, with the date and time it is), each sentence spoken
+as soon as it's written. whisperd keeps whisper loaded, and gpuchatd keeps
+Qwen3-4B ready on the NVIDIA GPU (chatd, with wake ai chat, on the CPU), so
+this is quick; wake on starts them, and so does booting with wake on. Until
+they've loaded, the shell runs whisper and gpuchat itself, which is slower.
+The GPU needs the laptop started from fully off: after a restart, 4b runs
+on the CPU instead, slower.
+
+The settings are kept in /home/.wake. If hey paddy isn't noticed, wake show
+shows how whisper heard it.
+
+The microphones come from micd. ThinkPad build only (PROFILE=thinkpad).
+
+See also: micd, whisperd, gpuchatd, chatd, gpuchat, chat, whisper, rec

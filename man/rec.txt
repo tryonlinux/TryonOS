@@ -1,0 +1,25 @@
+REC - record from the built-in microphones
+
+  rec                  5 seconds into /home/rec.wav
+  rec 10               10 seconds
+  rec 10 talk.wav      into talk.wav
+  rec -raw             also save the microphones' own 48 kHz stereo, as
+                       rec-48k.wav (only when micd isn't running)
+  rec -v               show every step of starting the microphones
+
+Records from the laptop's built-in digital microphones into a .wav file:
+16 kHz mono, ready for whisper (whisper rec.wav). A level meter shows how
+loud it hears you while it records.
+
+The built-in microphones on newer Intel laptops go through Intel's audio
+DSP. micd (with hey paddy, or config's Startup) starts it and keeps it
+recording, so rec just takes the next few seconds from micd. Without micd, rec loads the DSP's firmware
+itself (Intel's, from /sof; about a fifth of a second). The microphones are quiet,
+so the recording is raised until speech is at a normal level (by up to
+50 dB), with the loudest moments rounded off rather than clipped.
+
+Every step is saved to /home/rec-log.txt; if rec can't record, that file
+says where it stopped. Only in the ThinkPad build (PROFILE=thinkpad, or
+HDA=1), and only on Intel audio with a DSP (Tiger Lake, Alder Lake).
+
+See also: whisper, listen, micd, wake, dsp

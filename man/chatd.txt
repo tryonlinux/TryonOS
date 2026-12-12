@@ -1,0 +1,18 @@
+CHATD - keep chat's model loaded for hey paddy
+
+  chatd              how it's doing (loading, loaded, or didn't load)
+  chatd -m 4b        load another model instead (only when it starts)
+
+With wake on and wake ai chat (wake ai chat 0.6b), TryonOS starts chatd at
+boot, and wake on starts it. (The default is gpuchat 4b: see gpuchatd.) It
+loads chat's model (the one wake ai names; 0.6b if none) on
+the CPU in the background, a slice at a time, while the shell keeps
+working. Then whatever you say after "hey paddy" is answered at once: the
+answer appears as it's written, and say speaks it.
+
+It answers as Paddy (chat -paddy): short spoken answers, no tools, and a
+new conversation for every question. /home/.paddy.txt, if there, replaces
+Paddy's instructions. A model in parts (.000, .001 ...) isn't kept loaded:
+chat runs it each time instead.
+
+See also: wake, chat, gpuchatd, whisperd, micd

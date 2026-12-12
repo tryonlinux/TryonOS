@@ -1,7 +1,7 @@
 // voiced: keeps the voice (Pocket TTS) loaded, so say, chat and gpuchat speak at once. TryonOS
 // starts it at boot. It's a UEFI driver: it stays in memory after it returns. It returns at
 // once, so the shell isn't kept waiting, and reads the model in the background: a timer
-// reads 1 MB, then lets everything else run for 20 ms, and so on; then it builds the networks
+// reads 256 KB, then lets everything else run for 5 ms, and so on; then it builds the networks
 // and the default voice (/home/.voice). say speaks through it (src/voice/voice.c).
 //   voiced          how it's doing (loading, ready)
 #include "../../lib.h"
@@ -9,7 +9,7 @@
 ABOUT("", "keep the say voice loaded (TryonOS starts it at boot)")
 
 static EFI_EVENT timer;
-static void again(void) { ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(timer, 1, 200000); }   // in 20 ms
+static void again(void) { ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(timer, 1, 50000); }    // every 5 ms
 static void tick(EFI_EVENT e, void *context) {
     (void)e; (void)context;
     if (voice_tick() == 0) again();     // (ready or failed: no more ticks)
@@ -26,10 +26,11 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         return 1;                                       // (not success: this copy is unloaded)
     }
     if (file_size_abs("/models/pocket-tts/tts_b6369a24.safetensors") < 8) {
-        if (!seq(args, "-boot")) print("voiced: no voice model in /models/pocket-tts (make fetch-voice)\n");
+        if (!seq(args, "-boot")) print("voiced: no voice model in /models/pocket-tts (make fetch)\n");
         return 1;
     }
-    static VOICE_SERVICE service = { VOICE_SERVICE_MAGIC, voice_service_say, voice_service_state };
+    static VOICE_SERVICE service = { VOICE_SERVICE_MAGIC, voice_service_say, voice_service_state,
+                                     voice_service_part, voice_service_pump, voice_service_wait };
     if (ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&VOICE_SERVICE_ID, &service))) return 1;
     again();

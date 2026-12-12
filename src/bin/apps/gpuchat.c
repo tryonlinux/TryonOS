@@ -10,7 +10,9 @@
 #include "../../lib.h"
 #include "../../drivers/gpu/nvidia/nvidia.h"
 
+#ifndef CHAT_DAEMON                             // (gpuchatd builds this file too: src/bin/system/gpuchatd.c)
 ABOUT("[model] [-list] [-p prompt]", "chat with an AI that runs on the NVIDIA GPU (start the laptop fully off first)")
+#endif
 
 static int gpu_start(void);
 static float *gpu_scores(const int *tokens, int n, int pos, int want_scores);
@@ -39,7 +41,9 @@ SYSV u64 sys_mmap_anon_c(u64 size);
 static char logbuf[32768];
 static UINTN loglen;
 void nv_say(const char *s) {
+#ifndef CHAT_DAEMON                             // (gpuchatd: just the log)
     con_attr(0x08); print("  %s\n", s); con_attr(0x07);
+#endif
     while (*s && loglen < sizeof logbuf - 2) logbuf[loglen++] = *s++;
     if (loglen < sizeof logbuf - 1) logbuf[loglen++] = '\n';
     write_file("/home/gpu-log.txt", logbuf, loglen);
@@ -412,7 +416,9 @@ static int gpu_start(void) {
 }
 
 // Reads n tokens, the first at position pos; returns the scores for the next token if asked.
+static int cpu_only;                            // gpuchatd, when the GPU wouldn't start: chat.c's CPU model
 static float *gpu_scores(const int *tokens, int n, int pos, int want_scores) {
+    if (cpu_only) return forward(tokens, n, pos, want_scores);
     if (gpu_layers) {                                // the GPU's layers, then the CPU's (chat.c)
         static u32 ids[BATCH];
         for (int i = 0; i < n; i++) { pack_q8(xfer + i * emb_row, emb_src + (u64)tokens[i] * emb_row, cfg.dim); ids[i] = i; }

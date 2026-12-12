@@ -1,0 +1,28 @@
+CONFIG - TryonOS's settings, in menus
+
+  config
+
+Up and Down choose, Left and Right (or Enter) change a setting, Enter opens
+a menu, Esc goes back. A change is made at once.
+
+  Startup       what starts with TryonOS and loads in the background:
+                the microphones (micd), the say voice (voiced), speech to
+                text (whisperd), the AI kept ready (gpuchatd or chatd),
+                and full CPU speed (turbo). Each is on, off, or "with hey
+                paddy": only when hey paddy is listening (the default; turbo
+                is off). Hey paddy is off to begin with, so nothing starts
+                until you turn something on. "Start them now" starts what's
+                on without waiting for the next start.
+  Hey Paddy     the voice assistant: listening, what answers it (gpuchat
+                or chat, and the model), spoken or just shown, and the
+                whisper model that listens
+  Sound         the volume, and the voice say speaks with (Hear it)
+  Screen        the shell's screen size, the size games use, fast drawing
+  Running now   what's loaded right now and how far along, and the memory
+                left; it keeps itself up to date
+
+Settings are changed by the same commands you could type (wake, volume,
+say -default, screen), so they're kept where those keep them. Startup is
+kept in /home/.startup: lines like "voice on" (on, off or auto).
+
+See also: wake, volume, say, screen, micd, voiced, whisperd, gpuchatd

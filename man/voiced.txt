@@ -2,13 +2,14 @@ VOICED - keep the voice loaded
 
   voiced           how it's doing (loading, loaded, or didn't load)
 
-TryonOS starts voiced at boot, so you never need to type it. It loads the
+TryonOS starts voiced at boot when hey paddy is listening, or when config's
+Startup says so (voice on); voiced starts it now. It loads the
 say voice (Pocket TTS) in the background, a slice at a time, while the
 shell keeps working. Once it's loaded, say, chat and gpuchat start speaking
 at once instead of loading the model each time.
 
 It uses the default voice (/home/.voice, set with say -default). Without
-the voice model in /models/pocket-tts (make fetch-voice on the Mac) it
+the voice model in /models/pocket-tts (make fetch on the Mac) it
 does nothing.
 
 See also: say

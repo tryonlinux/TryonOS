@@ -16,7 +16,12 @@
 #   Super Star Trek      examples/classic/ the 1978 BASIC game (Mayfield, Leedom; from David Ahl's
 #                                          BASIC Computer Games), from coding-horror/basic-computer-games
 #   Game Boy tests       tests/gbc-roms/   for make gbc-test: Blargg's and Matt Currie's test ROMs
-#   Qwen3 models         models/           0.6B, 4B (Q4_K_M), 8B (Q8_0), from huggingface.co/Qwen
+#   Intel DSP firmware   sof/              Sound Open Firmware for Alder Lake (Intel-signed, BSD), for
+#                                          the ThinkPad's digital mics, from github.com/thesofproject/sof-bin
+#   Qwen3 models         models/          0.6B, 4B (Q4_K_M), 8B (Q8_0), from huggingface.co/Qwen
+#   Say voice            models/pocket-tts/  Kyutai's Pocket TTS and its eight voices (tools/fetch_voice.py)
+#   Whisper models       models/          tiny.en (hey paddy's), base.en, small.en, medium.en, large-v3
+#                                          (OpenAI's, MIT), from huggingface.co/ggerganov/whisper.cpp
 #
 # Needs: curl, shasum, tar, python3; zstd for the NVIDIA firmware (brew install zstd).
 set -u
@@ -176,6 +181,25 @@ if step "Game Boy test ROMs" tests/gbc-roms/ "300 KB" \
     verify tests/gbc-roms/
 fi
 
+# ---------------------------------------------------------------- Intel audio DSP firmware
+SOF_VERSION=2026.09.2
+SOF_URL=https://github.com/thesofproject/sof-bin/releases/download/v$SOF_VERSION/sof-bin-$SOF_VERSION.tar.gz
+if step "Intel audio DSP firmware" sof/ "an 18 MB download, 600 KB kept" \
+        "for the ThinkPad's built-in microphones (they're wired to Intel's audio DSP, which only runs" \
+        "Intel-signed firmware): Sound Open Firmware $SOF_VERSION for Alder Lake (sof-adl.ri, IPC3)," \
+        "its HDA + digital mic topology, and the licence (BSD), from github.com/thesofproject/sof-bin"; then
+    if get "$SOF_URL" "$TMP/sof.tar.gz" && tar -xzf "$TMP/sof.tar.gz" -C "$TMP" \
+            "sof-bin-$SOF_VERSION/sof/intel-signed/sof-adl.ri" \
+            "sof-bin-$SOF_VERSION/sof-tplg/sof-hda-generic-2ch.tplg" \
+            "sof-bin-$SOF_VERSION/LICENCE.Intel"; then
+        mkdir -p sof
+        cp "$TMP/sof-bin-$SOF_VERSION/sof/intel-signed/sof-adl.ri" sof/
+        cp "$TMP/sof-bin-$SOF_VERSION/sof-tplg/sof-hda-generic-2ch.tplg" sof/
+        cp "$TMP/sof-bin-$SOF_VERSION/LICENCE.Intel" sof/LICENCE.txt
+        verify sof/
+    fi
+fi
+
 # ---------------------------------------------------------------- models
 model() {   # model file repo@revision remote-name size description
     local repo=${2%@*} rev=${2#*@}
@@ -189,6 +213,21 @@ model() {   # model file repo@revision remote-name size description
 model qwen3-0.6b.gguf Qwen/Qwen3-0.6B-GGUF@23749fefcc72300e3a2ad315e1317431b06b590a Qwen3-0.6B-Q8_0.gguf "640 MB" "Qwen3 0.6B (small and quick; chat and gpuchat)"
 model qwen3-4b-q4_k_m.gguf Qwen/Qwen3-4B-GGUF@bc640142c66e1fdd12af0bd68f40445458f3869b Qwen3-4B-Q4_K_M.gguf "2.5 GB" "Qwen3 4B Q4_K_M (fits a 4 GB GPU whole)"
 model qwen3-8b.gguf Qwen/Qwen3-8B-GGUF@7c41481f57cb95916b40956ab2f0b139b296d974 Qwen3-8B-Q8_0.gguf "8.7 GB" "Qwen3 8B Q8_0 (the best; part on the GPU, part on the CPU)"
+
+# ---------------------------------------------------------------- the say voice
+if step "Say voice" models/pocket-tts/ "230 MB" \
+        "Kyutai's Pocket TTS and its eight voices, for say, chat's spoken replies and hey paddy" \
+        "(CC BY 4.0; two voices are non-commercial: see help credits), from $HF/kyutai"; then
+    python3 tools/fetch_voice.py && verify models/pocket-tts/
+fi
+
+# ---------------------------------------------------------------- whisper (speech to text)
+WHISPER=ggerganov/whisper.cpp@5359861c739e955e79d9a303bcbc70fb988958b1
+model ggml-tiny.en.bin $WHISPER ggml-tiny.en.bin "78 MB" "Whisper tiny.en (quick; what hey paddy uses)"
+model ggml-base.en.bin $WHISPER ggml-base.en.bin "148 MB" "Whisper base.en"
+model ggml-small.en.bin $WHISPER ggml-small.en.bin "488 MB" "Whisper small.en"
+model ggml-medium.en.bin $WHISPER ggml-medium.en.bin "1.5 GB" "Whisper medium.en"
+model ggml-large-v3.bin $WHISPER ggml-large-v3.bin "3.1 GB" "Whisper large-v3 (the best, and every language; slow on the CPU)"
 
 echo
 echo "Done. make usb copies what's here to the stick."

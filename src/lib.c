@@ -289,6 +289,7 @@ u64 time_us(void) {
     u64 d = rdtsc() - tsc_start;
     return d / tsc_hz * 1000000 + (d % tsc_hz) * 1000000 / tsc_hz;
 }
+int get_time(EFI_TIME *t) { return !ERR(ST->RuntimeServices->GetTime(t, 0)) && t->Month >= 1 && t->Month <= 12; }
 u64 ticks_ms(void) {
     EFI_TIME t;
     if (ERR(ST->RuntimeServices->GetTime(&t, 0))) return 0;
@@ -394,6 +395,48 @@ int write_file(const char *name, const void *data, UINTN len) {
     f->Flush(f);
     f->Close(f);
     return !ERR(s) && n == len;
+}
+
+// Settings files: a line "key value" (or "key=value") each
+int conf_get(const char *path, const char *key, char *out, int max) {
+    UINTN len;
+    char *f = read_file(path, &len);
+    int kl = slen(key), found = 0;
+    for (UINTN i = 0; f && i < len && !found;) {
+        UINTN e = i;
+        while (e < len && f[e] != '\n' && f[e] != '\r') e++;
+        if (e - i > (UINTN)kl && memeq(f + i, key, (UINTN)kl) && (f[i + kl] == ' ' || f[i + kl] == '=')) {
+            int o = 0;
+            for (UINTN j = i + kl + 1; j < e && o < max - 1; j++) out[o++] = f[j];
+            while (o && out[o - 1] == ' ') o--;
+            out[o] = 0;
+            found = 1;
+        }
+        i = e + 1;
+    }
+    free(f);
+    return found;
+}
+int conf_set(const char *path, const char *key, const char *value) {
+    UINTN len;
+    char *f = read_file(path, &len), *t = malloc(len + 200);
+    if (!t) { free(f); return 0; }
+    int kl = slen(key), o = 0, done = 0;
+    for (UINTN i = 0; f && i < len;) {
+        UINTN e = i;
+        while (e < len && f[e] != '\n' && f[e] != '\r') e++;
+        if (e > i) {
+            if (e - i > (UINTN)kl && memeq(f + i, key, (UINTN)kl) && (f[i + kl] == ' ' || f[i + kl] == '=')) {
+                if (!done) { memcpy(t + o, key, (UINTN)kl); o += kl; t[o++] = ' '; for (const char *v = value; *v; v++) t[o++] = *v; t[o++] = '\n'; }
+                done = 1;
+            } else { memcpy(t + o, f + i, e - i); o += (int)(e - i); t[o++] = '\n'; }
+        }
+        i = e + 1;
+    }
+    if (!done) { memcpy(t + o, key, (UINTN)kl); o += kl; t[o++] = ' '; for (const char *v = value; *v; v++) t[o++] = *v; t[o++] = '\n'; }
+    int ok = write_file(path, t, (UINTN)o);
+    free(f); free(t);
+    return ok;
 }
 
 // ---------------------------------------------------------------- running programs

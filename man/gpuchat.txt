@@ -1,7 +1,7 @@
 GPUCHAT - chat (see man chat) with the AI running on the NVIDIA GPU
 
-  gpuchat              the same as chat: pick a model, then talk
-  gpuchat <name>       use the model with <name> in its file name
+  gpuchat              the same as chat, with Qwen3-4B (if it's there)
+  gpuchat <name>       use the model with <name> in its file name (gpuchat 8b)
   gpuchat -list        list the models on the stick, with their sizes
   gpuchat -p <message> ask one question, answer it, and stop
   gpuchat -c 2048      room for a shorter or longer conversation (default 4096)
@@ -30,7 +30,7 @@ MODELS
 
 SPOKEN REPLIES
   /say             speak the last reply with Pocket TTS
-  /say on|off      automatic spoken replies
+  /say on|off      automatic spoken replies, each sentence as it's written
   /voices          list available voices
   /voice NAME      use a voice for this session
   /voice default   use the shared default (set with say -default NAME)

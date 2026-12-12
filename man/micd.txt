@@ -1,0 +1,20 @@
+MICD - keep the built-in microphones ready
+
+  micd             how it's doing (starting, on, or why there are none)
+  micd -log        every step of starting the DSP (/home/micd.txt)
+
+TryonOS starts micd at boot on the ThinkPad build when hey paddy is
+listening, or when config's Startup says so (mics on); wake on and micd
+start it now. It loads Intel's audio DSP firmware (from /sof;
+about a fifth of a second) in the background while the shell keeps going,
+then keeps the microphones recording: the last 30 seconds, 16 kHz mono,
+stay in memory and nothing is saved anywhere. rec takes its recordings
+from here, so they start at once.
+
+With hey paddy listening on (wake on), micd also notices when someone is
+talking, so the shell can ask whisper what was said.
+
+Without an Intel audio DSP (Tiger Lake, Alder Lake) or without /sof it
+does nothing.
+
+See also: rec, wake, whisperd, dsp

@@ -177,9 +177,49 @@ void sound_stream_clear(void);
 #define SOUND_SERVICE_MAGIC 0x6563697672657364ull
 static EFI_GUID SOUND_SERVICE_ID = { 0x2f8a6c41, 0x93d7, 0x4b52, { 0xae, 0x10, 0x6d, 0x2c, 0x84, 0xf9, 0x37, 0x5b } };
 
+// The built-in microphones, kept recording by micd (src/bin/system/micd.c, ThinkPad build): the
+// last 30 s of sound, 16 kHz mono, numbered from when micd started. A UEFI configuration table.
+typedef struct {
+    u64 magic;
+    int (*state)(void);                         // 1 recording, 0 starting, -1 failed (why: reason)
+    const char *(*why)(void);
+    u64 (*now)(void);                           // samples heard so far
+    u32 (*get)(u64 from, i16 *out, u32 n);      // samples from..from+n (those still kept): how many
+    int (*wake)(int on);                        // "hey paddy" listening: 1 on, 0 off, -1 just ask
+    int (*heard)(u64 *from, u64 *to);           // with wake on: the next stretch of speech, 1 if any
+} MIC_SERVICE;
+#define MIC_SERVICE_MAGIC 0x6563697672656369ull
+#define MIC_RATE 16000
+// whisper kept loaded by whisperd (src/bin/system/whisperd.c), for "hey paddy": started at boot
+// when wake is on, and by wake on.
+typedef struct {
+    u64 magic;
+    int (*state)(int *pct);                     // 1 ready, 0 loading (pct done), -1 failed
+    int (*text)(const i16 *s, u32 n, char *out, int max);   // 16 kHz mono -> the words; -1 not ready
+} WHISPER_SERVICE;
+#define WHISPER_SERVICE_MAGIC 0x6563697672657377ull
+static EFI_GUID WHISPER_SERVICE_ID = { 0x8c3f2b61, 0x7a4e, 0x4d19, { 0xb5, 0x02, 0x6e, 0x91, 0x3d, 0xc7, 0x48, 0xa2 } };
+// A chat model kept loaded for "hey paddy": by chatd (src/bin/system/chatd.c) on the CPU, or by
+// gpuchatd (src/bin/system/gpuchatd.c) on the NVIDIA GPU. Started at boot when wake is on (the
+// one wake ai names), and by wake on.
+typedef struct {
+    u64 magic;
+    int (*state)(int *pct);                     // 1 ready, 2 loaded but needs prepare, 0 loading (pct), -1 failed
+    const char *(*model)(void);                 // what it was started with: "4b"
+    int (*ask)(const char *text, char *reply, int max, int speak);   // answers, shown (and spoken) as it's written; -1 not ready
+    int (*prepare)(void);                       // (state 2) the GPU started and the model put on it: seconds; from the shell
+    const u8 *(*file)(u64 *size, const char **path);   // the model file, in memory (chat/gpuchat borrow it), or 0
+    int (*on_gpu)(void);                        // 1: it's on the GPU now; 0: the CPU (or not ready yet)
+} CHAT_SERVICE;
+#define CHAT_SERVICE_MAGIC 0x6563697672746863ull
+static EFI_GUID CHAT_SERVICE_ID = { 0x2b7d9e44, 0x15a3, 0x4c8f, { 0x9e, 0x61, 0x3a, 0xd0, 0x7c, 0x58, 0xe2, 0x19 } };
+static EFI_GUID GPUCHAT_SERVICE_ID = { 0x6e1a3c58, 0x92d7, 0x4b0e, { 0x8f, 0x24, 0x5b, 0xc9, 0x01, 0x7d, 0xa3, 0x66 } };
+static EFI_GUID MIC_SERVICE_ID = {0x5d1e7a93, 0x4c2b, 0x4f86, { 0x8a, 0x31, 0x0e, 0x6b, 0x92, 0xd4, 0x17, 0xc8 } };
+
 // Time
 void sleep_ms(u64 ms);
 u64 ticks_ms(void);                             // milliseconds since midnight (from the clock)
+int get_time(EFI_TIME *t);                      // the date and time from the clock: 0 if it can't be read
 u64 time_us(void);                              // microseconds since the program started (CPU cycle counter)
 
 // Math (math.c): there is no C library, so these are our own.
@@ -205,6 +245,9 @@ int kind(const char *name);                     // 0 = missing, 1 = file, 2 = di
 int valid_name(const char *name);
 char *read_file(const char *name, UINTN *len);  // malloc'd copy, 0 if it fails
 int write_file(const char *name, const void *data, UINTN len);
+// Settings files (/home/.startup ...): a line "key value" (or "key=value") each
+int conf_get(const char *path, const char *key, char *out, int max);     // 1 if the key is there
+int conf_set(const char *path, const char *key, const char *value);      // replaces or adds its line
 void page(const char *text, UINTN len);       // show text a screenful at a time (Space, Enter, q)
 
 // Files by their full path from the top of the stick, e.g. "/models/qwen3.gguf".

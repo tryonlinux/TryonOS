@@ -23,8 +23,10 @@
 //      each sentence starts and ends; the next window starts where the last whole sentence ended.
 #include "../../lib.h"
 
+#ifndef WHISPER_DAEMON                     // (whisperd builds this file too: src/bin/system/whisperd.c)
 ABOUT("[-m model] [-l lang] [-translate] [-o out.txt] [-gpu] [-list] file.wav",
       "turn speech in a .wav file into text, shown as it goes and saved (Whisper models)")
+#endif
 
 typedef signed char i8;
 #define NEG_INF (-1e30f)
@@ -632,6 +634,7 @@ static int make_mel(const float *s, u64 n) {
     }
     // 200 samples reflected at the start, then 30 s of quiet and 200 more at the end
     npad = n + RATE * 30 + FRAME;
+    if (mel) { free_big(mel); mel = 0; }      // (whisperd makes one for each piece of speech)
     pcm = alloc_big(npad * 4);
     if (!pcm) return 0;
     memset(pcm, 0, npad * 4);
@@ -841,6 +844,7 @@ enum { MAXB = 5, MAXT = 232 };
 typedef struct { int tok[MAXT]; int n, last_ts, cache, parent, failed; double sum; } Seq;
 static float *kcs[MAXB], *vcs[MAXB], *lgs;  // the caches; the scores for each version's next token
 static int beam_size = MAXB;
+static int quiet;                           // whisperd: nothing on the screen, keys left for the shell
 
 // Reads token tok[i] of version i (cache cache[i]), all at position pos: scores into lgs
 static void decode_multi(const int *tok, const int *cache, int ns, int pos) {
@@ -908,7 +912,7 @@ static int search(double temp, int np, int seek, int *got, int *ngot, double *su
     for (int s = 1; s < nl; s++) copy_cache(s, 0, np);
     for (int s = 0; s < nl; s++) { live[s].n = 0; live[s].last_ts = -1; live[s].cache = s; live[s].sum = 0; live[s].failed = 0; }
     for (int i = 0; i < max && nl > 0; i++) {
-        int k = pollkey();
+        int k = quiet ? -1 : pollkey();   // (whisperd: keys are the shell's)
         if (k == K_ESC || k == 'q' || k == CTRL('c')) return 0;
         int pos = np + i;
         if (i == 0) for (int s = 0; s < nl; s++) memcpy(lgs + (u64)s * nv, logits, (u64)nv * 4);
@@ -1074,8 +1078,9 @@ static const char *read_wav(const char *name) {
 static char *outbuf;
 static u64 outlen;
 static char outname[400];
+static u64 outcap = 64 << 20;              // outbuf's size (whisperd's is smaller)
 static void out_str(const char *s, int n) {
-    if (outlen + n < (64 << 20)) { memcpy(outbuf + outlen, s, n); outlen += n; }
+    if (outlen + n < outcap) { memcpy(outbuf + outlen, s, n); outlen += n; }
 }
 static void show(const u8 *b, int n) {      // UTF-8 bytes on the screen
     static u32 cp;
@@ -1109,6 +1114,7 @@ static void segment(double t0, double t1, const int *tok, int n) {
     int skip = 0;
     while (skip < len && text[skip] == ' ') skip++;
     if (skip == len) return;
+    if (quiet) { out_str((char *)text + skip, len - skip); out_str(" ", 1); return; }   // just the words
     char a[16], b[16], line[48];
     stamp(a, t0); stamp(b, t1);
     scpy(line, "["); scat(line, a); scat(line, " --> "); scat(line, b); scat(line, "]  ");
@@ -1235,6 +1241,149 @@ static int gpu_setup(void) {
 
 static void *big(u64 bytes, int *ok) { void *p = alloc_big(bytes ? bytes : 4); if (!p) *ok = 0; return p; }
 
+// The working memory, once the model is read (the sizes come from it). 1 if it all fit.
+static int work_alloc(void) {
+    int ok = 1, E = hp.audio_state, D = hp.text_state, A = hp.audio_ctx, C = hp.text_ctx;
+    u64 im = (u64)2 * A * hp.mels * 3;
+    e_im = big(im * 4, &ok); e_c1 = big((u64)2 * A * E * 4, &ok);
+    e_x = big((u64)A * E * 4, &ok); e_h = big((u64)A * E * 4, &ok);
+    e_q = big((u64)A * E * 4, &ok); e_k = big((u64)A * E * 4, &ok); e_v = big((u64)A * E * 4, &ok);
+    e_a = big((u64)A * E * 4, &ok); e_m = big((u64)A * 4 * E * 4, &ok);
+    cross_k = big(sizeof(float *) * hp.text_layer, &ok); cross_v = big(sizeof(float *) * hp.text_layer, &ok);
+    for (int l = 0; ok && l < hp.text_layer; l++) { cross_k[l] = big((u64)A * D * 4, &ok); cross_v[l] = big((u64)A * D * 4, &ok); }
+    d_x = big((u64)C * D * 4, &ok); d_h = big((u64)C * D * 4, &ok); d_q = big((u64)C * D * 4, &ok);
+    d_a = big((u64)C * D * 4, &ok); d_m = big((u64)C * 4 * D * 4, &ok); d_last = big((u64)MAXB * D * 4, &ok);
+    kc = big((u64)hp.text_layer * C * D * 4, &ok); vc = big((u64)hp.text_layer * C * D * 4, &ok);
+    kcs[0] = kc; vcs[0] = vc;               // (beam search: a cache for each version)
+    for (int b = 1; ok && b < beam_size; b++) { kcs[b] = big((u64)hp.text_layer * C * D * 4, &ok); vcs[b] = big((u64)hp.text_layer * C * D * 4, &ok); }
+    lgs = big((u64)MAXB * hp.vocab * 4, &ok);
+    logits = big((u64)hp.vocab * 4, &ok); logits_sot = big((u64)hp.vocab * 4, &ok);
+    int heads = hp.audio_head > hp.text_head ? hp.audio_head : hp.text_head;
+    scratch = big((u64)heads * ((A + QB - 1) / QB) * (A + C + 16) * 4, &ok);
+    outbuf = big(64 << 20, &ok); emu_x = big((u64)A * 4 * E * 4, &ok);
+    return ok;
+}
+
+// ================================================================ 11. the whole sound, window by window
+// (make_mel first.) The text goes to the screen and outbuf; quiet: just the words, to outbuf.
+// Returns 1 if it was stopped (Esc); *done: how far it got, in 10 ms steps.
+static int transcribe(int lang_tok, int translate, int debug, int *done) {
+    static int prompt[512], got[512], past[512];
+    int npast = 0, seek = 0, stopped = 0, C = hp.text_ctx;
+    while (seek + 100 < n_len_org && !stopped) {
+        {
+            char t[16]; stamp(t, seek / 100.0);
+            t[8] = 0;
+            status_clear();
+            if (!quiet) { con_attr(0x08); print("  listening at %s (%d%%)...", t, (int)((u64)seek * 100 / n_len_org)); con_attr(0x07); status_shown = 1; }
+        }
+        encode(seek);
+        if (multilingual && lang_tok < 0) {         // which language: the likeliest language token
+            int s = t_sot;
+            decode(&s, 1, 0, -1);
+            int best = t_sot + 1;
+            for (int i = 0; i < nlangs; i++) if (logits[t_sot + 1 + i] > logits[best]) best = t_sot + 1 + i;
+            lang_tok = best;
+            status_clear();
+            if (!quiet) { con_attr(0x08); print("(language: %s)\n", langs[lang_tok - t_sot - 1]); con_attr(0x07); }
+        }
+        static const double temps[] = { 0, 0.2, 0.4, 0.6, 0.8, 1.0 };
+        int ngot = 0, result = 0, delta = WINDOW, silent = 0;
+        for (int ti = 0; ti < 6 && !stopped; ti++) {
+            int np = 0;
+            if (npast && temps[ti] <= 0.5) {
+                int take = npast < C / 2 - 1 ? npast : C / 2 - 1;
+                prompt[np++] = t_prev;
+                for (int i = npast - take; i < npast; i++) prompt[np++] = past[i];
+            }
+            int sot_at = np;
+            prompt[np++] = t_sot;
+            if (multilingual) { prompt[np++] = lang_tok; prompt[np++] = translate ? t_translate : t_transcribe; }
+            decode(prompt, np, 0, sot_at);
+            double nosp = 0;
+            {
+                float big_ = NEG_INF; double s = 0;
+                for (int i = 0; i < hp.vocab; i++) if (logits_sot[i] > big_) big_ = logits_sot[i];
+                for (int i = 0; i < hp.vocab; i++) s += fast_exp(logits_sot[i] - big_);
+                nosp = fast_exp(logits_sot[t_nosp] - big_) / s;
+            }
+            int failed = 0;
+            double sum_lp = 0;
+            ngot = 0; result = 0; delta = WINDOW;
+            if (beam_size > 1) {
+                if (!search(temps[ti], np, seek, got, &ngot, &sum_lp, &failed)) { stopped = 1; break; }
+                settle(got, ngot, &result, &delta);
+            } else {                                // -greedy: the likeliest token, each step
+                int pos = np, has_ts = 0, max = C / 2 - 4;
+                for (int i = 0; i < max; i++) {
+                    int k = quiet ? -1 : pollkey();   // (whisperd: keys are the shell's)
+                    if (k == K_ESC || k == 'q' || k == CTRL('c')) { stopped = 1; break; }
+                    double lp;
+                    int t = pick(logits, got, ngot, temps[ti], 0, &lp);
+                    got[ngot++] = t;
+                    sum_lp += lp;
+                    if (t >= t_beg) { has_ts = 1; delta = 2 * (t - t_beg); result = ngot; }
+                    if (t == t_eot || (has_ts && seek + delta + 10 >= n_len_org) || i == max - 1 || pos + 1 >= C) {
+                        if (t == t_eot) ngot--;
+                        if (i == max - 1 || pos + 1 >= C) failed = 1;
+                        // text after the last time stamp with no sentence closed at all: keep it,
+                        // as one sentence to the end of the window
+                        int closed = 0;
+                        for (int j = 1; j < result; j++) if (got[j] >= t_beg && got[j - 1] < t_beg) closed = 1;
+                        if (!closed && ngot > result) { result = ngot; delta = WINDOW; }
+                        break;
+                    }
+                    decode(&t, 1, pos++, -1);
+                }
+            }
+            if (stopped) break;
+            if (result > 32) {                       // the same few tokens again and again?
+                int counts_tok[32], counts_n[32], nc = 0;
+                for (int j = result - 32; j < result; j++) {
+                    int f = 0;
+                    for (int c = 0; c < nc; c++) if (counts_tok[c] == got[j]) { counts_n[c]++; f = 1; break; }
+                    if (!f) { counts_tok[nc] = got[j]; counts_n[nc++] = 1; }
+                }
+                double ent = 0;
+                for (int c = 0; c < nc; c++) { double p = counts_n[c] / 32.0; ent -= p * m_log(p); }
+                if (ent < 2.4) failed = 1;
+            }
+            double avg = result ? sum_lp / result : 0;
+            if (debug) {
+                status_clear();
+                print("\n[seek %d temp %d%% nosp %d%% avg %d%% failed %d result %d delta %d]", seek, (int)(temps[ti] * 100),
+                      (int)(nosp * 100), (int)(avg * 100), failed, result, delta);
+                for (int j = 0; j < ngot; j++) {
+                    if (got[j] >= t_beg) print(" <%d>", got[j] - t_beg);
+                    else if (got[j] < nwords) { putch(' '); show(file + word_at[got[j]], word_len[got[j]]); putch('|'); }
+                }
+                print("\n");
+            }
+            if (nosp > 0.6 && avg < -1) { silent = 1; break; }      // nobody speaking here
+            if (!failed && avg >= -1) break;
+        }
+        if (stopped) break;
+        if (silent) { seek += WINDOW; continue; }
+        // The sentences: text between pairs of time stamps
+        int open = 0, from = -1;
+        for (int j = 0; j < result; j++) {
+            if (got[j] >= t_beg) {
+                if (from >= 0 && j > from) segment((seek + 2 * open) / 100.0, (seek + 2 * (got[j] - t_beg)) / 100.0, got + from, j - from);
+                open = got[j] - t_beg; from = -1;
+            } else if (from < 0) from = j;
+        }
+        if (from >= 0) segment((seek + 2 * open) / 100.0, (seek + (delta < WINDOW ? delta : WINDOW)) / 100.0, got + from, result - from);
+        for (int j = 0; j < result; j++) {          // the text so far, for the next window's prompt
+            if (npast == (int)(sizeof past / sizeof *past)) { for (int i = 0; i < npast - 1; i++) past[i] = past[i + 1]; npast--; }
+            past[npast++] = got[j];
+        }
+        seek += delta > 0 ? delta : WINDOW;
+    }
+    *done = seek;
+    return stopped;
+}
+
+#ifndef WHISPER_DAEMON
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     char a[400], *w[16], want[80] = "", lang[8] = "", wav[200] = "";
@@ -1302,25 +1451,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
 #endif
     cores = cores_start();
 
-    // Working memory
-    int ok = 1, E = hp.audio_state, D = hp.text_state, A = hp.audio_ctx, C = hp.text_ctx;
-    u64 im = (u64)2 * A * hp.mels * 3;
-    e_im = big(im * 4, &ok); e_c1 = big((u64)2 * A * E * 4, &ok);
-    e_x = big((u64)A * E * 4, &ok); e_h = big((u64)A * E * 4, &ok);
-    e_q = big((u64)A * E * 4, &ok); e_k = big((u64)A * E * 4, &ok); e_v = big((u64)A * E * 4, &ok);
-    e_a = big((u64)A * E * 4, &ok); e_m = big((u64)A * 4 * E * 4, &ok);
-    cross_k = big(sizeof(float *) * hp.text_layer, &ok); cross_v = big(sizeof(float *) * hp.text_layer, &ok);
-    for (int l = 0; ok && l < hp.text_layer; l++) { cross_k[l] = big((u64)A * D * 4, &ok); cross_v[l] = big((u64)A * D * 4, &ok); }
-    d_x = big((u64)C * D * 4, &ok); d_h = big((u64)C * D * 4, &ok); d_q = big((u64)C * D * 4, &ok);
-    d_a = big((u64)C * D * 4, &ok); d_m = big((u64)C * 4 * D * 4, &ok); d_last = big((u64)MAXB * D * 4, &ok);
-    kc = big((u64)hp.text_layer * C * D * 4, &ok); vc = big((u64)hp.text_layer * C * D * 4, &ok);
-    kcs[0] = kc; vcs[0] = vc;               // (beam search: a cache for each version)
-    for (int b = 1; ok && b < beam_size; b++) { kcs[b] = big((u64)hp.text_layer * C * D * 4, &ok); vcs[b] = big((u64)hp.text_layer * C * D * 4, &ok); }
-    lgs = big((u64)MAXB * hp.vocab * 4, &ok);
-    logits = big((u64)hp.vocab * 4, &ok); logits_sot = big((u64)hp.vocab * 4, &ok);
-    int heads = hp.audio_head > hp.text_head ? hp.audio_head : hp.text_head;
-    scratch = big((u64)heads * ((A + QB - 1) / QB) * (A + C + 16) * 4, &ok);
-    outbuf = big(64 << 20, &ok); emu_x = big((u64)A * 4 * E * 4, &ok);
+    int ok = work_alloc();
     if (!ok) { cores_stop(); print("whisper: not enough memory\n"); return 1; }
     if (gpu) { gpu_mode = gpu; if (!gpu_setup()) gpu_mode = 0; }
     if (gpu_mode) emu16 = 1;                // (round the rest as whisper.cpp does too, as the GPU does its part)
@@ -1335,119 +1466,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         con_attr(0x07);
     }
 
-    static int prompt[512], got[512], past[512];
-    int npast = 0, seek = 0, stopped = 0;
     u64 t_start = time_us();
-    while (seek + 100 < n_len_org && !stopped) {
-        {
-            char t[16]; stamp(t, seek / 100.0);
-            t[8] = 0;
-            status_clear();
-            con_attr(0x08); print("  listening at %s (%d%%)...", t, (int)((u64)seek * 100 / n_len_org)); con_attr(0x07);
-            status_shown = 1;
-        }
-        encode(seek);
-        if (multilingual && lang_tok < 0) {         // which language: the likeliest language token
-            int s = t_sot;
-            decode(&s, 1, 0, -1);
-            int best = t_sot + 1;
-            for (int i = 0; i < nlangs; i++) if (logits[t_sot + 1 + i] > logits[best]) best = t_sot + 1 + i;
-            lang_tok = best;
-            status_clear();
-            con_attr(0x08); print("(language: %s)\n", langs[lang_tok - t_sot - 1]); con_attr(0x07);
-        }
-        static const double temps[] = { 0, 0.2, 0.4, 0.6, 0.8, 1.0 };
-        int ngot = 0, result = 0, delta = WINDOW, silent = 0;
-        for (int ti = 0; ti < 6 && !stopped; ti++) {
-            int np = 0;
-            if (npast && temps[ti] <= 0.5) {
-                int take = npast < C / 2 - 1 ? npast : C / 2 - 1;
-                prompt[np++] = t_prev;
-                for (int i = npast - take; i < npast; i++) prompt[np++] = past[i];
-            }
-            int sot_at = np;
-            prompt[np++] = t_sot;
-            if (multilingual) { prompt[np++] = lang_tok; prompt[np++] = translate ? t_translate : t_transcribe; }
-            decode(prompt, np, 0, sot_at);
-            double nosp = 0;
-            {
-                float big_ = NEG_INF; double s = 0;
-                for (int i = 0; i < hp.vocab; i++) if (logits_sot[i] > big_) big_ = logits_sot[i];
-                for (int i = 0; i < hp.vocab; i++) s += fast_exp(logits_sot[i] - big_);
-                nosp = fast_exp(logits_sot[t_nosp] - big_) / s;
-            }
-            int failed = 0;
-            double sum_lp = 0;
-            ngot = 0; result = 0; delta = WINDOW;
-            if (beam_size > 1) {
-                if (!search(temps[ti], np, seek, got, &ngot, &sum_lp, &failed)) { stopped = 1; break; }
-                settle(got, ngot, &result, &delta);
-            } else {                                // -greedy: the likeliest token, each step
-                int pos = np, has_ts = 0, max = C / 2 - 4;
-                for (int i = 0; i < max; i++) {
-                    int k = pollkey();
-                    if (k == K_ESC || k == 'q' || k == CTRL('c')) { stopped = 1; break; }
-                    double lp;
-                    int t = pick(logits, got, ngot, temps[ti], 0, &lp);
-                    got[ngot++] = t;
-                    sum_lp += lp;
-                    if (t >= t_beg) { has_ts = 1; delta = 2 * (t - t_beg); result = ngot; }
-                    if (t == t_eot || (has_ts && seek + delta + 10 >= n_len_org) || i == max - 1 || pos + 1 >= C) {
-                        if (t == t_eot) ngot--;
-                        if (i == max - 1 || pos + 1 >= C) failed = 1;
-                        // text after the last time stamp with no sentence closed at all: keep it,
-                        // as one sentence to the end of the window
-                        int closed = 0;
-                        for (int j = 1; j < result; j++) if (got[j] >= t_beg && got[j - 1] < t_beg) closed = 1;
-                        if (!closed && ngot > result) { result = ngot; delta = WINDOW; }
-                        break;
-                    }
-                    decode(&t, 1, pos++, -1);
-                }
-            }
-            if (stopped) break;
-            if (result > 32) {                       // the same few tokens again and again?
-                int counts_tok[32], counts_n[32], nc = 0;
-                for (int j = result - 32; j < result; j++) {
-                    int f = 0;
-                    for (int c = 0; c < nc; c++) if (counts_tok[c] == got[j]) { counts_n[c]++; f = 1; break; }
-                    if (!f) { counts_tok[nc] = got[j]; counts_n[nc++] = 1; }
-                }
-                double ent = 0;
-                for (int c = 0; c < nc; c++) { double p = counts_n[c] / 32.0; ent -= p * m_log(p); }
-                if (ent < 2.4) failed = 1;
-            }
-            double avg = result ? sum_lp / result : 0;
-            if (debug) {
-                status_clear();
-                print("\n[seek %d temp %d%% nosp %d%% avg %d%% failed %d result %d delta %d]", seek, (int)(temps[ti] * 100),
-                      (int)(nosp * 100), (int)(avg * 100), failed, result, delta);
-                for (int j = 0; j < ngot; j++) {
-                    if (got[j] >= t_beg) print(" <%d>", got[j] - t_beg);
-                    else if (got[j] < nwords) { putch(' '); show(file + word_at[got[j]], word_len[got[j]]); putch('|'); }
-                }
-                print("\n");
-            }
-            if (nosp > 0.6 && avg < -1) { silent = 1; break; }      // nobody speaking here
-            if (!failed && avg >= -1) break;
-        }
-        if (stopped) break;
-        if (silent) { seek += WINDOW; continue; }
-        // The sentences: text between pairs of time stamps
-        int open = 0, from = -1;
-        for (int j = 0; j < result; j++) {
-            if (got[j] >= t_beg) {
-                if (from >= 0 && j > from) segment((seek + 2 * open) / 100.0, (seek + 2 * (got[j] - t_beg)) / 100.0, got + from, j - from);
-                open = got[j] - t_beg; from = -1;
-            } else if (from < 0) from = j;
-        }
-        if (from >= 0) segment((seek + 2 * open) / 100.0, (seek + (delta < WINDOW ? delta : WINDOW)) / 100.0, got + from, result - from);
-        for (int j = 0; j < result; j++) {          // the text so far, for the next window's prompt
-            if (npast == (int)(sizeof past / sizeof *past)) { for (int i = 0; i < npast - 1; i++) past[i] = past[i + 1]; npast--; }
-            past[npast++] = got[j];
-        }
-        seek += delta > 0 ? delta : WINDOW;
-    }
+    int seek, stopped = transcribe(lang_tok, translate, debug, &seek);
     cores_stop();
     status_clear();
     double secs = (time_us() - t_start) / 1e6;
@@ -1460,3 +1480,4 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (outlen) write_file(outname, outbuf, outlen);
     return 0;
 }
+#endif

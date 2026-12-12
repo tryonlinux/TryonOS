@@ -36,10 +36,15 @@ booting and the low-level pieces.
   pixel pinball, a marble-chain shooter, a penguin platformer, and a wireframe tank battle,
   plus `gbc`, a Game Boy and Game Boy Color emulator for your own cartridges.
 - **Local AI.** `chat` runs supported Qwen2/Qwen3 GGUF models on the CPU. `gpuchat` adds
-  an experimental NVIDIA Ampere path. The chat tools can work with files, shell commands,
+  an experimental NVIDIA Ampere path (Qwen3-4B unless you name another). The chat tools can work with files, shell commands,
   C, and BASIC, with prompts before commands and file writes.
 - **Speech, offline.** `whisper` turns recordings into text; `say` speaks with a neural
-  voice that stays loaded from boot, and the chat programs can read their replies aloud.
+  voice, and the chat programs read their replies aloud a sentence at a time, as they're
+  written. On the ThinkPad build, `rec` records from the laptop's built-in microphones, and
+  "hey paddy" is a voice assistant at the shell prompt: say it, ask something, and the AI
+  answers out loud.
+- **Settings in one place.** `config` has menus for what starts with TryonOS, hey paddy,
+  sound, and the screen, plus a live view of what's loaded.
 - **Small everyday tools.** An encrypted diary, calendar, Bible reader, WAV player, text
   editor, and the file utilities a little OS should have.
 - **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
@@ -81,7 +86,8 @@ make run
 ```
 
 `make fetch` asks before each download and verifies the selected files against pinned
-SHA-256 hashes. You can skip models, Bible texts, classic BASIC games, and NVIDIA firmware.
+SHA-256 hashes. You can skip models (chat, whisper, and the say voice), Bible texts, classic
+BASIC games, and NVIDIA and Intel firmware.
 Choose TinyCC if you want the C compiler. The default PC build does not need NVIDIA or
 llm.asm's GPU kernels.
 
@@ -110,6 +116,7 @@ texty hello.c
 tcc /home/examples/hello.c
 basic /home/examples/test1.bas
 chat -list
+config
 ```
 
 `help` lists the programs actually installed in your build. `help <name>` or `man <name>`
@@ -140,6 +147,12 @@ and NVIDIA firmware first. The GPU work targets Ampere/RTX 30 hardware and has b
 developed around a ThinkPad X1 Extreme Gen 5 with an RTX 3050 Ti. It is not a general
 NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.txt).
 
+The same profile turns on Intel HD Audio (`HDA=1`): sound through the laptop's speakers,
+and the built-in microphones. Those microphones sit behind Intel's audio DSP, which only
+runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware release
+(pinned and checked like everything else) and `make usb` copies it to `/sof`. Then `rec`,
+`micd`, and hey paddy work; see [`help rec`](man/rec.txt) and [`help wake`](man/wake.txt).
+
 ## The programs
 
 ### Make things, read things, talk to the machine
@@ -149,10 +162,12 @@ NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.tx
 | [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C or BASIC files. |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
 | [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features; loads text, C64 PRG, and tokenized GW-BASIC files. |
-| [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools. Requires model files. |
-| [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels. Optional hardware build and downloads. |
+| [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools; `-say` speaks replies as they're written, `-paddy` answers as the hey paddy assistant. Requires model files. |
+| [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels; Qwen3-4B unless you name another (`gpuchat 8b`). Optional hardware build and downloads. |
 | [`whisper`](man/whisper.txt) | Speech to text from a `.wav` file with OpenAI's Whisper models: beam search, translation to English, and `-gpu` on the NVIDIA build. Requires model files. |
-| [`say`](man/say.txt) | Speak text offline with Kyutai's Pocket TTS and eight voices; `-default` sets the voice for `say`, `chat`, and `gpuchat`. Requires `make fetch-voice`. |
+| [`say`](man/say.txt) | Speak text offline with Kyutai's Pocket TTS and eight voices; `-default` sets the voice for `say`, `chat`, and `gpuchat`. Requires the voice from `make fetch`. |
+| [`rec`](man/rec.txt) | Record from the built-in digital microphones (through Intel's audio DSP) into a 16 kHz `.wav` for `whisper`, raised to a normal speaking level. ThinkPad build. |
+| [`wake`](man/wake.txt) | Listen for "hey paddy" at the shell prompt; what follows is written down by whisper, answered by gpuchat (Qwen3-4B, kept ready on the GPU) and spoken as it's written. Off by default. ThinkPad build. |
 | [`listen`](man/listen.txt) | Play a `.wav` file, with pause, skipping, and volume. |
 | [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, and “on this day.” |
 | [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
@@ -220,7 +235,13 @@ cat files.txt | grep .c
 | [`turbo`](man/turbo.txt) | Request higher CPU performance on supported hardware. |
 | [`volume`](man/volume.txt) | Show or set how loud sound is, from 0 to 10; kept across restarts. |
 | [`probe`](man/probe.txt) | Report the hardware (PCI, USB, ACPI, sound codecs, and more) to `/home/probe.txt`. |
-| [`voiced`](man/voiced.txt) | Keeps the `say` voice loaded in the background; started at boot, so typing it just shows its progress. |
+| [`dsp`](man/dsp.txt) | Load Intel's signed Sound Open Firmware onto the audio DSP and report what it says (a diagnostic; `micd` and `rec` do this themselves). ThinkPad build. |
+| [`config`](man/config.txt) | TryonOS's settings in menus: what starts with TryonOS, hey paddy, sound, screen, and what's running now. |
+| [`micd`](man/micd.txt) | Keeps the built-in mics recording in the background (the last 30 s, in memory) for `rec` and `wake`; started with hey paddy (or `config` Startup). ThinkPad build. |
+| [`voiced`](man/voiced.txt) | Keeps the `say` voice loaded in the background; started with hey paddy (or `config` Startup). Typing it starts it, or shows its progress. |
+| [`gpuchatd`](man/gpuchatd.txt) | Keeps Qwen3-4B ready on the NVIDIA GPU for `wake` (the CPU if the GPU won't start), so hey paddy answers at once; `gpuchat` borrows its copy of the model. Started with hey paddy (or `config` Startup). ThinkPad build. |
+| [`chatd`](man/chatd.txt) | The same on the CPU, for `wake ai chat 0.6b`. ThinkPad build. |
+| [`whisperd`](man/whisperd.txt) | Keeps whisper (tiny.en, or the model `wake whisper` names) loaded in the background for `wake`; started with hey paddy (or `config` Startup). ThinkPad build. |
 | [`gpu`](man/gpu.txt) | Inspect graphics hardware, save a VBIOS, and exercise NVIDIA GPU startup. Optional build. |
 | [`reboot`](man/reboot.txt) | Restart the computer. |
 | [`off`](man/off.txt) | Power off. |
@@ -230,18 +251,31 @@ cat files.txt | grep .c
 ### Speech
 
 `say` speaks offline using Kyutai Pocket TTS, with eight selectable voices.
-`make fetch-voice` optionally downloads its weights and voices into git-ignored
-`models/`; normal builds do not download speech assets. `voiced` starts at boot and
-loads the voice in the background, so speaking starts quickly without holding up the
-shell; the speech maths runs on every core with AVX2, and playback begins while the rest
-of the sentence is still being made. Run `say -list`, then `say -default marius` to save
-the voice used by `say`, `chat`, and `gpuchat`. In either chat program, `/say on` enables
-spoken replies, `/say` reads the last reply, and `/voice NAME` selects a session override.
+`make fetch` offers its weights and voices (or `make fetch-voice` gets just them) into
+git-ignored `models/`; normal builds do not download speech assets. `voiced` (started with hey paddy,
+or by `config`'s Startup) loads the voice in the background, so speaking starts quickly
+without holding up the shell; the speech maths runs on every core with AVX2, and playback
+begins while the rest of the sentence is still being made. Run `say -list`, then
+`say -default marius` (or use `config`'s Sound menu) to save the voice used by `say`,
+`chat`, and `gpuchat`. In either chat program, `/say on` (or `-say`) enables spoken
+replies, each sentence spoken as soon as it's written; `/say` reads the last reply, and
+`/voice NAME` selects a session override.
 
 `whisper talk.wav` transcribes a recording; any `.wav` works, and it converts to 16 kHz mono
-itself. Turn an `.mp3` into a `.wav` on a Mac first:
-`afconvert -f WAVE -d LEI16@16000 -c 1 talk.mp3 talk.wav`. Live microphone input is
-planned. See [setup, licenses, and limits](docs/voice.md).
+itself. `make fetch` offers its models, from tiny.en (quick, what hey paddy uses) to
+large-v3. Turn an `.mp3` into a `.wav` on a Mac first:
+`afconvert -f WAVE -d LEI16@16000 -c 1 talk.mp3 talk.wav`. On the ThinkPad build, `rec`
+records from the built-in microphones straight into a `.wav` for it. See
+[setup, licenses, and limits](docs/voice.md).
+
+**Hey paddy.** `wake on` (or `config`'s Hey Paddy menu) starts listening while the shell
+waits at its prompt. Say "hey paddy" and a question: `whisper` writes it down, the AI
+answers as Paddy (short spoken answers; `-paddy` in chat and gpuchat, or your own
+instructions in `/home/.paddy.txt`), and the answer appears and is spoken as it's written.
+Qwen3-4B on the GPU answers by default; `wake ai chat 0.6b` uses the CPU instead. Everything
+it needs is kept loaded in the background, and only while hey paddy is on: `micd` (the
+microphones), `whisperd`, `gpuchatd` or `chatd`, and `voiced`. Nothing starts at boot
+unless hey paddy is on or `config`'s Startup says so.
 
 ## Under the hood
 
@@ -259,7 +293,8 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`src/keys.c`](src/keys.c) | Scoped direct keyboard input, held state, events, and firmware handoff. |
 | [`src/bin/`](src/bin/) | Standalone programs, including `apps/`, `games/`, and `system/`. |
 | [`src/bios/`](src/bios/) | Legacy boot code and the BIOS-to-UEFI-style bridge. |
-| [`src/drivers/`](src/drivers/) | BIOS, FAT32, console, PC hardware, and optional NVIDIA support. |
+| [`src/drivers/`](src/drivers/) | BIOS, FAT32, console, PC hardware, HD Audio, Intel's audio DSP (Sound Open Firmware's loader and IPC, for the built-in mics), and optional NVIDIA support. |
+| [`src/voice/`](src/voice/) | `say`'s speech, kept loaded by `voiced` and streamed a sentence at a time. |
 | [`src/tcc/`](src/tcc/) | TinyCC integration, C library, headers, and program startup. |
 | [`third_party/llm.asm/`](third_party/llm.asm/) | Documentation/license for the GPU assembly fetched from upstream. |
 | [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
@@ -269,10 +304,12 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`tests/`](tests/) | Host tests, QEMU automation, and regression checks. |
 
 Host-side tools live in [`tools/`](tools/): `fetch.sh` downloads pinned dependencies;
-`fetch_voice.py` downloads the pinned speech model and voices (`make fetch-voice`);
+`fetch_voice.py` downloads the pinned speech model and voices (for `make fetch`, or
+`make fetch-voice` alone);
 `diary.py` exports diary vaults; `gguf_info.py` inspects model files; `bible_convert.py`
 converts Bible texts; `vbios_info.py` inspects saved VBIOS data; `nvidia_boot.py` packages
-the GPU boot components; and `usb_bios.sh` installs the legacy boot code.
+the GPU boot components; `usb_bios.sh` installs the legacy boot code; and `mic_capture.sh`
+collects, on Linux, what the audio DSP and its microphones do there (for comparison).
 
 ### Checks you can run
 
@@ -288,15 +325,16 @@ python3 tests/keys_qemu.py auto --game  # movement, a real jump, release, and sh
 
 The QEMU keyboard tests use disposable disk directories under `build/`, not your normal
 `build/usb.img`. Cryptographic reference tests require their host tools, including OpenSSL;
-see [`tests/crypto_test.py`](tests/crypto_test.py). `make host` builds the CPU chat program
-as a native host executable for faster development outside QEMU.
+see [`tests/crypto_test.py`](tests/crypto_test.py). `make host` and `make host-whisper` build
+`chat` and `whisper` as native host executables for faster development outside QEMU
+(`build/host/chat 0.6b -paddy -p "what time is it"` tries Paddy's instructions).
 
 ## Test machines
 
 | Machine | What we've tested |
 | --- | --- |
-| **Lenovo ThinkPad X1 Extreme Gen 5 — NVIDIA GeForce RTX 3050 Ti** | Physical hardware development machine. NVIDIA GPU startup, a test compute kernel, and `gpuchat` with Qwen3 0.6B, 4B, and 8B (split between GPU and CPU) have passed on this laptop, along with CPU `chat` with Qwen3-8B, `tcc`, `turbo`, `screen size`, HD Audio sound through the speakers, `say`, and direct keyboard input on the internal PS/2 and an external USB keyboard. |
-| **QEMU x86 PC — OVMF (UEFI)** | Development and game testing, including PS/2 and USB keyboard press/release events, movement and jumping, and clean keyboard handoff back to the shell. |
+| **Lenovo ThinkPad X1 Extreme Gen 5 — NVIDIA GeForce RTX 3050 Ti** | Physical hardware development machine. NVIDIA GPU startup, a test compute kernel, and `gpuchat` with Qwen3 0.6B, 4B, and 8B (split between GPU and CPU) have passed on this laptop, along with CPU `chat` with Qwen3-8B, `tcc`, `turbo`, `screen size`, HD Audio sound through the speakers, `say`, and direct keyboard input on the internal PS/2 and an external USB keyboard. The built-in digital microphones work through Intel's audio DSP with Sound Open Firmware: `rec` recordings, `micd` in the background with the speakers still working, and hey paddy heard and written down by `whisper`, then answered and spoken by CPU `chat` (0.6B). Hey paddy with Qwen3-4B kept on the GPU (`gpuchatd`) is being tested. |
+| **QEMU x86 PC — OVMF (UEFI)** | Development and game testing, including PS/2 and USB keyboard press/release events, movement and jumping, clean keyboard handoff back to the shell, and `config`'s menus. |
 | **QEMU x86 PC — SeaBIOS (legacy BIOS)** | Legacy boot path. |
 
 The Core 2 PC and Compaq Armada are planned hardware targets; physical boot testing is
@@ -307,8 +345,10 @@ still pending. A successful test on one machine does not imply every feature wor
 This is a growing hobby OS. Programs run with full machine access: a bad pointer can
 crash the system. BASIC compatibility is a useful subset, not complete PC or C64 emulation.
 Sound plays through Intel HD Audio in the ThinkPad build and through the PC speaker
-elsewhere, which many modern laptops cannot play through their built-in speakers. There is
-no microphone input yet, so `whisper` works from recorded `.wav` files. NVIDIA support is
+elsewhere, which many modern laptops cannot play through their built-in speakers. Microphone
+input is the ThinkPad build's built-in digital microphones, through Intel's audio DSP (Tiger
+Lake / Alder Lake generation, with Intel's signed firmware); there is no other microphone
+support, so elsewhere `whisper` works from recorded `.wav` files. NVIDIA support is
 hardware-specific, and direct keyboard input has been checked on one laptop so far.
 
 The diary's cryptography has reference tests, but that is not an independent security
@@ -321,23 +361,28 @@ currently tailored to macOS; other host platforms need build-workflow changes.
 - **llm.asm:** Alexey Fateev (alesha-pro), [MIT](third_party/llm.asm/LICENSE). Both an inspiration
   and a source of adapted GPU driver code and inference kernels.
 - **Whisper:** OpenAI, [MIT](https://github.com/openai/whisper/blob/main/LICENSE). `whisper` runs
-  its speech models, written again from Whisper's published design and decoding rules.
+  its speech models (downloaded separately by `make fetch`), written again from Whisper's published design and decoding rules.
 - **whisper.cpp:** Georgi Gerganov and the ggml authors,
   [MIT](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE). `whisper` reads its
   `ggml-*.bin` model files and was checked against it word for word.
 - **Pocket TTS C engine:** the PocketTTS C contributors,
   [MIT](third_party/pocket-tts/LICENSE). `say` uses it, ported to TryonOS; the changes are listed in
   [TRYONOS.md](third_party/pocket-tts/TRYONOS.md).
-- **Pocket TTS model and voices:** Kyutai. Downloaded separately by `make fetch-voice`; CC BY 4.0
+- **Pocket TTS model and voices:** Kyutai. Downloaded separately by `make fetch`; CC BY 4.0
   for the model, and per-voice licences (two voices are non-commercial). See `help credits`.
 - **TinyCC:** Fabrice Bellard and contributors, [LGPL 2.1](third_party/tinycc/COPYING).
   Downloaded separately and built with the integration in `src/tcc/`.
+- **Sound Open Firmware:** Intel Corporation, BSD 3-clause. Intel's signed build runs on the
+  audio DSP for the built-in microphones; downloaded separately by `make fetch` (its licence
+  is copied to `/sof/LICENCE.txt`). The steps that load it follow Zephyr's `cavstool.py`
+  (Apache 2.0), and the messages TryonOS sends it follow the layouts in SOF's IPC3 headers
+  (Intel, BSD 3-clause), rewritten in TryonOS's own code.
 - **Qwen models:** the Qwen team at Alibaba Cloud. Downloaded separately; model licenses
   apply to the selected weights.
-- **Optional texts, classic BASIC programs, and NVIDIA firmware:** fetched separately
+- **Optional texts, classic BASIC programs, NVIDIA firmware, and Intel's audio DSP firmware:** fetched separately
   from the sources listed in [`tools/fetch.sh`](tools/fetch.sh), under their respective terms.
 
-Build output, disk images, model weights, NVIDIA firmware, hardware dumps, downloaded
+Build output, disk images, model weights, NVIDIA and audio DSP firmware, hardware dumps, downloaded
 third-party source trees, local build settings, and personal TODO notes are excluded from
 Git. This repository contains the source and instructions to build TryonOS; it does not
 bundle those external assets.

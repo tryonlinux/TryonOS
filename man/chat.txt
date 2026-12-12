@@ -4,6 +4,11 @@ CHAT - talk with an AI that runs on this computer's own CPU
   chat <name>          use the model with <name> in its file name: chat 8b
   chat -list           list the models on the stick, with their sizes
   chat -p <message>    ask one question, answer it, and stop
+  chat -say            speak every reply (as /say on): each sentence is
+                       spoken as soon as it's written (voiced, kept loaded)
+  chat -paddy          answer as Paddy, the hey paddy voice assistant: short
+                       spoken answers, no tools (/home/.paddy.txt, if there,
+                       replaces its instructions)
   chat -c 8192         room for a longer conversation (tokens; default 4096)
   chat -t 30           temperature 0.30: lower is steadier, higher more varied
   chat -raw -p <text>  no chat: just continue the text (for testing)

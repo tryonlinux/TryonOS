@@ -141,7 +141,7 @@ int voice_load_step(u64 bytes) {
     switch (ld.stage) {
     case 0: {                                           // open the weights
         i64 n = file_size_abs(VOICE_WEIGHTS);
-        if (n < 8) return load_failed("the Pocket TTS model isn't in " VOICE_DIR " (make fetch-voice)");
+        if (n < 8) return load_failed("the Pocket TTS model isn't in " VOICE_DIR " (make fetch)");
         ld.size = (u64)n; ld.done = 0;
         ld.data = malloc(ld.size);
         ld.f = open_abs(VOICE_WEIGHTS);
@@ -196,11 +196,31 @@ int voice_service_say(const char *text, const char *name) {
     voice_busy = 0;
     return ok;
 }
+// Speaking a reply as it's written: a piece at a time, played while the next is written
+int voice_service_part(const char *text, const char *name) {
+    if (cancelled) return 0;
+    if (sound_stream_waiting() < 0) return 0;
+    voice_busy = 1;
+    int r;
+    while ((r = voice_load_step(16 << 20)) == 0) {}      // (chat only streams once it's loaded)
+    int ok = r > 0;
+    if (ok) { voice_fast_begin(); ok = say_chunks(text, name); voice_fast_end(); }
+    voice_busy = 0;
+    return ok;
+}
+void voice_service_pump(void) { if (!cancelled) pump(); }
+int voice_service_wait(void) {
+    int ok = !cancelled && play_rest();
+    sound_stream_clear();
+    q_at = q_len = 0;
+    cancelled = 0;
+    return ok;
+}
 // voiced's timer: one step, if nothing else is using the voice
 int voice_tick(void) {
     if (voice_busy) return 0;
     voice_busy = 1;
-    int r = voice_load_step(1 << 20);
+    int r = voice_load_step(256 << 10);   // (a little at a time: the shell stays quick)
     voice_busy = 0;
     return r;
 }

@@ -1,0 +1,23 @@
+DSP - Intel's audio DSP, the way to the built-in microphones
+
+  dsp              show its registers (only reads)
+  dsp boot         load its firmware, check it answers, power it off again
+  dsp boot -keep   the same, but leave it running
+
+On newer Intel laptops (the ThinkPad X1 Extreme Gen 5 among them) the
+built-in microphones aren't wired to the sound chip: they go to a small
+processor beside it, the audio DSP. It only runs firmware Intel has signed,
+so TryonOS loads Intel's own: Sound Open Firmware, in /sof on the stick.
+
+For now dsp is a test of the first step: loading the firmware and seeing it
+say it's ready, with its version. Recording comes next.
+
+Everything it shows is also saved to /home/dsp.txt, to bring back to the
+Mac. dsp boot resets the sound controller, so sound stops until you
+restart.
+
+/sof comes from make fetch ("Intel audio DSP firmware") and is copied by
+make usb in the ThinkPad build (PROFILE=thinkpad, or HDA=1). dsp is only in
+that build.
+
+See also: probe, volume, help credits

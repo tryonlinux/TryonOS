@@ -103,6 +103,7 @@ int nv_start(NV *nv, MSGQ *q);
 // For programs, once stage 3 is done:
 u64 nv_vram_alloc(u64 size);                    // video memory: its GPU address, 0 if none left
 u64 nv_vram_free(void);
+u32 nv_starts(void);                            // how many times the GPU has been set up since power-on (gpuchatd: still ours?)
 u8 *nv_sys_alloc(u64 size);                     // our memory, the same address for CPU and GPU
 int nv_copy(u64 dst, u64 src, u64 size);        // by the copy engine, waiting for it
 void nv_submit(u64 va, u32 n);                  // run n words of pushbuffer at GPU address va

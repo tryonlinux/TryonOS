@@ -41,7 +41,7 @@ Pocket TTS C engine
   Ported to TryonOS's file, math and audio services; changes are documented.
   Installed attribution and license: /bin/apps/say-credits/.
 
-Optional Pocket TTS speech model and voices (make fetch-voice)
+Optional Pocket TTS speech model and voices (make fetch)
   Kyutai's neural model and stock voice embeddings are separate downloads,
   not part of this repository. Model: CC BY 4.0. Voices: Alba MacKenna and
   VCTK (CC BY 4.0); Unmute donations (CC0); Expresso/Cosette and EARS/Jean
@@ -58,6 +58,14 @@ Also on the stick, downloaded by make fetch, not part of TryonOS:
                       (examples/classic, if make fetch got it)
   NVIDIA firmware     NVIDIA's own, under NVIDIA's licence (/nvidia):
                       for personal use, never shared
+  Sound Open Firmware Intel's signed build for Alder Lake (/sof, ThinkPad
+                      build): runs on the audio DSP for the built-in mics.
+                      Copyright (c) Intel Corporation, BSD 3-clause; the full
+                      licence is /sof/LICENCE.txt. The steps that load it
+                      follow Zephyr's cavstool.py (Apache 2.0); the messages
+                      sent to it follow the layouts in SOF's IPC3 headers
+                      (Copyright (c) Intel Corporation, BSD 3-clause),
+                      rewritten in TryonOS's own code
 
 THE MIT LICENSE (TryonOS; llm.asm: Copyright (c) 2026 Alexey Fateev;
 Whisper: Copyright (c) 2022 OpenAI; whisper.cpp: Copyright (c) 2023-2026

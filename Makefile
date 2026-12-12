@@ -47,10 +47,13 @@ ifeq ($(HDA),1)
 CFLAGS += -DHDA
 endif
 ifneq ($(NVIDIA),1)
-PROGS := $(filter-out build/bin/system/gpu.efi build/bin/apps/gpuchat.efi,$(PROGS))
+PROGS := $(filter-out build/bin/system/gpu.efi build/bin/apps/gpuchat.efi build/bin/system/gpuchatd.efi,$(PROGS))
+endif
+ifneq ($(HDA),1)
+PROGS := $(filter-out build/bin/system/dsp.efi build/bin/system/micd.efi build/bin/system/whisperd.efi build/bin/system/chatd.efi build/bin/apps/rec.efi build/bin/apps/wake.efi,$(PROGS))
 endif
 ifeq ($(shell command -v nasm),)
-PROGS := $(filter-out build/bin/apps/gpuchat.efi,$(PROGS))
+PROGS := $(filter-out build/bin/apps/gpuchat.efi build/bin/system/gpuchatd.efi,$(PROGS))
 endif
 PAGES := $(patsubst man/%,build/man/%,$(wildcard man/*.txt))
 
@@ -102,6 +105,10 @@ build/llm/%.obj: $(LLM_SRC)
 	nasm -Werror -f win64 -I$(LLM)/ -Ithird_party/llm.asm/shared/ -o $@ $(firstword $(wildcard $(LLM)/$*.asm third_party/llm.asm/shared/$*.asm))
 EXTRA_apps/gpuchat := $(EXTRA_gpu) $(LLM_OBJ)
 build/bin/apps/gpuchat.efi: $(EXTRA_apps/gpuchat) src/bin/apps/chat.c src/voice/settings.h $(wildcard src/drivers/gpu/nvidia/*.h)
+# gpuchatd: gpuchat (built again) kept ready on the GPU for hey paddy: a UEFI driver that stays loaded
+build/bin/system/gpuchatd.efi: src/bin/system/gpuchatd.c src/bin/apps/gpuchat.c src/bin/apps/chat.c $(EXTRA_apps/gpuchat) src/voice/settings.h $(LIB) $(wildcard src/drivers/gpu/nvidia/*.h)
+	@mkdir -p build/bin/system
+	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -o $@ $< $(EXTRA_apps/gpuchat) src/lib.c src/keys.c src/math.c src/gfx.c
 # whisper -gpu: the driver and our 16-bit tensor-core matmul (built on llm.asm's macros), when
 # there are both
 build/llm/whisper_sm86.obj: src/drivers/gpu/nvidia/whisper_sm86.asm $(LLM_SRC)
@@ -114,6 +121,24 @@ CFLAGS_apps/whisper := -DWHISPER_GPU
 build/bin/apps/whisper.efi: $(EXTRA_apps/whisper) $(wildcard src/drivers/gpu/nvidia/*.h)
 endif
 endif
+# dsp: Intel's audio DSP running Sound Open Firmware, for the built-in mics (HDA=1 builds only)
+SOF_SRC := src/drivers/sound/sof/sof.c
+EXTRA_system/dsp := $(SOF_SRC)
+EXTRA_apps/rec := $(SOF_SRC)
+build/bin/apps/rec.efi: $(SOF_SRC) src/drivers/sound/sof/sof.h
+# micd keeps the mics recording in the background: a UEFI driver that stays loaded, like voiced
+build/bin/system/micd.efi: src/bin/system/micd.c $(SOF_SRC) src/drivers/sound/sof/sof.h $(LIB)
+	@mkdir -p build/bin/system
+	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -o $@ $< $(SOF_SRC) src/lib.c src/keys.c src/math.c src/gfx.c
+# chatd keeps chat (src/bin/apps/chat.c, built again) loaded on the CPU for hey paddy: a driver too
+build/bin/system/chatd.efi: src/bin/system/chatd.c src/bin/apps/chat.c src/voice/settings.h $(LIB)
+	@mkdir -p build/bin/system
+	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -o $@ $< src/lib.c src/keys.c src/math.c src/gfx.c
+# whisperd keeps whisper (src/bin/apps/whisper.c, built again) loaded for hey paddy: a driver too
+build/bin/system/whisperd.efi: src/bin/system/whisperd.c src/bin/apps/whisper.c $(LIB)
+	@mkdir -p build/bin/system
+	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -o $@ $< src/lib.c src/keys.c src/math.c src/gfx.c
+build/bin/system/dsp.efi: $(SOF_SRC) src/drivers/sound/sof/sof.h
 # gbc: the Game Boy (src/gbc), and its test ROMs run on the Mac (make gbc-test)
 GBC_SRC := src/gbc/gb.c src/gbc/cpu.c src/gbc/ppu.c src/gbc/apu.c
 EXTRA_games/gbc := $(GBC_SRC)
@@ -218,6 +243,10 @@ define install
 	@if [ "$(NVIDIA)" = 1 ] && [ -f nvidia/firmware/gsp_ga10x.bin ] && [ -f nvidia/boot-ga10x.bin ]; then mkdir -p "$(1)/nvidia"; \
 	  for f in nvidia/firmware/gsp_ga10x.bin nvidia/boot-ga10x.bin; do \
 	    cmp -s "$$f" "$(1)/nvidia/$$(basename $$f)" || { echo "copying $$f"; cp -X "$$f" "$(1)/nvidia/"; }; done; fi
+	@# Intel's audio DSP firmware (sof/, from make fetch) for dsp, with its licence
+	@if [ "$(HDA)" = 1 ] && [ -f sof/sof-adl.ri ]; then mkdir -p "$(1)/sof"; \
+	  for f in sof/sof-adl.ri sof/sof-hda-generic-2ch.tplg sof/LICENCE.txt; do \
+	    cmp -s "$$f" "$(1)/$$f" || { echo "copying $$f"; cp -X "$$f" "$(1)/sof/"; }; done; fi
 	@# macOS leaves ._name files beside copies on FAT disks; TryonOS would list them
 	@# (skipping macOS's own folders there, like .Spotlight-V100, which it won't let us read)
 	find "$(1)/" \( -name '.Spotlight-V100' -o -name '.fseventsd' -o -name '.Trashes' \) -prune -o -type f -name '._*' -exec rm -f {} +
@@ -279,7 +308,8 @@ build/host/whisper: src/bin/apps/whisper.c src/math.c tests/host.c src/lib.h
 	@ln -sfn ../../models build/hostroot/models
 	cc -O2 -w -o $@ src/bin/apps/whisper.c src/math.c tests/host.c
 
-# Downloads what isn't kept in git (TinyCC, llm.asm, the Bibles, NVIDIA's firmware, the models),
+# Downloads what isn't kept in git (TinyCC, llm.asm, the Bibles, NVIDIA's and Intel's firmware,
+# the chat, whisper and say models),
 # asking before each one. See tools/fetch.sh.
 fetch:
 	@tools/fetch.sh
@@ -347,7 +377,7 @@ build/bin/system/voiced.efi: src/bin/system/voiced.c $(VOICE_OBJ) build/tcc/lib.
 	@mkdir -p build/bin/system
 	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -Dmalloc=lib_malloc -Dfree=lib_free -o $@ $< src/voice/voice.c $(VOICE_OBJ) build/tcc/lib.o build/tcc/keys.o build/tcc/math.o build/tcc/gfx.o build/tcc/libc.o
 
-# Optional speech assets: no downloads during a normal build.
+# Just the say voice (make fetch offers it too). No downloads during a normal build.
 .PHONY: fetch-voice
 fetch-voice:
 	python3 tools/fetch_voice.py

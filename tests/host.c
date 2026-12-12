@@ -98,6 +98,17 @@ int list_dir_abs(const char *path, char names[][64], int max) {
     closedir(d); return n;
 }
 int is_protected(const char *name) { (void)name; return 0; }
+int find_program(const char *name, char *path) { (void)name; (void)path; return 0; }
+const char *real_name(const char *name) { return name; }
+void *config_table(void *guid) { (void)guid; return 0; }   // no services (voiced ...) on the Mac
+typedef struct { unsigned short Year; unsigned char Month, Day, Hour, Minute, Second, Pad1; unsigned Nanosecond; short TimeZone; unsigned char Daylight, Pad2; } EFI_TIME;
+int get_time(EFI_TIME *t) {
+    time_t now = time(0); struct tm *l = localtime(&now);
+    memset(t, 0, sizeof *t);
+    t->Year = l->tm_year + 1900; t->Month = l->tm_mon + 1; t->Day = l->tm_mday;
+    t->Hour = l->tm_hour; t->Minute = l->tm_min; t->Second = l->tm_sec; t->TimeZone = 2047;
+    return 1;
+}
 int split(char *s, char **w, int max) {          // words, cut at spaces (as TryonOS's)
     int n = 0;
     while (*s && n < max) {

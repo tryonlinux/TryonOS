@@ -279,12 +279,220 @@ static void complete(char *b, int *n, int max, int again) {
     }
 }
 
+// ---------------------------------------------------------------- "hey paddy"
+// With wake on, micd (the built-in mics) notices stretches of speech; while the shell waits for a
+// key it takes them, asks whisperd (whisper, kept loaded) what was said, and if it starts with
+// "hey paddy" shows the rest. "hey paddy" then a pause: the next thing said is it. wake show:
+// everything heard is shown, in grey, to see what whisper makes of it.
+static MIC_SERVICE *mic_listening(void) {
+    MIC_SERVICE *m = config_table(&MIC_SERVICE_ID);
+    return m && m->magic == MIC_SERVICE_MAGIC && m->state() >= 0 && m->wake(-1) ? m : 0;
+}
+// The words in a piece of speech, by whisperd, or by running whisper if whisperd isn't ready
+static void wake_setting(const char *key, const char *dflt, char *out, int max);
+static int words_in(MIC_SERVICE *m, u64 from, u64 to, char *out, int max) {
+    u32 n = (u32)(to - from);
+    i16 *s = malloc((UINTN)n * 2 + 2);
+    out[0] = 0;
+    if (!s) return 0;
+    n = m->get(from, s, n);
+    WHISPER_SERVICE *ws = config_table(&WHISPER_SERVICE_ID);
+    if (ws && ws->magic == WHISPER_SERVICE_MAGIC && ws->state(0) > 0) ws->text(s, n, out, max);
+    else {
+        UINTN len = 44 + (UINTN)n * 2;
+        u8 *wav = malloc(len);
+        if (wav) {
+            u32 h[11] = { 0x46464952, (u32)len - 8, 0x45564157, 0x20746d66, 16, 1 | 1u << 16, MIC_RATE, MIC_RATE * 2, 2 | 16u << 16, 0x61746164, n * 2 };
+            memcpy(wav, h, 44); memcpy(wav + 44, s, (UINTN)n * 2);
+            static char junk[4096];
+            char wa[120] = "-m ";
+            wake_setting("whisper", "tiny.en", wa + 3, 40);
+            scat(wa, " -o /home/.heard.txt /home/.heard.wav");
+            if (write_file("/home/.heard.wav", wav, len) && run_piped("whisper", wa, 0, 0, junk, sizeof junk)) {
+                UINTN tl;
+                char *t = read_file("/home/.heard.txt", &tl);
+                if (t) {                                     // "[00:00:00.000 --> 00:00:02.000]  words"
+                    int o = 0;
+                    for (UINTN i = 0; i < tl && o < max - 1; i++) {
+                        if (t[i] == '[') { while (i < tl && t[i] != ']') i++; continue; }
+                        if (t[i] == '\n') t[i] = ' ';
+                        if (t[i] != ' ' || (o && out[o - 1] != ' ')) out[o++] = t[i];
+                    }
+                    while (o && out[o - 1] == ' ') o--;
+                    out[o] = 0;
+                    free(t);
+                }
+            }
+            free(wav);
+        }
+    }
+    free(s);
+    return out[0] != 0;
+}
+// Is this to start with TryonOS? /home/.startup says on, off or auto; dflt: 0 off, 1 on, 2 auto.
+// auto: when hey paddy is listening (wake on).
+static int startup(const char *key, int dflt) {
+    char v[16];
+    int s = dflt;
+    if (conf_get("/home/.startup", key, v, sizeof v)) s = seq(v, "on") ? 1 : seq(v, "off") ? 0 : 2;
+    if (s < 2) return s;
+    UINTN wl;
+    char *f = read_file("/home/.wake", &wl);
+    int on = f && wl >= 2 && (memeq(f, "on", 2) || (wl >= 4 && memeq(f, "show", 4)));
+    free(f);
+    return on;
+}
+// Where "hey paddy" ends in t (as whisper might spell it, in its first few words), or -1
+static int after_wake(const char *t) {
+    static const char *hey[] = { "hey", "hay", "hi", "a", "eh", "ey", "he", "okay", "ok", 0 };
+    static const char *paddy[] = { "paddy", "patty", "paddie", "paddi", "patti", "pattie", "pady", "paddys",
+                                   "paddies", "peddy", "pandy", "buddy", "baddie", "padi", "pati", 0 };
+    char prev[16] = "";
+    int words = 0;
+    for (int i = 0; t[i] && words < 6;) {
+        while (t[i] && !((t[i] | 32) >= 'a' && (t[i] | 32) <= 'z')) i++;
+        char w[16]; int k = 0;
+        while (((t[i] | 32) >= 'a' && (t[i] | 32) <= 'z') || t[i] == '\'') { if (k < 15 && t[i] != '\'') w[k++] = (char)(t[i] | 32); i++; }
+        w[k] = 0;
+        if (!k) break;
+        words++;
+        int is_p = 0, was_h = 0;
+        for (int j = 0; paddy[j]; j++) if (seq(w, paddy[j])) is_p = 1;
+        for (int j = 0; hey[j]; j++) if (seq(prev, hey[j])) was_h = 1;
+        if (is_p && (was_h || words == 1)) {
+            while (t[i] == ',' || t[i] == '.' || t[i] == '!' || t[i] == '?' || t[i] == ' ' || t[i] == '-') i++;
+            return i;
+        }
+        scpy(prev, w);
+    }
+    return -1;
+}
+// A setting from /home/.wake: "ai gpuchat 0.6b", "reply say" (lines after the first, on/off/show)
+// (/home/.wake is read again after every command: wake may have changed it)
+static char wake_file[512];
+static int wake_len = -1;
+static void wake_setting(const char *key, const char *dflt, char *out, int max) {
+    if (wake_len < 0) {
+        UINTN n;
+        char *t = read_file("/home/.wake", &n);
+        wake_len = t ? (int)(n < sizeof wake_file ? n : sizeof wake_file) : 0;
+        if (t) { memcpy(wake_file, t, (UINTN)wake_len); free(t); }
+    }
+    UINTN len = (UINTN)wake_len;
+    const char *f = wake_file;
+    scpy(out, dflt);
+    int kl = slen(key);
+    for (UINTN i = 0; f && i < len;) {
+        UINTN e = i;
+        while (e < len && f[e] != '\n' && f[e] != '\r') e++;
+        if (e - i > (UINTN)kl && memeq(f + i, key, (UINTN)kl) && f[i + kl] == ' ') {
+            int o = 0;
+            for (UINTN j = i + kl + 1; j < e && o < max - 1; j++) out[o++] = f[j];
+            out[o] = 0;
+        }
+        i = e + 1;
+    }
+}
+// What was said after "hey paddy", to the AI (gpuchat 4b unless wake ai says otherwise); its
+// reply is shown, and spoken unless wake reply print. The model is kept loaded by gpuchatd (or
+// chatd): if it's ready, it answers at once; if not, gpuchat (or chat) runs and loads it first.
+// What answers (wake ai): "gpuchat 4b" unless it says otherwise; a model left out is gpuchat's 4b
+// or chat's 0.6b
+static void wake_ai(char *prog, char *model) {
+    char ai[80];
+    wake_setting("ai", "gpuchat 4b", ai, sizeof ai);
+    int i = 0;
+    while (ai[i] && ai[i] != ' ' && i < 39) { prog[i] = ai[i]; i++; }
+    prog[i] = 0;
+    while (ai[i] == ' ') i++;
+    scpy(model, ai[i] ? ai + i : seq(prog, "gpuchat") ? "4b" : "0.6b");
+}
+// Its model kept loaded: by gpuchatd (gpuchat) or chatd (chat), if that's running with this model
+static CHAT_SERVICE *kept_chat(void) {
+    char prog[40], model[64];
+    wake_ai(prog, model);
+    CHAT_SERVICE *cs = seq(prog, "gpuchat") ? config_table(&GPUCHAT_SERVICE_ID) : seq(prog, "chat") ? config_table(&CHAT_SERVICE_ID) : 0;
+    return cs && cs->magic == CHAT_SERVICE_MAGIC && seq(cs->model(), model) ? cs : 0;
+}
+static void ask_ai(MIC_SERVICE *m, const char *said) {
+    char how[16], prog[40], model[64], a[1200];
+    wake_setting("reply", "say", how, sizeof how);
+    if (seq(how, "off")) return;
+    wake_ai(prog, model);
+    CHAT_SERVICE *cs = kept_chat();
+    if (cs && cs->state(0) > 0) {                            // (state 2: ask puts it on the GPU first)
+        static char reply[4096];
+        cs->ask(said, reply, sizeof reply, seq(how, "say"));     // shown, and spoken, as it's written
+        m->wake(0); m->wake(1);                              // forget what the mics heard meanwhile (the reply, too)
+        return;
+    }
+    scpy(a, model);
+    scat(a, " -paddy");                                      // chat's voice-assistant instructions
+    if (seq(how, "say")) scat(a, " -say");
+    scat(a, " -p ");
+    int l = slen(a);
+    for (int j = 0; said[j] && l < (int)sizeof a - 1; j++) a[l++] = said[j];
+    a[l] = 0;
+    if (!run_program(prog, a, 0, 0)) { con_attr(0x08); print("(couldn't run %s: wake ai sets what answers)\n", prog); con_attr(0x07); }
+    m->wake(0); m->wake(1);                                  // forget what the mics heard meanwhile (the reply, too)
+}
+static int hey_paddy(MIC_SERVICE *m, u64 from, u64 to) {   // 1 if it showed anything
+    static char t[1024];
+    if (!words_in(m, from, to, t, sizeof t)) return 0;
+    UINTN wl;
+    char *mode = read_file("/home/.wake", &wl);
+    int show_all = mode && wl >= 4 && memeq(mode, "show", 4);
+    free(mode);
+    int at = after_wake(t);
+    if (show_all) { putch('\n'); con_attr(0x08); print("(heard: %s)\n", t); con_attr(0x07); }
+    if (at < 0) return show_all;
+    if (!show_all) putch('\n');
+    const char *said = t + at;
+    if (!*said) {                                            // "hey paddy" ... then the rest
+        con_attr(0x0b); print("hey paddy: "); con_attr(0x08); print("listening ...\n"); con_attr(0x07);
+        u64 t0 = time_us();
+        int got = 0;
+        while (!got && time_us() - t0 < 8000000) {
+            if (pollkey() >= 0) break;
+            if (m->heard(&from, &to)) got = words_in(m, from, to, t, sizeof t);
+            else BS->Stall(10000);
+        }
+        if (!got) { con_attr(0x08); print("(nothing more heard)\n"); con_attr(0x07); return 1; }
+        said = t;
+    }
+    con_attr(0x0b); print("hey paddy: "); con_attr(0x0f); print("%s\n", said); con_attr(0x07);
+    ask_ai(m, said);
+    return 1;
+}
+// The next key; meanwhile, with wake on, whatever "hey paddy" was said to
+static int shell_key(const char *b, int n) {
+    static u64 last_key;
+    for (;;) {
+        MIC_SERVICE *m = mic_listening();
+        if (!m) return getkey();
+        int c = pollkey();
+        if (c >= 0) { last_key = time_us(); return c; }
+        CHAT_SERVICE *cs = kept_chat();
+        if (!n && time_us() - last_key > 2000000 && cs && cs->state(0) == 2) {
+            // the model read: on the GPU with it, quietly, while nobody's typing (a few seconds)
+            int col = con_col();
+            cs->prepare();
+            if (con_col() != col) { prompt(); show(b, n); }  // it said something (it didn't start)
+            continue;
+        }
+        u64 from, to;
+        if (m->heard(&from, &to)) {
+            if (hey_paddy(m, from, to)) { prompt(); show(b, n); }   // something was shown: the prompt again
+        } else BS->Stall(10000);
+    }
+}
+
 // The shell's line editor: Up/Down go through earlier commands, Tab completes.
 static int shell_readline(char *b, int max) {
     int n = 0, h = nhist, last_tab = 0;
     static char draft[300];               // what you were typing before pressing Up
     for (;;) {
-        int c = getkey();
+        int c = shell_key(b, n);
         int tab = c == '\t';
         if (c == '\r' || c == '\n') {
             putch('\n');
@@ -348,6 +556,7 @@ static int run_one(char *cmd, char *arg, const char *in, UINTN in_len, char *out
 // may hold | and >.
 enum { PIPE_MAX = 4 << 20, STAGES = 8 };
 static void run_line(char *line) {
+    wake_len = -1;                          // (wake may change /home/.wake)
     char *stage[STAGES], *to = 0;
     int n = 1, append = 0, quoted = 0;
     stage[0] = line;
@@ -445,7 +654,29 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
           "With llm.asm by Alexey Fateev (MIT), TinyCC by Fabrice Bellard (LGPL),\n"
           "Whisper by OpenAI and whisper.cpp by Georgi Gerganov (MIT): help credits\n");
     con_attr(0x07);
-    run_program("voiced", "-boot", 0, 0);   // the say voice, loaded in the background (src/bin/system/voiced.c)
+    // What starts with TryonOS: /home/.startup (config's Startup), each "on", "off" or "auto"
+    // (auto, the default: when hey paddy is on; turbo: off). So with hey paddy off (its default)
+    // nothing starts. Each of these returns at once and loads in the background.
+    {
+        static char junk[2048];
+        if (startup("turbo", 0)) run_piped("turbo", "", 0, 0, junk, sizeof junk);   // the CPU at full speed
+#ifdef HDA
+        if (startup("mics", 2)) run_program("micd", "-boot", 0, 0);   // the built-in mics (src/bin/system/micd.c)
+        char prog[40], model[64], a[100];
+        if (startup("whisper", 2)) {                // whisper, for hey paddy (src/bin/system/whisperd.c)
+            wake_setting("whisper", "tiny.en", model, sizeof model);
+            scpy(a, "-boot -m "); scat(a, model);
+            run_program("whisperd", a, 0, 0);
+        }
+        if (startup("ai", 2)) {                     // the AI's model, kept ready
+            wake_ai(prog, model);
+            scpy(a, "-boot -m "); scat(a, model);
+            if (seq(prog, "gpuchat")) run_program("gpuchatd", a, 0, 0);   // (src/bin/system/gpuchatd.c)
+            else if (seq(prog, "chat")) run_program("chatd", a, 0, 0);    // (src/bin/system/chatd.c)
+        }
+#endif
+        if (startup("voice", 2)) run_program("voiced", "-boot", 0, 0);   // the say voice (src/bin/system/voiced.c)
+    }
     print("Type 'help' to see what you can do.\n\n");
     char line[300];
     for (;;) {

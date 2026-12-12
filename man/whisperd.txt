@@ -1,0 +1,13 @@
+WHISPERD - keep whisper loaded for hey paddy
+
+  whisperd             how it's doing (loading, loaded, or didn't load)
+  whisperd -m base.en  load another model instead (only when it starts)
+
+With wake on, TryonOS starts whisperd at boot, and wake on starts it. It
+loads a whisper model (tiny.en: small and quick) in the background, a slice
+at a time, while the shell keeps working. Then the shell's hey paddy
+listening turns speech into words on every core, without loading anything.
+
+It needs /models/ggml-tiny.en.bin (make fetch on the Mac).
+
+See also: wake, chatd, micd, whisper

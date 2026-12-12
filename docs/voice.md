@@ -12,7 +12,7 @@ under QEMU. GPU acceleration of the speech model is not implemented.
 From this worktree:
 
 ```sh
-make fetch-voice
+make fetch            # yes to "Say voice" (or make fetch-voice for just the voice)
 make HDA=1
 make usb HDA=1 USB=/Volumes/YOUR_STICK
 ```
@@ -51,8 +51,9 @@ Esc/Ctrl+C cancels during FlowLM frame generation or audio playback; model loadi
 and Mimi decoding are not yet interruptible. Synthesis uses bounded text chunks,
 then plays 24 kHz mono audio through the 48 kHz stereo HD Audio service.
 
-Voice input is intentionally deferred to the separate microphone/transcriber work.
-The integration task is in the ignored `TODO.md`.
+Voice input is the ThinkPad build's built-in microphones (`rec`, `micd`) and hey paddy
+(`wake`, `help wake`), which writes down what you say with `whisper` and speaks the answer
+through the voice service here, a sentence at a time.
 
 ## Voices and attribution
 

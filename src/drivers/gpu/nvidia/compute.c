@@ -64,6 +64,7 @@ typedef struct {
     u64 vram_start, vram_va_start;              // the same, just after stage 3's own
     u32 nsys;                                   // our memory programs had (nv_sys_alloc), to reuse
     struct { u64 addr, size; u32 used; } sys[SYS_BLOCKS];
+    u32 starts;                                 // programs that have set the GPU up (each hands back video memory)
 } GPU_STATE;
 static GPU_STATE *gs;
 static EFI_GUID GPU_STATE_ID = { 0x3d6f1e27, 0x8a4c, 0x4b19, { 0xa2, 0x5e, 0x6c, 0x91, 0x0f, 0x47, 0xd8, 0x3b } };
@@ -270,6 +271,10 @@ u64 nv_vram_alloc(u64 size) {
     return va;
 }
 u64 nv_vram_free(void) { return vram_limit - vram_next; }
+u32 nv_starts(void) {                           // changes whenever a program takes the GPU over
+    GPU_STATE *s = config_table(&GPU_STATE_ID);
+    return s && s->magic == GPU_STATE_MAGIC ? s->starts : 0;
+}
 
 // Our memory, zeroed, at the same address for the CPU and the GPU, so programs can use one
 // pointer for both (as llm.asm's code does). 0 if that can't be done.
@@ -554,6 +559,7 @@ int nv_channel(NV *gpu, MSGQ *queue) {
     gs->vram_start = vram_next; gs->vram_va_start = vram_va;
     gs->bar0 = nv->bar0; gs->boot0 = rd(nv, 0);
     gs->magic = GPU_STATE_MAGIC;
+    gs->starts = 1;
     if (ERR(BS->InstallConfigurationTable(&GPU_STATE_ID, gs))) nv_say("(couldn't leave a note for next time: power off between runs)");
     return 1;
 }
@@ -575,6 +581,7 @@ int nv_resume(NV *gpu) {
         if (t) t[(va >> 21 & 255) * 2] = 0;
     }
     vram_next = gs->vram_start; vram_va = gs->vram_va_start;
+    gs->starts++;
     tlb_invalidate();
     for (u32 i = 0; i < gs->nsys; i++) gs->sys[i].used = 0;    // and our memory, to reuse
     nv_val("video memory free (bytes)", nv_vram_free());
