@@ -3,12 +3,15 @@ REC - record from the built-in microphones
   rec                  5 seconds into /home/rec.wav
   rec 10               10 seconds
   rec 10 talk.wav      into talk.wav
+  rec -mp3             an .mp3 instead: /home/rec.mp3 (a tenth the size)
+  rec 10 talk.mp3      a name ending in .mp3 does that too
   rec -raw             also save the microphones' own 48 kHz stereo, as
-                       rec-48k.wav (only when micd isn't running)
+                       rec-48k.wav, or rec-48k.mp3 (only when micd isn't running)
   rec -v               show every step of starting the microphones
 
 Records from the laptop's built-in digital microphones into a .wav file:
-16 kHz mono, ready for whisper (whisper rec.wav). A level meter shows how
+16 kHz mono, ready for whisper (whisper rec.wav). An .mp3 is 64 kbps, and
+whisper and listen take it just the same. A level meter shows how
 loud it hears you while it records.
 
 The built-in microphones on newer Intel laptops go through Intel's audio

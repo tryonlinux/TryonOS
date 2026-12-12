@@ -92,7 +92,8 @@ SHA-256 hashes. You can skip models (chat, whisper, and the say voice), Bible te
 BASIC games, and NVIDIA and Intel firmware.
 The classic BASIC games (Super Star Trek, Hammurabi, Lunar and others) are there too.
 Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
-with TinyCC; awk needs `bison`, which macOS has). The default PC build does not need NVIDIA or
+with TinyCC; awk needs `bison`, which macOS has). Choose minimp3 and shine for `.mp3` in
+`listen`, `whisper` and `rec`. The default PC build does not need NVIDIA or
 llm.asm's GPU kernels.
 
 Useful host commands:
@@ -178,11 +179,11 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`basic`](man/basic.txt) | Interactive BASIC with GW-BASIC/BASICA and Commodore 64 BASIC V2 compatibility features: graphics (`SCREEN`, `LINE`, `CIRCLE`, `PAINT`, `DRAW`), files, `PRINT USING`, `ON ERROR`, and `-slow` for C64 speed. Loads text, C64 PRG, and tokenized GW-BASIC files. |
 | [`chat`](man/chat.txt) | CPU inference for supported Qwen2/Qwen3 GGUF models, with local file and programming tools; `-say` speaks replies as they're written, `-paddy` answers as the hey paddy assistant. Requires model files. |
 | [`gpuchat`](man/gpuchat.txt) | Experimental NVIDIA GPU inference using llm.asm kernels; Qwen3-4B unless you name another (`gpuchat 8b`). Optional hardware build and downloads. |
-| [`whisper`](man/whisper.txt) | Speech to text from a `.wav` file with OpenAI's Whisper models: beam search, translation to English, and `-gpu` on the NVIDIA build. Requires model files. |
+| [`whisper`](man/whisper.txt) | Speech to text from a `.wav` or `.mp3` file with OpenAI's Whisper models: beam search, translation to English, and `-gpu` on the NVIDIA build. Requires model files. |
 | [`say`](man/say.txt) | Speak text offline with Kyutai's Pocket TTS and eight voices; `-default` sets the voice for `say`, `chat`, and `gpuchat`. Requires the voice from `make fetch`. |
-| [`rec`](man/rec.txt) | Record from the built-in digital microphones (through Intel's audio DSP) into a 16 kHz `.wav` for `whisper`, raised to a normal speaking level. ThinkPad build. |
+| [`rec`](man/rec.txt) | Record from the built-in digital microphones (through Intel's audio DSP) into a 16 kHz `.wav` (or `.mp3`, with `-mp3`) for `whisper`, raised to a normal speaking level. ThinkPad build. |
 | [`wake`](man/wake.txt) | Listen for "hey paddy" at the shell prompt; what follows is written down by whisper, answered by gpuchat (Qwen3-4B, kept ready on the GPU) and spoken as it's written. Off by default. ThinkPad build. |
-| [`listen`](man/listen.txt) | Play a `.wav` file, with pause, skipping, and volume. |
+| [`listen`](man/listen.txt) | Play a `.wav` or `.mp3` file, with pause, skipping, and volume. |
 | [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, and “on this day.” |
 | [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
 | [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |
@@ -319,6 +320,7 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`third_party/llm.asm/`](third_party/llm.asm/) | Documentation/license for the GPU assembly fetched from upstream. |
 | [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
 | [`src/exfat.c`](src/exfat.c) | exFAT, read and write, for sticks with no 4 GB file limit (plain C that also builds on the Mac). |
+| [`src/mp3/`](src/mp3/) | `.mp3` for `listen`, `whisper` and `rec`: minimp3 decodes, shine encodes (both from `make fetch`). |
 | [`src/gbc/`](src/gbc/) | The Game Boy: CPU, memory and cartridges, picture, and sound, in plain C that also builds on the Mac. |
 | [`man/`](man/) | The manuals shown by `help`. |
 | [`examples/`](examples/) | C and BASIC programs to try and modify. |
@@ -399,6 +401,11 @@ currently tailored to macOS; other host platforms need build-workflow changes.
   unchanged by TinyCC with `src/lua/config.h`.
 - **The One True AWK:** Aho, Weinberger and Kernighan, [Lucent's licence](third_party/awk/LICENSE),
   from FreeBSD's copy. Downloaded separately; built unchanged by TinyCC.
+- **minimp3:** lieff and contributors, [CC0](third_party/minimp3/LICENSE) (public domain).
+  Downloaded separately; decodes `.mp3` for `listen` and `whisper`, built unchanged via `src/mp3/`.
+- **shine:** Gabriel Bouvigne, Pete Everett, Romain Beauxis and contributors,
+  [LGPL 2](third_party/shine/COPYING). Downloaded separately; encodes `.mp3` for `rec`, built
+  unchanged (less its AVX2 file) via `src/mp3/`.
 - **Sound Open Firmware:** Intel Corporation, BSD 3-clause. Intel's signed build runs on the
   audio DSP for the built-in microphones; downloaded separately by `make fetch` (its licence
   is copied to `/sof/LICENCE.txt`). The steps that load it follow Zephyr's `cavstool.py`

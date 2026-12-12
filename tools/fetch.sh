@@ -9,6 +9,8 @@
 #   awk                  third_party/awk/      the One True AWK (Aho, Weinberger, Kernighan; Lucent's
 #                                          permissive licence), from FreeBSD's copy
 #   llm.asm              third_party/llm.asm/      gpuchat's GPU code (MIT), github.com/alesha-pro/llm.asm
+#   minimp3              third_party/minimp3/  the mp3 decoder (CC0), github.com/lieff/minimp3
+#   shine                third_party/shine/    the mp3 encoder (LGPL 2), github.com/toots/shine
 #   Bibles               bible/            KJV, ASV, Douay-Rheims (public domain), from
 #                                          github.com/scrollmapper/bible_databases, converted
 #                                          by tools/bible_convert.py
@@ -45,6 +47,10 @@ NV_VERSION=610.43.02
 NV_URL=https://download.nvidia.com/XFree86/Linux-x86_64/$NV_VERSION/NVIDIA-Linux-x86_64-$NV_VERSION-no-compat32.run
 NV_OPEN_URL=https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/$NV_VERSION
 HF=https://huggingface.co
+MINIMP3_COMMIT=d48cd4c46b56e03a5a06449506f0ef05abd98b19
+MINIMP3_URL=https://raw.githubusercontent.com/lieff/minimp3/$MINIMP3_COMMIT
+SHINE_COMMIT=85b0578207e21fc2c35ee4b7128573d3eec98ada
+SHINE_URL=https://codeload.github.com/toots/shine/tar.gz/$SHINE_COMMIT
 SST_COMMIT=31c856d86720e85473ce502d006ad5feee6e180b
 SST_URL=https://raw.githubusercontent.com/coding-horror/basic-computer-games/$SST_COMMIT/84_Super_Star_Trek/superstartrek.bas
 
@@ -124,6 +130,25 @@ if step "llm.asm" third_party/llm.asm/ "about 1 MB" "gpuchat's GPU code (MIT), c
             mkdir -p "third_party/llm.asm/$(dirname "$f")"; cp "$src/$f" "third_party/llm.asm/$f"
         done
         verify third_party/llm.asm/
+    else echo "  download failed"; fi
+fi
+
+# ---------------------------------------------------------------- mp3
+if step "minimp3" third_party/minimp3/ "about 100 KB" "the mp3 decoder for listen and whisper (CC0: public domain)," \
+        "commit ${MINIMP3_COMMIT:0:12} of github.com/lieff/minimp3"; then
+    mkdir -p third_party/minimp3
+    for f in minimp3.h LICENSE; do get "$MINIMP3_URL/$f" "third_party/minimp3/$f" || echo "  download failed: $f"; done
+    verify third_party/minimp3/
+fi
+if step "shine 4.0.0" third_party/shine/ "about 1 MB" "the mp3 encoder for rec -mp3 (LGPL 2)," \
+        "github.com/toots/shine, commit ${SHINE_COMMIT:0:12}"; then
+    mkdir -p "$TMP/shine"
+    if get "$SHINE_URL" "$TMP/shine.tar.gz" && tar -xzf "$TMP/shine.tar.gz" -C "$TMP/shine"; then
+        src=$(echo "$TMP"/shine/*)
+        grep "  third_party/shine/" "$SUMS" | sed 's|^[0-9a-f]*  third_party/shine/||' | while read -r f; do
+            mkdir -p "third_party/shine/$(dirname "$f")"; cp "$src/$f" "third_party/shine/$f"
+        done
+        verify third_party/shine/
     else echo "  download failed"; fi
 fi
 

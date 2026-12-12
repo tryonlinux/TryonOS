@@ -4,7 +4,7 @@
 // MIT, Copyright (c) 2022 OpenAI) and to Georgi Gerganov and the ggml authors (whisper.cpp,
 // MIT, Copyright (c) 2023-2026 The ggml authors), whose file format and output it matches.
 //
-//   whisper talk.wav                 the text appears as it's heard, and goes into talk.txt
+//   whisper talk.wav                 the text appears as it's heard, and goes into talk.txt (or talk.mp3)
 //   whisper -m large-v3 talk.wav     which model: tiny.en base.en small.en medium.en large-v3
 //                                    (bigger: better and slower; .en: English only)
 //   whisper -l es talk.wav           the language (large-v3 finds it itself), -translate: into English
@@ -22,10 +22,13 @@
 //      encoder's lists (cross attention). It also writes time stamps (<|4.20|>), which say where
 //      each sentence starts and ends; the next window starts where the last whole sentence ended.
 #include "../../lib.h"
+#ifdef MP3
+#include "../../mp3/mp3.h"
+#endif
 
 #ifndef WHISPER_DAEMON                     // (whisperd builds this file too: src/bin/system/whisperd.c)
-ABOUT("[-m model] [-l lang] [-translate] [-o out.txt] [-gpu] [-list] file.wav",
-      "turn speech in a .wav file into text, shown as it goes and saved (Whisper models)")
+ABOUT("[-m model] [-l lang] [-translate] [-o out.txt] [-gpu] [-list] file.wav|file.mp3",
+      "turn speech in a .wav or .mp3 file into text, shown as it goes and saved (Whisper models)")
 #endif
 
 typedef signed char i8;
@@ -993,6 +996,32 @@ static int search(double temp, int np, int seek, int *got, int *ngot, double *su
 static float *samples;
 static u64 nsamples;
 static double wav_seconds;
+static const char *to_16k(float *mono, u64 frames, u32 rate);
+#ifdef MP3
+static void decoding(u64 done, u64 len) { print("\rdecoding the mp3... %d%%", (int)(done * 100 / len)); }
+static const char *read_mp3(u8 *w, u64 size) {
+    if (!mp3_is(w, size)) return "that isn't a .wav or .mp3 file";
+    int ch, rate;
+    u64 n = mp3_scan(w, size, &ch, &rate);
+    if (!n) return "the .mp3 file is damaged (no sound in it)";
+    short *pcm = alloc_big(n * ch * 2 + 16);
+    float *mono = alloc_big(n * 4 + 4);
+    if (!pcm || !mono) return "not enough memory to decode it";
+    n = mp3_decode(w, size, pcm, n, decoding);
+    print("\r                         \r");
+    free_big(w);
+    for (u64 i = 0; i < n; i++)
+        mono[i] = ch == 1 ? pcm[i] / 32768.0f : (pcm[i * 2] + pcm[i * 2 + 1]) / 65536.0f;
+    free_big(pcm);
+    return to_16k(mono, n, (u32)rate);
+}
+#else
+static const char *read_mp3(u8 *w, u64 size) {
+    (void)size;
+    return w[0] == 'I' || w[0] == 0xff ? "mp3 isn't built in (make fetch gets minimp3 and shine, then make)"
+        : "that isn't a .wav file (convert it on a Mac: afconvert -f WAVE -d LEI16@16000 -c 1 in.m4a out.wav)";
+}
+#endif
 static const char *read_wav(const char *name) {
     char path[400];
     full_path(name, path);
@@ -1001,8 +1030,7 @@ static const char *read_wav(const char *name) {
     u8 *w = alloc_big((u64)size + 16);
     if (!w) return "not enough memory to read it";
     if (!read_abs(path, w, (u64)size, 0)) return "couldn't read it";
-    if (size < 12 || !memeq(w, "RIFF", 4) || !memeq(w + 8, "WAVE", 4))
-        return "that isn't a .wav file (convert it on a Mac: afconvert -f WAVE -d LEI16@16000 -c 1 in.mp3 out.wav)";
+    if (size < 12 || !memeq(w, "RIFF", 4) || !memeq(w + 8, "WAVE", 4)) return read_mp3(w, (u64)size);
     int fmt = 0, ch = 0, bits = 0;
     u32 rate = 0;
     u8 *data = 0;
@@ -1042,6 +1070,9 @@ static const char *read_wav(const char *name) {
         mono[i] = s / ch;
     }
     free_big(w);
+    return to_16k(mono, frames, rate);
+}
+static const char *to_16k(float *mono, u64 frames, u32 rate) {    // into samples, at 16 kHz
     wav_seconds = (double)frames / rate;
     if (rate == RATE) { samples = mono; nsamples = frames; return 0; }
     // Another rate: resample to 16 kHz with a windowed-sinc filter (which also removes the
@@ -1407,7 +1438,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         else if (slen(w[i]) < 190) scpy(wav, w[i]);
     }
     if (!wav[0]) {
-        print("usage: whisper [-m model] [-l lang] [-translate] [-o out.txt] [-gpu] file.wav\n");
+        print("usage: whisper [-m model] [-l lang] [-translate] [-o out.txt] [-gpu] file.wav (or .mp3)\n");
         print("models (whisper -list): tiny.en base.en small.en medium.en large-v3\n");
         return 1;
     }

@@ -154,6 +154,27 @@ build/bin/system/whisperd.efi: src/bin/system/whisperd.c src/bin/apps/whisper.c 
 	@mkdir -p build/bin/system
 	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -o $@ $< src/lib.c src/keys.c src/math.c src/gfx.c
 build/bin/system/dsp.efi: $(SOF_SRC) src/drivers/sound/sof/sof.h
+# mp3 (src/mp3): minimp3 decodes, shine encodes, if make fetch has them. They're built with
+# src/mp3/libc's few headers; shine's AVX2 file isn't (see mp3.c). Programs that use mp3 get
+# -DMP3; without it they say mp3 isn't built in.
+MP3_LIBS := $(and $(wildcard third_party/minimp3/minimp3.h),$(wildcard third_party/shine/src/lib/shine.h))
+SHINE_SRC := $(filter-out %/kernels_x86.c,$(wildcard third_party/shine/src/lib/*.c))
+MP3_OBJ := build/mp3/mp3.o $(patsubst third_party/shine/src/lib/%.c,build/mp3/shine-%.o,$(SHINE_SRC))
+MP3_CFLAGS := $(filter-out -Wall -Wextra,$(CFLAGS)) -w -DSHINE_NO_ENVIRONMENT -Isrc/mp3/libc \
+              -Ithird_party/minimp3 -Ithird_party/shine/src/lib
+build/mp3/mp3.o: src/mp3/mp3.c src/mp3/mp3.h third_party/minimp3/minimp3.h
+	@mkdir -p build/mp3
+	$(CC) $(MP3_CFLAGS) -c -o $@ $<
+build/mp3/shine-%.o: third_party/shine/src/lib/%.c
+	@mkdir -p build/mp3
+	$(CC) $(MP3_CFLAGS) -c -o $@ $<
+ifneq ($(MP3_LIBS),)
+MP3_PROGS := apps/listen apps/whisper apps/rec
+$(foreach p,$(MP3_PROGS),$(eval EXTRA_$(p) += $(MP3_OBJ)))
+$(foreach p,$(MP3_PROGS),$(eval CFLAGS_$(p) += -DMP3))
+$(foreach p,$(MP3_PROGS),$(eval build/bin/$(p).efi: $(MP3_OBJ) src/mp3/mp3.h))
+endif
+
 # gbc: the Game Boy (src/gbc), and its test ROMs run on the Mac (make gbc-test)
 GBC_SRC := src/gbc/gb.c src/gbc/cpu.c src/gbc/ppu.c src/gbc/apu.c
 EXTRA_games/gbc := $(GBC_SRC)

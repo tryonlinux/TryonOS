@@ -1,6 +1,7 @@
 WHISPER - speech to text
 
   whisper talk.wav                  the words appear as they're heard, saved in talk.txt
+  whisper talk.mp3                  an .mp3 too
   whisper -m large-v3 talk.wav      choose the model
   whisper -o notes.txt talk.wav     save somewhere else
   whisper -l es talk.wav            the language (large-v3 works it out itself)
@@ -20,9 +21,9 @@ Models (bigger: better, and slower), in /models as ggml-NAME.bin:
   large-v3   2.9 GB    the best, every language, slow on a CPU
 The .en ones know only English (and are better at it than their size says).
 
-The .wav can be any kind (16-bit is usual); whisper makes it 16 kHz mono
-itself. An .mp3 has to be turned into a .wav first, on a Mac:
-  afconvert -f WAVE -d LEI16@16000 -c 1 talk.mp3 talk.wav
+The .wav can be any kind (16-bit is usual), and so can an .mp3; whisper
+makes it 16 kHz mono itself. Other kinds (.m4a ...) can be made a .wav on
+a Mac: afconvert -f WAVE -d LEI16@16000 -c 1 talk.m4a talk.wav
 
 Accurate or quick:
   whisper talk.wav                  beam search (the default): keeps the 5 likeliest

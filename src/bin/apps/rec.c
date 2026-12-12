@@ -2,7 +2,9 @@
 // src/drivers/sound/sof) into a .wav file: 16 kHz mono, what whisper wants.
 //   rec                  5 seconds into /home/rec.wav
 //   rec 10 talk.wav      10 seconds into talk.wav
-//   -raw                 also the DSP's own 48 kHz stereo, as <name>-48k.wav
+//   rec -mp3             an .mp3 instead (/home/rec.mp3, 64 kbps: a tenth the size); a name
+//                        ending in .mp3 does that too: rec 10 talk.mp3
+//   -raw                 also the DSP's own 48 kHz stereo, as <name>-48k.wav (or .mp3)
 //   -v                   show every step (they always go to /home/rec-log.txt)
 // The DSP gives 48 kHz stereo 32-bit samples; rec mixes them to mono, takes out the mics' DC
 // offset (a gentle high-pass), averages every 3 samples to 16 kHz, and raises the level so the
@@ -10,8 +12,11 @@
 // are quiet without the DSP's own gain stage.
 #include "../../lib.h"
 #include "../../drivers/sound/sof/sof.h"
+#ifdef MP3
+#include "../../mp3/mp3.h"
+#endif
 
-ABOUT("[seconds] [file.wav] [-raw] [-v]", "record from the built-in microphones (16 kHz mono .wav)")
+ABOUT("[seconds] [file.wav|file.mp3] [-mp3] [-raw] [-v]", "record from the built-in microphones (16 kHz mono .wav or .mp3)")
 
 static char logbuf[32768];
 static UINTN loglen;
@@ -61,6 +66,24 @@ static int save_wav(const char *name, const i16 *s, u32 frames, u32 rate, int ch
     free(buf);
     return ok;
 }
+// .wav or .mp3, by the name's ending
+static int save(const char *name, const i16 *s, u32 frames, u32 rate, int channels) {
+    int L = slen(name);
+    if (L < 4 || !sieq(name + L - 4, ".mp3")) return save_wav(name, s, frames, rate, channels);
+#ifdef MP3
+    int kbps = mp3_kbps(channels, (int)rate);
+    u64 room = mp3_room(frames, (int)rate, kbps), n;
+    u8 *buf = malloc(room);
+    if (!buf) return 0;
+    n = mp3_encode(s, frames, channels, (int)rate, kbps, buf, room);
+    int ok = n && write_file(name, buf, n);
+    free(buf);
+    return ok;
+#else
+    print("rec: mp3 isn't built in (make fetch gets minimp3 and shine, then make)\n");
+    return 0;
+#endif
+}
 static int db(double peak) {                     // dB below full scale, for peak (0..1)
     if (peak < 0.00001) return -100;
     return (int)(20 * m_log(peak) / m_log(10) - 0.5);
@@ -69,16 +92,37 @@ static int db(double peak) {                     // dB below full scale, for pea
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     char *w[8], name[200] = "/home/rec.wav";
-    int n = split(args, w, 8), secs = 5, raw = 0;
+    int n = split(args, w, 8), secs = 5, raw = 0, mp3 = 0;
     for (int i = 0; i < n; i++) {
         if (seq(w[i], "-raw")) raw = 1;
+        else if (seq(w[i], "-mp3")) mp3 = 1;
         else if (seq(w[i], "-v")) verbose = 1;
         else if (w[i][0] >= '0' && w[i][0] <= '9') { secs = 0; for (char *c = w[i]; *c >= '0' && *c <= '9'; c++) secs = secs * 10 + *c - '0'; }
         else if (slen(w[i]) < 180) scpy(name, w[i]);
         else { print("rec: name too long\n"); return 1; }
     }
     if (secs < 1 || secs > 600) { print("rec: 1 to 600 seconds\n"); return 1; }
+    int L = slen(name);
+    const char *kind = L >= 4 && sieq(name + L - 4, ".mp3") ? "mp3" : "wav";
+    if (mp3 && kind[0] == 'w') {                 // -mp3: rec.wav -> rec.mp3 (other names get .mp3 added)
+        if (L >= 4 && sieq(name + L - 4, ".wav")) name[L - 4] = 0;
+        scat(name, ".mp3");
+        kind = "mp3";
+    }
     sof_log = logf;
+#ifdef REC_TEST
+    // make -B build/bin/apps/rec.efi TEST=-DREC_TEST: /home/in.wav (16-bit) saved as name
+    {
+        UINTN len;
+        u8 *f = (u8 *)read_file("/home/in.wav", &len);
+        if (!f || len < 44) { print("rec test: no /home/in.wav\n"); return 1; }
+        u16 c; u32 r; memcpy(&c, f + 22, 2); memcpy(&r, f + 24, 4);
+        u64 t0 = time_us();
+        int okk = save(name, (const i16 *)(f + 44), (u32)((len - 44) / 2 / c), r, c);
+        print("rec test: %d ch, %d Hz -> %s: %s (%d ms)\n", c, (int)r, name, okk ? "ok" : "FAILED", (int)((time_us() - t0) / 1000));
+        return 0;
+    }
+#endif
 
     u32 frames = (u32)secs * 48000, out16 = (u32)secs * 16000;
     i16 *mono = malloc((UINTN)out16 * 2), *st48 = raw ? malloc((UINTN)frames * 4) : 0;
@@ -207,15 +251,15 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
             mono[i] = (i16)(v * 32767);
         }
         logf("peak %d dB, speech %d dB average, raised %d dB\n", db(peak), db(speech), -db(1 / gain));
-        if (save_wav(name, mono, done16, 16000, 1)) print("saved %s: %d s, 16 kHz mono (speech raised %d dB)\n", name, (int)(done16 / 16000), -db(1 / gain));
+        if (save(name, mono, done16, 16000, 1)) print("saved %s: %d s, 16 kHz mono (speech raised %d dB)\n", name, (int)(done16 / 16000), -db(1 / gain));
         else print("rec: can't write %s\n", name);
         if (raw) {
             char n48[200];
             scpy(n48, name);
             int L = slen(n48);
-            if (L > 4 && sieq(n48 + L - 4, ".wav")) n48[L - 4] = 0;
-            scat(n48, "-48k.wav");
-            if (save_wav(n48, st48, got, 48000, 2)) print("saved %s: the DSP's own 48 kHz stereo\n", n48);
+            if (L > 4 && n48[L - 4] == '.') n48[L - 4] = 0;
+            scat(n48, kind[0] == 'm' ? "-48k.mp3" : "-48k.wav");
+            if (save(n48, st48, got, 48000, 2)) print("saved %s: the DSP's own 48 kHz stereo\n", n48);
         }
     }
     write_file("/home/rec-log.txt", logbuf, loglen);

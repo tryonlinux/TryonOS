@@ -1,6 +1,7 @@
-LISTEN - play a .wav file
+LISTEN - play a .wav or .mp3 file
 
   listen sermon.wav
+  listen song.mp3
 
   Space or p   pause / play
   left/right   back / ahead 10 seconds
@@ -8,7 +9,8 @@ LISTEN - play a .wav file
   up/down      louder / quieter (the same as the volume command)
   q or Esc     quit
 
-Any .wav plays: mono or stereo, 8 to 32-bit, any sample rate.
+Any .wav plays: mono or stereo, 8 to 32-bit, any sample rate. So does any
+.mp3 (it's decoded first, which takes a moment for a long one).
 It needs TryonOS's sound driver (HD Audio, in the ThinkPad build); the PC
 speaker can only beep.
 

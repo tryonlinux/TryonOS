@@ -1,21 +1,47 @@
-// listen: play a .wav file (music, a talk, a recording) through the speakers or headphones.
+// listen: play a .wav or .mp3 file (music, a talk, a recording) through the speakers or headphones.
 //
 //   Space, p    pause / play             left / right   back / ahead 10 s
 //   up / down   louder / quieter         PgUp / PgDn    back / ahead 1 minute
 //   q, Esc      quit
 //
 // Any .wav: 8, 16, 24 or 32-bit, or 32-bit float; mono or stereo (more channels are mixed
-// down); any sample rate (made 48 kHz on the way out). Needs TryonOS's sound driver (HD Audio,
+// down); any sample rate (made 48 kHz on the way out). Any .mp3 (decoded first, by minimp3:
+// src/mp3). Needs TryonOS's sound driver (HD Audio,
 // in the ThinkPad build): the PC speaker can only beep.
 #include "../../lib.h"
+#ifdef MP3
+#include "../../mp3/mp3.h"
+#endif
 
-ABOUT("file.wav", "play a .wav file (space pause, left/right skip, up/down volume, q stop)")
+ABOUT("file.wav|file.mp3", "play a .wav or .mp3 file (space pause, left/right skip, up/down volume, q stop)")
 
 static u8 *data;                            // the sound in the file
 static u64 frames;                          // how many frames (one sample per channel)
 static int fmt, ch, bits, bps;
 static u32 rate;
 
+#ifdef MP3
+static void decoding(u64 done, u64 len) { print("\rdecoding the mp3... %d%%", (int)(done * 100 / len)); }
+static const char *open_mp3(u8 *w, u64 size) {
+    if (!mp3_is(w, size)) return "that isn't a .wav or .mp3 file";
+    int c, r;
+    u64 n = mp3_scan(w, size, &c, &r);
+    if (!n) return "the .mp3 file is damaged (no sound in it)";
+    short *pcm = alloc_big(n * c * 2 + 16);
+    if (!pcm) return "not enough memory to decode it";
+    frames = mp3_decode(w, size, pcm, n, decoding);
+    print("\r                         \r");
+    free_big(w);
+    data = (u8 *)pcm; fmt = 1; bits = 16; bps = 2; ch = c; rate = (u32)r;
+    return 0;
+}
+#else
+static const char *open_mp3(u8 *w, u64 size) {
+    (void)size;
+    return w[0] == 'I' || w[0] == 0xff ? "mp3 isn't built in (make fetch gets minimp3 and shine, then make)"
+                                       : "that isn't a .wav file";
+}
+#endif
 static const char *open_wav(const char *name) {
     char path[400];
     full_path(name, path);
@@ -26,7 +52,7 @@ static const char *open_wav(const char *name) {
     print("loading...");
     if (!read_abs(path, w, (u64)size, 0)) return "couldn't read it";
     print("\r          \r");
-    if (size < 12 || !memeq(w, "RIFF", 4) || !memeq(w + 8, "WAVE", 4)) return "that isn't a .wav file";
+    if (size < 12 || !memeq(w, "RIFF", 4) || !memeq(w + 8, "WAVE", 4)) return open_mp3(w, (u64)size);
     u64 dlen = 0;
     for (u8 *p = w + 12; p + 8 <= w + size; ) {
         u32 len; memcpy(&len, p + 4, 4);
@@ -79,10 +105,25 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     char a[400], *w[4];
     scpy(a, args);
-    if (split(a, w, 4) < 1) { print("usage: listen file.wav\n"); return 1; }
+    if (split(a, w, 4) < 1) { print("usage: listen file.wav (or file.mp3)\n"); return 1; }
+#ifndef LISTEN_TEST
     if (sound_stream_waiting() < 0) { print("listen: there's no sound driver here (it's in the ThinkPad build: HDA=1)\n"); return 1; }
+#endif
     const char *err = open_wav(w[0]);
     if (err) { print("listen: %s: %s\n", w[0], err); return 1; }
+#ifdef LISTEN_TEST
+    // make -B build/bin/apps/listen.efi TEST=-DLISTEN_TEST: what's decoded goes into /home/out.wav
+    if (fmt == 1 && bits == 16) {
+        u64 n = frames * ch * 2;
+        u8 *o = alloc_big(n + 44);
+        u32 v[11] = { 0x46464952, 36 + (u32)n, 0x45564157, 0x20746d66, 16, 1u | (u32)ch << 16, rate,
+                      rate * 2 * (u32)ch, (u32)(2 * ch) | 16u << 16, 0x61746164, (u32)n };
+        memcpy(o, v, 44); memcpy(o + 44, data, n);
+        print("listen test: %d frames, %d ch, %d Hz -> /home/out.wav: %s\n", (int)frames, ch, (int)rate,
+              write_file("/home/out.wav", o, n + 44) ? "ok" : "FAILED");
+    }
+    return 0;
+#endif
 
     double step = (double)rate / 48000, pos = 0;   // pos: where we are in the file, in its frames
     double total = (double)frames / rate;

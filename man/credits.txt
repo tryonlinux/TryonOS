@@ -35,6 +35,21 @@ TinyCC
   TryonOS builds it is in TryonOS's src/tcc. Its licence is on the stick:
   /bin/tcc/LICENSE.txt (and see /bin/tcc/README.txt).
 
+minimp3
+  listen and whisper play and read .mp3 files with minimp3, by Lion
+  (lieff) and others: github.com/lieff/minimp3, commit d48cd4c46b56,
+  unchanged. CC0 1.0: public domain, no conditions.
+
+shine
+  rec -mp3 makes .mp3 files with shine, the fixed-point mp3 encoder
+  first written by Gabriel Bouvigne, made fixed-point by Pete Everett,
+  and kept up by Romain Beauxis (toots) and others: github.com/toots/shine,
+  commit 85b0578207e2 (4.0.0), unchanged but for its AVX2 file, which
+  isn't built in (its plain C does that work). LGPL (GNU Library General
+  Public License 2), in TryonOS's third_party/shine/COPYING. How TryonOS
+  builds it is in its src/mp3 and Makefile, so rec can be rebuilt with
+  another version of it.
+
 Lua
   lua is Lua 5.4.9, by Roberto Ierusalimschy, Luiz Henrique de
   Figueiredo and Waldemar Celes at PUC-Rio: lua.org. Its source is used

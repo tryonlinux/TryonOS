@@ -79,6 +79,9 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   BIOS bridge offers Block I/O for its disk) and FAT32 is `/boot`. `vol` is lib.c's own FILE
   doing that; `/models` means `/data/models` when that exists. FAT32-only sticks (and QEMU's
   `build/usb.img`) work as before. `make exfat-test` checks writes with macOS's `fsck_exfat`.
+- **mp3:** `src/mp3/mp3.c` wraps minimp3 (decode) and shine (encode), fetched into `third_party/`.
+  They build against `src/mp3/libc`'s few headers, and their memory goes through mp3.c (it keeps
+  block sizes, for realloc). listen, whisper and rec get `-DMP3` only when both are fetched.
 - **gbc:**
   - The core is cycle-stepped. Each CPU memory access calls `gb_cycle`, which steps the timer,
     PPU, APU and HDMA.
