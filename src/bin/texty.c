@@ -1,7 +1,9 @@
 // texty: a small full-screen text editor.  Usage: texty <file>  (edit is another name for it)
 // Ctrl+S saves, Ctrl+X exits, Ctrl+K cuts a line, Ctrl+U pastes it. F5 saves and runs a
-// C program (with tcc) or a BASIC program.
+// C program (with tcc) or a BASIC program. Ctrl+D (or F4): say it, and it's typed in (dictation:
+// the built-in mics and whisper, src/dictate.c).
 #include "../lib.h"
+#include "../dictate.h"
 
 ABOUT("<file>", "edit a file (it is created when you save)")
 
@@ -99,8 +101,8 @@ static void render(void) {
 
     fill(line, emsg);
     draw_row(H - 2, emsg[0] ? 0x70 : 0x07, line);
-    fill(line, runnable() ? " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   F5 Run   (F2 save, F10 exit)"
-                          : " ^S Save   ^X Exit   ^K Cut line   ^U Paste line      (F2 = save, F10 = exit)");
+    fill(line, runnable() ? " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   ^D Dictate   F5 Run"
+                          : " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   ^D Dictate   (F2 save, F10 exit)");
     draw_row(H - 1, 0x70, line);
 
     con_attr(0x07);
@@ -144,6 +146,22 @@ static int save_file(void) {
     return 1;
 }
 
+static void dictate_status(const char *s) { scpy(emsg, s); render(); }
+static void dictate_restore(void) {
+    for (int r = 0; r < MAXH; r++) for (int k = 0; k < MAXW; k++) shadow[r][k] = 0xffff;
+    con_attr(0x07);
+    con_clear();
+}
+static void dictate_here(void) {
+    char t[2048];
+    con_cursor(0);
+    int n = dictate(t, sizeof t, dictate_status, dictate_restore);
+    if (n < 0) { scpy(emsg, t); return; }
+    emsg[0] = 0;
+    if (!n) return;
+    if (cur > 0 && text[cur - 1] != ' ' && text[cur - 1] != '\n' && text[cur - 1] != '\t') ins(" ", 1);
+    ins(t, n);
+}
 static void edit(const char *name) {
     int k = kind(name);
     if (k == 2) { print("%s is a directory\n", name); return; }
@@ -183,6 +201,7 @@ static void edit(const char *name) {
         }
         else if (c == CTRL('s') || c == CTRL('o') || c == K_F2) save_file();
         else if (c == K_F5) run_it();
+        else if (c == CTRL('d') || c == K_F4) dictate_here();
         else if (c == K_LEFT)  { if (cur > 0) cur--; }
         else if (c == K_RIGHT) { if (cur < tlen) cur++; }
         else if (c == K_UP)    move_vert(-1);

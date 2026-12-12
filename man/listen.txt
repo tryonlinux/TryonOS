@@ -1,17 +1,37 @@
-LISTEN - play a .wav or .mp3 file
+LISTEN - play .wav and .mp3 files, folders and playlists
 
-  listen sermon.wav
-  listen song.mp3
+  listen song.mp3               one file
+  listen music                  a folder: every .wav and .mp3 in it, and in
+                                the folders in it, in name order
+  listen mix.txt                a playlist
+  listen a.mp3 music mix.txt    several: one after another
+  listen -shuffle music         in a random order
+  listen -loop music            round again at the end
+  listen -save mix.txt music    write the tracks to mix.txt as a playlist,
+                                to edit (with texty), instead of playing
 
   Space or p   pause / play
   left/right   back / ahead 10 seconds
   PgUp/PgDn    back / ahead 1 minute
+  n / b        the next track / back one (later in a track: its start)
   up/down      louder / quieter (the same as the volume command)
+  s            shuffle on or off       r   repeat (loop) on or off
   q or Esc     quit
 
-Any .wav plays: mono or stereo, 8 to 32-bit, any sample rate. So does any
-.mp3 (it's decoded first, which takes a moment for a long one).
-It needs TryonOS's sound driver (HD Audio, in the ThinkPad build); the PC
-speaker can only beep.
+The screen shows the title, artist and album from the file's tags (ID3 in
+an .mp3, the INFO list in a .wav; the file's name if it has none), how far
+it has played, and the tracks, the one playing lit up.
 
-See also: volume, whisper
+Names sort like people expect: "2 song" before "10 song". Files and
+folders starting with a dot are left out (macOS's ._ files).
+
+A playlist (.txt, .m3u, .m3u8 or .pls) has a file or folder on each line:
+from the playlist's own folder (../music/song.mp3), or from the top of
+the stick (/home/music/song.mp3). Lines starting with # are left out.
+
+Any .wav plays: mono or stereo, 8 to 32-bit, any sample rate. So does any
+.mp3 (each one is decoded as it starts, which takes a moment for a long
+one). It needs TryonOS's sound driver (HD Audio, in the ThinkPad build);
+the PC speaker can only beep.
+
+See also: volume, whisper, rec

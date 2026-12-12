@@ -171,8 +171,8 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 
 | Program | What it does |
 | --- | --- |
-| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C, BASIC or Lua files. |
-| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file. |
+| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C, BASIC or Lua files; Ctrl+D takes dictation (ThinkPad build: the built-in mics and whisper). |
+| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file; F4 takes dictation. |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
 | [`lua`](man/lua.txt) | Lua 5.4: a prompt, or run `.lua` programs. Built by TinyCC; optional download. |
 | [`awk`](man/awk.txt) | The One True AWK: find lines and work with their fields. Built by TinyCC; optional download. |
@@ -183,7 +183,7 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`say`](man/say.txt) | Speak text offline with Kyutai's Pocket TTS and eight voices; `-default` sets the voice for `say`, `chat`, and `gpuchat`. Requires the voice from `make fetch`. |
 | [`rec`](man/rec.txt) | Record from the built-in digital microphones (through Intel's audio DSP) into a 16 kHz `.wav` (or `.mp3`, with `-mp3`) for `whisper`, raised to a normal speaking level. ThinkPad build. |
 | [`wake`](man/wake.txt) | Listen for "hey paddy" at the shell prompt; what follows is written down by whisper, answered by gpuchat (Qwen3-4B, kept ready on the GPU) and spoken as it's written. Off by default. ThinkPad build. |
-| [`listen`](man/listen.txt) | Play a `.wav` or `.mp3` file, with pause, skipping, and volume. |
+| [`listen`](man/listen.txt) | Play `.wav` and `.mp3` files, folders and playlists: title and artist from the tags, shuffle, repeat, pause, skipping, and volume. |
 | [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, and “on this day.” |
 | [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
 | [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |

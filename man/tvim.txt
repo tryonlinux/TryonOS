@@ -42,6 +42,15 @@ INSERTING
   Ctrl+T Ctrl+D indent more/less, Ctrl+R x inserts register x, Insert
   toggles replace. Enter keeps the indent; } steps back one.
 
+DICTATION
+  F4  (Ctrl+G in insert mode, or :dictate)   say it, and it's typed in: at
+                         the cursor in insert mode, after it in normal mode
+  Talk, then press a key (or just stop: after a 2-second pause it stops by
+  itself; Esc means never mind); whisper writes down what you said. It
+  starts micd and whisperd if they aren't running; the model is wake's
+  (wake whisper base.en), or base.en. The microphones are in the ThinkPad
+  build. See help texty for more.
+
 CHANGING
   x X                    delete the character under / before the cursor
   r x   R                replace one character with x / overtype

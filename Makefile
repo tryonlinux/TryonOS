@@ -107,6 +107,10 @@ $(OS): src/os.c src/con.c $(LIB)
 # A program can use drivers too: EXTRA_name lists their files (gpu uses the NVIDIA driver)
 EXTRA_apps/diary := src/crypto.c
 build/bin/apps/diary.efi: src/crypto.c src/crypto.h
+# dictation in the editors (src/dictate.c: micd's mics, whisperd's words)
+EXTRA_texty := src/dictate.c
+EXTRA_tvim := src/dictate.c
+build/bin/texty.efi build/bin/tvim.efi: src/dictate.c src/dictate.h
 EXTRA_gpu := $(wildcard src/drivers/gpu/nvidia/*.c)
 EXTRA_system/gpu := $(EXTRA_gpu)
 build/bin/system/gpu.efi: $(EXTRA_gpu) $(wildcard src/drivers/gpu/nvidia/*.h)

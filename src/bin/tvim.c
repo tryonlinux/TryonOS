@@ -6,8 +6,10 @@
 // D Y p P J gJ r R ~ o O a A i I; undo and redo; . repeat; registers "a-"z ("A-"Z append);
 // macros q/@; search / ? with a small regex (. * \+ \? [] ^ $ \< \> \d \w \s); : commands with
 // ranges (:w :q :wq :x :e :r :s :d :y :> :< :g :v :set :noh :!prog :run :N); colours for C
-// and BASIC. One file, one window: no splits, buffers, vimscript or plugins.
+// and BASIC. One file, one window: no splits, buffers, vimscript or plugins. Dictation: F4, or
+// Ctrl+G in insert mode, or :dictate: say it and it's typed in (src/dictate.c).
 #include "../lib.h"
+#include "../dictate.h"
 
 ABOUT("[file]", "a vi-style editor: modes, operators, counts, undo, registers, macros, search, :s")
 
@@ -828,6 +830,22 @@ static void cmp_accept(void) {
     cmp_n = 0;
 }
 
+// Dictation: what's said goes in at the cursor (insert mode), or after it (normal mode, like a)
+static void dictate_status(const char *s) { if (s[0]) say(s); else msg[0] = 0; render(); }
+static void dictate_restore(void);                          // (after run_outside)
+static void dictate_in(int insert) {
+    char t[2048], b[2050];
+    int n = dictate(t, sizeof t, dictate_status, dictate_restore), k = 0;
+    if (n < 0) { err(t); return; }
+    msg[0] = 0;
+    if (!n) return;
+    if (!insert && len(cy)) cx++;
+    if (cx > 0 && !is_space(L[cy].s[cx - 1])) b[k++] = ' ';
+    memcpy(b + k, t, (UINTN)n); k += n;
+    put_text_here(b, k);
+    if (insert) it_add(b, k);
+    else if (cx > 0) cx--;
+}
 static void insert_mode(int count, int replace) {
     mode = replace ? 'R' : 'i';
     itn = 0; itext_clean = 1;
@@ -847,6 +865,7 @@ static void insert_mode(int count, int replace) {
         }
         if (k == ESC) break;
         if (k == CTRL('s')) { cmp_n = 0; do_ex("w"); continue; }
+        if (k == CTRL('g') || k == K_F4) { cmp_n = 0; dictate_in(1); itext_clean = 0; continue; }
         if (k == K_INS) { mode = mode == 'i' ? 'R' : 'i'; continue; }
         if (k == '\r' || k == '\n') {
             char t[300]; int n = 0;
@@ -1826,6 +1845,7 @@ static void run_outside(const char *prog, const char *args_) {     // runs a pro
     themed = con_palette(theme);
     redraw_all();
 }
+static void dictate_restore(void) { themed = con_palette(theme); redraw_all(); }   // after dictation started micd or whisperd
 
 // ================================================================ : commands
 static const char *skip_sp(const char *p) { while (*p == ' ') p++; return p; }
@@ -2102,6 +2122,7 @@ static void do_ex(const char *line) {
     }
     if (seq(cmd, "syntax") || seq(cmd, "sy")) { o_syn = !seq(arg, "off"); return; }
     if (seq(cmd, "noh") || seq(cmd, "nohlsearch")) { nohl = 1; return; }
+    if (seq(cmd, "dictate") || seq(cmd, "dic")) { dictate_in(0); return; }
     if (cmd[0] == '!') {
         char prog[64]; int k = 0;
         while (*arg && *arg != ' ' && k < 63) prog[k++] = *arg++;
@@ -2456,6 +2477,7 @@ static void normal(void) {
     case ESC: nohl = 1; return;                             // LazyVim: Esc also clears the search's colours
     case ' ': leader(); return;                             // Space: the leader key (which-key)
     case CTRL('s'): if (fname[0]) do_ex("w"); else err("E32: No file name (:w name)"); return;
+    case K_F4: dictate_in(0); return;
     case ':': {
         char line[400];
         if (read_line(':', line, 380, has ? (count == 1 ? "." : "") : "")) {

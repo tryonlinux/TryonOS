@@ -25,9 +25,21 @@ KEYS
     F5                    save, then run it: a .c file with tcc, a .bas
                           file with BASIC, a .lua file with Lua (a key
                           brings you back)
+    Ctrl+D  (or F4)       dictation: say it, and it's typed in (below)
 
     If your keyboard or emulator catches a Ctrl key before TryonOS sees
     it, use F2 to save and F10 to exit.
+
+DICTATION
+    Ctrl+D listens through the built-in microphones; talk, then press a
+    key (or just stop: after a 2-second pause it stops by itself; Esc
+    means never mind). whisper writes down what you said, and it goes in
+    at the cursor. Up to 28 seconds at a time.
+
+    It starts micd and whisperd if they aren't running (the first time,
+    whisper takes a few seconds to load). The model is the one wake uses
+    (wake whisper base.en), base.en if wake hasn't chosen one. The
+    microphones are in the ThinkPad build.
 
 EXAMPLES
     texty todo.txt
@@ -35,4 +47,4 @@ EXAMPLES
     texty hello.c         then F5 to run it
 
 SEE ALSO
-    cat, basic, tcc, lua
+    cat, basic, tcc, lua, tvim, whisper, micd

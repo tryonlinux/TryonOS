@@ -82,6 +82,9 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
 - **mp3:** `src/mp3/mp3.c` wraps minimp3 (decode) and shine (encode), fetched into `third_party/`.
   They build against `src/mp3/libc`'s few headers, and their memory goes through mp3.c (it keeps
   block sizes, for realloc). listen, whisper and rec get `-DMP3` only when both are fetched.
+- **Dictation:** `src/dictate.c` (EXTRA for texty and tvim) takes speech from micd's MIC_SERVICE
+  and words from whisperd's WHISPER_SERVICE, starting either if needed. `TEST=-DDICTATE_TEST`
+  plays `/home/dictate.wav` as the mics, for QEMU.
 - **gbc:**
   - The core is cycle-stepped. Each CPU memory access calls `gb_cycle`, which steps the timer,
     PPU, APU and HDMA.
