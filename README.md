@@ -32,9 +32,10 @@ booting and the low-level pieces.
   redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
 - **Programming on the machine itself.** Edit with `texty`; press F5 to run C or BASIC.
   TinyCC can run C immediately or produce a standalone `.efi` program.
-- **An arcade in the box.** Fifteen games, from text-mode snake and falling blocks to
-  pixel pinball, a marble-chain shooter, a penguin platformer, and a wireframe tank battle,
-  plus `gbc`, a Game Boy and Game Boy Color emulator for your own cartridges.
+- **An arcade in the box.** Sixteen games, from text-mode snake and falling blocks to
+  pixel pinball, a marble-chain shooter, a penguin platformer, a wireframe tank battle, and
+  SpaceCap, a space trading game with real-time dogfights, plus `gbc`, a Game Boy and Game
+  Boy Color emulator for your own cartridges.
 - **Local AI.** `chat` runs supported Qwen2/Qwen3 GGUF models on the CPU. `gpuchat` adds
   an experimental NVIDIA Ampere path (Qwen3-4B unless you name another). The chat tools can work with files, shell commands,
   C, and BASIC, with prompts before commands and file writes.
@@ -189,6 +190,7 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`gbc`](man/gbc.txt) | A Game Boy and Game Boy Color for the games you own: put `.gb`/`.gbc` files in `/home/roms`. Battery saves, save states, speed from 0.5x to MAX. |
 | [`play`](man/play.txt) | A keyboard playground for little kids. Type `bye` to leave. |
 | [`rocks`](man/rocks.txt) | Fly, thrust, shoot, and break drifting rocks into smaller problems. |
+| [`spacecap`](man/spacecap.txt) | Space Capital: trade cargo across 22 stations, dogfight pirates in real time, pay off Grandma's debt, and raise the capital to buy Docking Ring 7. Ten save slots. |
 | [`snake`](man/snake.txt) | Eat, grow, and try not to become your own worst enemy. |
 | [`tanks`](man/tanks.txt) | Artillery duels with angle, power, and wind; computer or two-player. |
 | [`tennis`](man/tennis.txt) | A paddle duel against the computer, first to seven. |
@@ -334,7 +336,7 @@ see [`tests/crypto_test.py`](tests/crypto_test.py). `make host` and `make host-w
 | Machine | What we've tested |
 | --- | --- |
 | **Lenovo ThinkPad X1 Extreme Gen 5 — NVIDIA GeForce RTX 3050 Ti** | Physical hardware development machine. NVIDIA GPU startup, a test compute kernel, and `gpuchat` with Qwen3 0.6B, 4B, and 8B (split between GPU and CPU) have passed on this laptop, along with CPU `chat` with Qwen3-8B, `tcc`, `turbo`, `screen size`, HD Audio sound through the speakers, `say`, and direct keyboard input on the internal PS/2 and an external USB keyboard. The built-in digital microphones work through Intel's audio DSP with Sound Open Firmware: `rec` recordings, `micd` in the background with the speakers still working, and hey paddy heard and written down by `whisper`, then answered and spoken by CPU `chat` (0.6B). Hey paddy with Qwen3-4B kept on the GPU (`gpuchatd`) is being tested. |
-| **QEMU x86 PC — OVMF (UEFI)** | Development and game testing, including PS/2 and USB keyboard press/release events, movement and jumping, clean keyboard handoff back to the shell, and `config`'s menus. |
+| **QEMU x86 PC — OVMF (UEFI)** | Development and game testing, including PS/2 and USB keyboard press/release events, movement and jumping, clean keyboard handoff back to the shell, `config`'s menus, and SpaceCap. |
 | **QEMU x86 PC — SeaBIOS (legacy BIOS)** | Legacy boot path. |
 
 The Core 2 PC and Compaq Armada are planned hardware targets; physical boot testing is

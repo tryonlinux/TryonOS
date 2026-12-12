@@ -1,0 +1,70 @@
+SPACECAP - Space Capital, a trading game
+
+  spacecap
+
+Your grandmother ran the best little cargo line in the sector. She left
+you her old freighter, the Second Wind, and her debt to the Corvane
+Trust. Haul cargo between 22 stations, buying low and selling high,
+while pirates, patrols, storms and Captain Vex get in the way.
+
+THE GOALS
+  1. Pay off the Trust before its deadline (half the run). The debt
+     grows every day, so pay early. Miss it and they take the ship.
+  2. Earn a Core license: deliver two contracts, then pay $8,000 at the
+     license office on Ring 7. It opens Corvane Prime, Vela Yards and Aurum.
+  3. Raise the capital and buy Docking Ring 7.
+  Beating Captain Vex on the way is optional, and pays a big bounty.
+
+There are ten save slots. A new run (N) asks which slot to use (it asks
+before writing over a run), then its length (30, 60 or 90 days) and
+difficulty (easy, normal, hard). The run is saved in its slot every
+time you dock. L on the title screen loads a run, showing each slot's
+day, credits, station and goal; D there deletes one. B shows the best
+runs.
+
+DOCKED
+  up/down, Enter    choose           Esc/q   back
+  Market            B buy, S sell, A sell all of one good
+  Refuel, Repair    fuel is a day per day of travel; hull costs $25
+  Shipyard          Ring 7 and Spindle, Vela Yards, and Blackmoor and Rustbelt
+                    sell different things
+  Comms Deck        sector news, rumours (sometimes wrong), contracts
+  Trust office      pay your debt; Launch opens the sector map
+
+THE MARKET
+  Prices drift every day, and shortages and gluts come and go: the news
+  says where. Selling a lot at once pushes a price down, buying pushes it
+  up. Ration packs and antimatter spoil if you keep them too long.
+  Alien relics and AI cores are contraband: patrols seize them, selling
+  them raises your heat (except at lawless Blackmoor and Rustbelt), and
+  only some stations buy them. With too much heat the Core stations close
+  their docks to you; it drops every day.
+
+TRAVEL
+  Each lane takes days and fuel, and has a danger level (green, yellow,
+  red). On the way you may meet pirates, Guild patrols, distress beacons,
+  derelicts, solar storms and shortcuts. Contracts are sealed crates for
+  another station by a certain day; a yellow ring on the map marks it.
+
+FIGHTS
+  Choose to fight, run, pay, or dump your cargo. "Quick resolve" works the
+  fight out for you and never destroys your ship. Flying it yourself:
+  left/right    turn                 Space   fire
+  up            thrust               x       homing missile
+  down          brake                j       charge the jump drive and escape
+  p or Esc      pause                m       sound on/off
+  Shields soak up hits and come back; the hull doesn't (repair it docked).
+  If the hull reaches zero, the run is over.
+
+THE ENDINGS
+  Station Owner, Sector Legend (and Vex beaten), Free Trader, Smuggler
+  King, Pirate Hunter, Honest Trader, or worse: Grounded, Adrift, or Lost
+  in the Void. The score is your net worth.
+
+SpaceCap is an original game written for TryonOS. The idea of trading
+and travelling between star systems while fighting off pirates was
+inspired by Space Trader (Pieter Spronck's game for Palm OS), but
+SpaceCap's design, story, characters, art and code are its own: none of
+Space Trader's code was used or looked at.
+
+Files: /home/.spacecap-1 to -10 (the slots), /home/.spacecap (the best runs).
