@@ -1,24 +1,25 @@
 # Neural speech on TryonOS
 
-`say` runs Kyutai Pocket TTS locally on the CPU. `chat` and `gpuchat` send their
-final response to `say` through an in-memory pipe, keeping the conversation model
-loaded while the separate speech program owns and frees its inference memory.
+`say` runs Kyutai Pocket TTS locally on the CPU. When `voiced` is running (it keeps the
+voice loaded; `config` can start it with TryonOS), `chat` and `gpuchat` speak each sentence
+of a reply while the next one is still being written. Without it they send the whole reply
+to `say` through an in-memory pipe at the end, keeping the conversation model loaded while
+the separate speech program owns and frees its inference memory.
 No cloud service, Python runtime, CUDA runtime or Linux subsystem is needed on
 TryonOS. The CPU port is experimental; expect pauses during synthesis, especially
 under QEMU. GPU acceleration of the speech model is not implemented.
 
 ## Setup and controls
 
-From this worktree:
-
 ```sh
 make fetch            # yes to "Say voice" (or make fetch-voice for just the voice)
-make HDA=1
-make usb HDA=1 USB=/Volumes/YOUR_STICK
+make PROFILE=thinkpad # HD Audio (HDA=1) and the NVIDIA build; or set it in config.mk
+make usb USB=/Volumes/YOUR_STICK
 ```
 
-For a ThinkPad/NVIDIA build, use `PROFILE=thinkpad` and fetch the existing NVIDIA/
-llm.asm dependencies as described in the main README. The speech weights and eight
+Sound needs the HD Audio driver (`HDA=1`, part of `PROFILE=thinkpad`); the plain PC build
+only has the PC speaker. For gpuchat, fetch the NVIDIA and llm.asm parts as described in the
+main README. The speech weights and eight
 voice embeddings live in `models/pocket-tts/`, are pinned and SHA-256 checked, and
 are copied by the USB installation recipe. They remain excluded from Git.
 
