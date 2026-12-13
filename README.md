@@ -17,7 +17,7 @@
   <a href="#under-the-hood">Under the hood</a>
 </p>
 
-Boot a USB stick. Get a prompt. Write some C, run an old BASIC program, play pinball,
+Boot a USB stick. Get a prompt. Write some C, run an old BASIC program, play some Space Capital,
 or ask a local model to help make something new.
 
 **TryonOS is a hobby operating system for the joy of having a whole computer to play with.**
@@ -43,8 +43,11 @@ booting and the low-level pieces.
 - **Speech, offline.** `whisper` turns recordings into text; `say` speaks with a neural
   voice, and the chat programs read their replies aloud a sentence at a time, as they're
   written. On the ThinkPad build, `rec` records from the laptop's built-in microphones, and
-  "hey paddy" is a voice assistant at the shell prompt: say it, ask something, and the AI
-  answers out loud.
+  texty and tvim take dictation.
+- **A voice assistant.** Say "hey paddy" at the shell prompt, then ask something: `whisper`
+  writes down what you said, the AI (Qwen3-4B kept ready on the GPU, or `chat` on the CPU)
+  answers, and `say` speaks the answer as it's written. Everything stays on the machine.
+  ThinkPad build; turn it on with `wake` or in `config`.
 - **Settings in one place.** `config` has menus for what starts with TryonOS, hey paddy,
   sound, and the screen, plus a live view of what's loaded.
 - **Small everyday tools.** A calculator (scientific, programmer, graphing, dates, units), a
@@ -53,168 +56,6 @@ booting and the low-level pieces.
   and the file utilities a little OS should have.
 - **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
   Games can read PS/2 and USB boot keyboards directly for held keys and releases.
-
-## The llm.asm connection
-
-TryonOS was inspired by **[llm.asm](https://github.com/alesha-pro/llm.asm)**, Alexey Fateev's
-exploration of an AI operating system and GPU inference close to the hardware. Seeing
-that project bring up a machine and run a model directly helped spark this one.
-
-That connection goes beyond inspiration. TryonOS's optional NVIDIA driver includes C
-ports and adaptations of llm.asm's GPU startup and communication code, and `gpuchat`
-uses selected llm.asm assembly kernels for inference. TryonOS builds its own shell,
-apps, games, and runtime around that work.
-
-**Credit where it's due:** the GPU path owes a great deal to llm.asm. Its MIT copyright
-and permission notice is preserved in [third_party/llm.asm/LICENSE](third_party/llm.asm/LICENSE), with a
-[file-by-file driver attribution](src/drivers/gpu/nvidia/README.md). Downloaded sources
-are pinned to a specific upstream commit by [`make fetch`](tools/fetch.sh).
-
-
-
-## Take it for a spin
-
-The current build workflow is for **macOS with Homebrew**. It uses Clang/LLD to build
-x86-64 EFI programs, NASM for the optional GPU kernels, and QEMU for emulation.
-
-```sh
-git clone https://github.com/tryonlinux/tryonos.git
-cd tryonos
-brew install llvm lld qemu nasm python zstd
-
-# Ask which optional dependencies/data to download.
-make fetch
-
-# Build and boot a disk image in QEMU.
-make run
-```
-
-`make fetch` asks before each download and verifies the selected files against pinned
-SHA-256 hashes. You can skip models (chat, whisper, and the say voice), Bible texts, classic
-BASIC games, and NVIDIA and Intel firmware.
-The classic BASIC games (Super Star Trek, Hammurabi, Lunar and others) are there too.
-Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
-with TinyCC; awk needs `bison`, which macOS has). Choose minimp3 and shine for `.mp3` in
-`listen`, `whisper` and `rec`, stb_image (and simplewebp, for WebP) for `view` and `paint`, zstd's
-decoder for `wiki`, and SCOWL's dictionary for spell checking in `tvim` and `diary`. The default PC build does not need NVIDIA or
-llm.asm's GPU kernels.
-
-Useful host commands:
-
-| Command | What it does |
-| --- | --- |
-| `make` | Build the shell, programs, manuals, and BIOS boot files. |
-| `make image` | Create or update `build/usb.img`. |
-| `make run` | Boot the image with UEFI in QEMU. |
-| `make run-bios` | Boot it with QEMU's legacy BIOS. |
-| `make run QEMU_KEYS='-device qemu-xhci -device usb-kbd'` | Add an emulated USB keyboard. |
-| `make run CPUS=2 MEM=2G` | Use fewer emulated CPUs and less RAM. |
-
-In the QEMU window, **⌘F** toggles fullscreen; **Control–Option–G** releases the mouse.
-Close QEMU before updating the disk image it is using.
-
-At the TryonOS prompt:
-
-```text
-help
-help leap
-leap
-pinball
-texty hello.c
-tcc /home/examples/hello.c
-basic /home/examples/test1.bas
-chat -list
-config
-```
-
-`help` lists the programs actually installed in your build. `help <name>` or `man <name>`
-opens a program's manual. Most games use arrows or WASD, Space, **P** to pause, **M** for
-sound, and **Q** or **Esc** to quit; each game's manual has the exact controls.
-
-### Boot a real PC
-
-Use a FAT32 USB stick (or an exFAT one, below) and copy the build onto its mounted volume:
-
-```sh
-make usb USB=/Volumes/TRYONOS
-```
-
-Eject it, plug it into the PC, and choose it from the firmware's boot menu. The EFI
-executables are unsigned, so Secure Boot must permit them. For a legacy BIOS machine,
-the additional `make usb-bios DISK=/dev/diskN` step installs boot sectors; check the
-device carefully, since that command writes to the selected disk.
-
-FAT32 can't hold a file over 4 GB. For bigger files (an offline Wikipedia, a big model),
-`make usb-format DISK=/dev/diskN` erases the stick and makes it exFAT: a small FAT32
-partition `BOOT` that PCs boot from (shown as `/boot`; with room before it for the BIOS
-boot code), and an exFAT partition `TRYONOS` with everything else, which becomes `/`.
-Big things go in `/data`, a folder each (`/data/models`, `/data/wikipedia`). Then
-`make usb USB=/Volumes/TRYONOS` (it fills `BOOT` too) and `make usb-bios` as above.
-
-The optional ThinkPad/NVIDIA build is:
-
-```sh
-make usb PROFILE=thinkpad USB=/Volumes/TRYONOS
-```
-
-This enables `gpu` and, when NASM is available, `gpuchat`. Fetch their llm.asm sources
-and NVIDIA firmware first. The GPU work targets Ampere/RTX 30 hardware and has been
-developed around a ThinkPad X1 Extreme Gen 5 with an RTX 3050 Ti. It is not a general
-NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.txt).
-
-The same profile turns on Intel HD Audio (`HDA=1`): sound through the laptop's speakers,
-and the built-in microphones. Those microphones sit behind Intel's audio DSP, which only
-runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware release
-(pinned and checked like everything else) and `make usb` copies it to `/sof`. Then `rec`,
-`micd`, and hey paddy work; see [`help rec`](man/rec.txt) and [`help wake`](man/wake.txt).
-
-## Supported hardware
-
-TryonOS has two kinds of hardware support. Most of it comes from the PC's own UEFI firmware,
-which works on almost any x86-64 PC. A few things have TryonOS's own drivers, and those are
-written for one laptop: the **Lenovo ThinkPad X1 Extreme Gen 5** with an NVIDIA GeForce RTX
-3050 Ti. They're only built with `PROFILE=thinkpad`.
-
-**On any x86-64 PC (UEFI, or legacy BIOS through `make usb-bios`), through the firmware:**
-
-| What | How |
-| --- | --- |
-| Screen | The firmware's graphics output (GOP): text, pictures and games at any resolution it offers |
-| Keyboard | The firmware's keyboard; games also read PS/2 and USB boot keyboards directly for held keys |
-| The USB stick | The firmware's Block I/O and FAT32 drivers; TryonOS's own exFAT on top |
-| CPU | All cores (`chat`, `whisper`); AVX2 for the fast paths |
-| Sound | The PC speaker only: beeps and tunes, which many modern laptops don't wire to anything |
-| Mouse | Only where the firmware offers one (`paint`); many don't |
-
-**ThinkPad X1 Extreme Gen 5 only (`PROFILE=thinkpad`), TryonOS's own drivers:**
-
-| What | The hardware it's written for | Driver |
-| --- | --- | --- |
-| Speakers and headphones | Intel HD Audio controller (8086:51c8, Alder Lake) with a Realtek ALC287 codec | `src/drivers/sound/hda/` |
-| Built-in microphones | Two digital mics on Intel's audio DSP (cAVS 2.5, Tiger Lake / Alder Lake), running Intel's Sound Open Firmware (`sof-adl.ri`) | `src/drivers/sound/sof/` |
-| GPU for `gpuchat` and `whisper -gpu` | NVIDIA Ampere (GA10x; tested on the RTX 3050 Ti Laptop GPU) with NVIDIA's GSP firmware from driver 610.43.02 | `src/drivers/gpu/nvidia/` |
-
-**Other computers need other drivers.** The ThinkPad drivers aren't general drivers for
-these kinds of hardware:
-
-- **Sound:** the HD Audio driver switches on every speaker and headphone pin a codec reports,
-  so other Intel HD Audio machines may play sound. Laptops whose speakers sit behind a smart
-  amplifier (Cirrus Logic, TI and others) or need codec-specific settings will stay silent
-  until someone writes support for them. AMD's audio, USB audio, and Intel's newer SoundWire
-  designs need drivers of their own.
-- **Microphones:** only that DSP generation and its firmware file, with that microphone
-  setup. Other laptops' mics, a headset jack, or a USB microphone need new drivers. Without
-  one, `whisper` still works from recorded `.wav` and `.mp3` files.
-- **GPU:** only NVIDIA Ampere chips, with that firmware version. Other NVIDIA generations,
-  AMD and Intel graphics can't run `gpuchat` or `whisper -gpu`; `chat` and `whisper` run the
-  same models on the CPU instead.
-- **Battery, Wi-Fi, Bluetooth, webcams, fingerprint readers, card readers:** not supported on
-  any machine. TryonOS has no networking by design.
-
-New drivers go in their own folders under [`src/drivers/`](src/drivers/README.md), behind a
-Makefile switch like `HDA=1` and `NVIDIA=1`, so the plain build stays for any PC.
-`probe` (`help probe`) writes a report of a machine's hardware to `/home/probe.txt`, which is
-where a new driver starts.
 
 ## The programs
 
@@ -353,6 +194,168 @@ Qwen3-4B on the GPU answers by default; `wake ai chat 0.6b` uses the CPU instead
 it needs is kept loaded in the background, and only while hey paddy is on: `micd` (the
 microphones), `whisperd`, `gpuchatd` or `chatd`, and `voiced`. Nothing starts at boot
 unless hey paddy is on or `config`'s Startup says so.
+
+## Supported hardware
+
+TryonOS has two kinds of hardware support. Most of it comes from the PC's own UEFI firmware,
+which works on almost any x86-64 PC. A few things have TryonOS's own drivers, and those are
+written for one laptop: the **Lenovo ThinkPad X1 Extreme Gen 5** with an NVIDIA GeForce RTX
+3050 Ti. They're only built with `PROFILE=thinkpad`.
+
+**On any x86-64 PC (UEFI, or legacy BIOS through `make usb-bios`), through the firmware:**
+
+| What | How |
+| --- | --- |
+| Screen | The firmware's graphics output (GOP): text, pictures and games at any resolution it offers |
+| Keyboard | The firmware's keyboard; games also read PS/2 and USB boot keyboards directly for held keys |
+| The USB stick | The firmware's Block I/O and FAT32 drivers; TryonOS's own exFAT on top |
+| CPU | All cores (`chat`, `whisper`); AVX2 for the fast paths |
+| Sound | The PC speaker only: beeps and tunes, which many modern laptops don't wire to anything |
+| Mouse | Only where the firmware offers one (`paint`); many don't |
+
+**ThinkPad X1 Extreme Gen 5 only (`PROFILE=thinkpad`), TryonOS's own drivers:**
+
+| What | The hardware it's written for | Driver |
+| --- | --- | --- |
+| Speakers and headphones | Intel HD Audio controller (8086:51c8, Alder Lake) with a Realtek ALC287 codec | `src/drivers/sound/hda/` |
+| Built-in microphones | Two digital mics on Intel's audio DSP (cAVS 2.5, Tiger Lake / Alder Lake), running Intel's Sound Open Firmware (`sof-adl.ri`) | `src/drivers/sound/sof/` |
+| GPU for `gpuchat` and `whisper -gpu` | NVIDIA Ampere (GA10x; tested on the RTX 3050 Ti Laptop GPU) with NVIDIA's GSP firmware from driver 610.43.02 | `src/drivers/gpu/nvidia/` |
+
+**Other computers need other drivers.** The ThinkPad drivers aren't general drivers for
+these kinds of hardware:
+
+- **Sound:** the HD Audio driver switches on every speaker and headphone pin a codec reports,
+  so other Intel HD Audio machines may play sound. Laptops whose speakers sit behind a smart
+  amplifier (Cirrus Logic, TI and others) or need codec-specific settings will stay silent
+  until someone writes support for them. AMD's audio, USB audio, and Intel's newer SoundWire
+  designs need drivers of their own.
+- **Microphones:** only that DSP generation and its firmware file, with that microphone
+  setup. Other laptops' mics, a headset jack, or a USB microphone need new drivers. Without
+  one, `whisper` still works from recorded `.wav` and `.mp3` files.
+- **GPU:** only NVIDIA Ampere chips, with that firmware version. Other NVIDIA generations,
+  AMD and Intel graphics can't run `gpuchat` or `whisper -gpu`; `chat` and `whisper` run the
+  same models on the CPU instead.
+- **Battery, Wi-Fi, Bluetooth, webcams, fingerprint readers, card readers:** not supported on
+  any machine. TryonOS has no networking by design.
+
+New drivers go in their own folders under [`src/drivers/`](src/drivers/README.md), behind a
+Makefile switch like `HDA=1` and `NVIDIA=1`, so the plain build stays for any PC.
+`probe` (`help probe`) writes a report of a machine's hardware to `/home/probe.txt`, which is
+where a new driver starts.
+
+## The llm.asm connection
+
+TryonOS was inspired by **[llm.asm](https://github.com/alesha-pro/llm.asm)**, Alexey Fateev's
+exploration of an AI operating system and GPU inference close to the hardware. Seeing
+that project bring up a machine and run a model directly helped spark this one.
+
+That connection goes beyond inspiration. TryonOS's optional NVIDIA driver includes C
+ports and adaptations of llm.asm's GPU startup and communication code, and `gpuchat`
+uses selected llm.asm assembly kernels for inference. TryonOS builds its own shell,
+apps, games, and runtime around that work.
+
+**Credit where it's due:** the GPU path owes a great deal to llm.asm. Its MIT copyright
+and permission notice is preserved in [third_party/llm.asm/LICENSE](third_party/llm.asm/LICENSE), with a
+[file-by-file driver attribution](src/drivers/gpu/nvidia/README.md). Downloaded sources
+are pinned to a specific upstream commit by [`make fetch`](tools/fetch.sh).
+
+
+
+## Take it for a spin
+
+The current build workflow is for **macOS with Homebrew**. It uses Clang/LLD to build
+x86-64 EFI programs, NASM for the optional GPU kernels, and QEMU for emulation.
+
+```sh
+git clone https://github.com/tryonlinux/tryonos.git
+cd tryonos
+brew install llvm lld qemu nasm python zstd
+
+# Ask which optional dependencies/data to download.
+make fetch
+
+# Build and boot a disk image in QEMU.
+make run
+```
+
+`make fetch` asks before each download and verifies the selected files against pinned
+SHA-256 hashes. You can skip models (chat, whisper, and the say voice), Bible texts, classic
+BASIC games, and NVIDIA and Intel firmware.
+The classic BASIC games (Super Star Trek, Hammurabi, Lunar and others) are there too.
+Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
+with TinyCC; awk needs `bison`, which macOS has). Choose minimp3 and shine for `.mp3` in
+`listen`, `whisper` and `rec`, stb_image (and simplewebp, for WebP) for `view` and `paint`, zstd's
+decoder for `wiki`, and SCOWL's dictionary for spell checking in `tvim` and `diary`. The default PC build does not need NVIDIA or
+llm.asm's GPU kernels.
+
+Useful host commands:
+
+| Command | What it does |
+| --- | --- |
+| `make` | Build the shell, programs, manuals, and BIOS boot files. |
+| `make image` | Create or update `build/usb.img`. |
+| `make run` | Boot the image with UEFI in QEMU. |
+| `make run-bios` | Boot it with QEMU's legacy BIOS. |
+| `make run QEMU_KEYS='-device qemu-xhci -device usb-kbd'` | Add an emulated USB keyboard. |
+| `make run CPUS=2 MEM=2G` | Use fewer emulated CPUs and less RAM. |
+
+In the QEMU window, **⌘F** toggles fullscreen; **Control–Option–G** releases the mouse.
+Close QEMU before updating the disk image it is using.
+
+At the TryonOS prompt:
+
+```text
+help
+help leap
+leap
+pinball
+texty hello.c
+tcc /home/examples/hello.c
+basic /home/examples/test1.bas
+chat -list
+config
+```
+
+`help` lists the programs actually installed in your build. `help <name>` or `man <name>`
+opens a program's manual. Most games use arrows or WASD, Space, **P** to pause, **M** for
+sound, and **Q** or **Esc** to quit; each game's manual has the exact controls.
+
+### Boot a real PC
+
+Use a FAT32 USB stick (or an exFAT one, below) and copy the build onto its mounted volume:
+
+```sh
+make usb USB=/Volumes/TRYONOS
+```
+
+Eject it, plug it into the PC, and choose it from the firmware's boot menu. The EFI
+executables are unsigned, so Secure Boot must permit them. For a legacy BIOS machine,
+the additional `make usb-bios DISK=/dev/diskN` step installs boot sectors; check the
+device carefully, since that command writes to the selected disk.
+
+FAT32 can't hold a file over 4 GB. For bigger files (an offline Wikipedia, a big model),
+`make usb-format DISK=/dev/diskN` erases the stick and makes it exFAT: a small FAT32
+partition `BOOT` that PCs boot from (shown as `/boot`; with room before it for the BIOS
+boot code), and an exFAT partition `TRYONOS` with everything else, which becomes `/`.
+Big things go in `/data`, a folder each (`/data/models`, `/data/wikipedia`). Then
+`make usb USB=/Volumes/TRYONOS` (it fills `BOOT` too) and `make usb-bios` as above.
+
+The optional ThinkPad/NVIDIA build is:
+
+```sh
+make usb PROFILE=thinkpad USB=/Volumes/TRYONOS
+```
+
+This enables `gpu` and, when NASM is available, `gpuchat`. Fetch their llm.asm sources
+and NVIDIA firmware first. The GPU work targets Ampere/RTX 30 hardware and has been
+developed around a ThinkPad X1 Extreme Gen 5 with an RTX 3050 Ti. It is not a general
+NVIDIA driver. See [`help gpu`](man/gpu.txt) and [`help gpuchat`](man/gpuchat.txt).
+
+The same profile turns on Intel HD Audio (`HDA=1`): sound through the laptop's speakers,
+and the built-in microphones. Those microphones sit behind Intel's audio DSP, which only
+runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware release
+(pinned and checked like everything else) and `make usb` copies it to `/sof`. Then `rec`,
+`micd`, and hey paddy work; see [`help rec`](man/rec.txt) and [`help wake`](man/wake.txt).
 
 ## Under the hood
 
