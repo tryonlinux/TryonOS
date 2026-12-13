@@ -192,7 +192,7 @@ written for one laptop: the **Lenovo ThinkPad X1 Extreme Gen 5** with an NVIDIA 
 | --- | --- | --- |
 | Speakers and headphones | Intel HD Audio controller (8086:51c8, Alder Lake) with a Realtek ALC287 codec | `src/drivers/sound/hda/` |
 | Built-in microphones | Two digital mics on Intel's audio DSP (cAVS 2.5, Tiger Lake / Alder Lake), running Intel's Sound Open Firmware (`sof-adl.ri`) | `src/drivers/sound/sof/` |
-| GPU for `gpuchat` | NVIDIA Ampere (GA10x; tested on the RTX 3050 Ti Laptop GPU) with NVIDIA's GSP firmware from driver 610.43.02 | `src/drivers/gpu/nvidia/` |
+| GPU for `gpuchat` and `whisper -gpu` | NVIDIA Ampere (GA10x; tested on the RTX 3050 Ti Laptop GPU) with NVIDIA's GSP firmware from driver 610.43.02 | `src/drivers/gpu/nvidia/` |
 
 **Other computers need other drivers.** The ThinkPad drivers aren't general drivers for
 these kinds of hardware:
@@ -206,7 +206,8 @@ these kinds of hardware:
   setup. Other laptops' mics, a headset jack, or a USB microphone need new drivers. Without
   one, `whisper` still works from recorded `.wav` and `.mp3` files.
 - **GPU:** only NVIDIA Ampere chips, with that firmware version. Other NVIDIA generations,
-  AMD and Intel graphics can't run `gpuchat`; `chat` runs the same models on the CPU instead.
+  AMD and Intel graphics can't run `gpuchat` or `whisper -gpu`; `chat` and `whisper` run the
+  same models on the CPU instead.
 - **Battery, Wi-Fi, Bluetooth, webcams, fingerprint readers, card readers:** not supported on
   any machine. TryonOS has no networking by design.
 
