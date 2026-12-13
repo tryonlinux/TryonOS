@@ -13,6 +13,10 @@
 #   shine                third_party/shine/    the mp3 encoder (LGPL 2), github.com/toots/shine
 #   stb_image            third_party/stb/      pictures for view and paint (public domain or MIT),
 #                                          github.com/nothings/stb
+#   simplewebp           third_party/simplewebp/  WebP pictures (Wikipedia's) for view, paint and wiki
+#                                          (BSD), github.com/MikuAuahDark/simplewebp
+#   zstd decoder         third_party/zstd/     unpacks Kiwix .zim files for wiki (BSD), zstd's
+#                                          educational decoder, github.com/facebook/zstd
 #   SCOWL en_US          third_party/scowl/    the spelling dictionary for tvim and diary (SCOWL's
 #                                          permissive licence), github.com/en-wl/wordlist
 #   Bibles               bible/            KJV, ASV, Douay-Rheims (public domain), from
@@ -57,6 +61,10 @@ SHINE_COMMIT=85b0578207e21fc2c35ee4b7128573d3eec98ada
 SHINE_URL=https://codeload.github.com/toots/shine/tar.gz/$SHINE_COMMIT
 STB_COMMIT=21866938dc8288aec83f31bb02e655a0d3847cd7
 STB_URL=https://raw.githubusercontent.com/nothings/stb/$STB_COMMIT
+WEBP_COMMIT=749fea4390dff4fcc5dec7dcae8cb7a8da95d63a
+WEBP_URL=https://raw.githubusercontent.com/MikuAuahDark/simplewebp/$WEBP_COMMIT
+ZSTD_COMMIT=f8745da6ff1ad1e7bab384bd1f9d742439278e99
+ZSTD_URL=https://raw.githubusercontent.com/facebook/zstd/$ZSTD_COMMIT
 SCOWL_REL=2026.02.25
 SCOWL_URL=https://github.com/en-wl/wordlist/releases/download/rel-$SCOWL_REL/hunspell-en_US-$SCOWL_REL.zip
 SST_COMMIT=31c856d86720e85473ce502d006ad5feee6e180b
@@ -166,6 +174,22 @@ if step "stb_image" third_party/stb/ "about 400 KB" "reads JPEG, PNG, GIF ... fo
     mkdir -p third_party/stb
     for f in stb_image.h stb_image_write.h LICENSE; do get "$STB_URL/$f" "third_party/stb/$f" || echo "  download failed: $f"; done
     verify third_party/stb/
+fi
+if step "simplewebp" third_party/simplewebp/ "about 170 KB" "reads WebP pictures (Wikipedia's) for view, paint and wiki" \
+        "(BSD), commit ${WEBP_COMMIT:0:12} of github.com/MikuAuahDark/simplewebp"; then
+    mkdir -p third_party/simplewebp
+    for f in simplewebp.h LICENSE.md PATENTS.md; do get "$WEBP_URL/$f" "third_party/simplewebp/$f" || echo "  download failed: $f"; done
+    verify third_party/simplewebp/
+fi
+
+# ---------------------------------------------------------------- Wikipedia
+if step "zstd decoder" third_party/zstd/ "about 100 KB" "unpacks the Kiwix .zim files wiki reads" \
+        "(BSD), zstd 1.5.7's educational decoder, github.com/facebook/zstd"; then
+    mkdir -p third_party/zstd
+    get "$ZSTD_URL/doc/educational_decoder/zstd_decompress.c" third_party/zstd/zstd_decompress.c || echo "  download failed"
+    get "$ZSTD_URL/doc/educational_decoder/zstd_decompress.h" third_party/zstd/zstd_decompress.h || echo "  download failed"
+    get "$ZSTD_URL/LICENSE" third_party/zstd/LICENSE || echo "  download failed"
+    verify third_party/zstd/
 fi
 
 # ---------------------------------------------------------------- spelling

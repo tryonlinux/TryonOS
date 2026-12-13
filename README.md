@@ -49,8 +49,8 @@ booting and the low-level pieces.
   sound, and the screen, plus a live view of what's loaded.
 - **Small everyday tools.** A calculator (scientific, programmer, graphing, dates, units), a
   picture viewer, a keyboard paint program, an encrypted diary with spell checking, calendar,
-  Bible reader, music player (MP3 and WAV), text editor, and the file utilities a little OS
-  should have.
+  Bible reader, offline Wikipedia with its pictures, music player (MP3 and WAV), text editor,
+  and the file utilities a little OS should have.
 - **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
   Games can read PS/2 and USB boot keyboards directly for held keys and releases.
 
@@ -95,8 +95,8 @@ BASIC games, and NVIDIA and Intel firmware.
 The classic BASIC games (Super Star Trek, Hammurabi, Lunar and others) are there too.
 Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
 with TinyCC; awk needs `bison`, which macOS has). Choose minimp3 and shine for `.mp3` in
-`listen`, `whisper` and `rec`, stb_image for `view` and `paint`, and SCOWL's dictionary for spell checking in `tvim`
-and `diary`. The default PC build does not need NVIDIA or
+`listen`, `whisper` and `rec`, stb_image (and simplewebp, for WebP) for `view` and `paint`, zstd's
+decoder for `wiki`, and SCOWL's dictionary for spell checking in `tvim` and `diary`. The default PC build does not need NVIDIA or
 llm.asm's GPU kernels.
 
 Useful host commands:
@@ -187,10 +187,11 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`rec`](man/rec.txt) | Record from the built-in digital microphones (through Intel's audio DSP) into a 16 kHz `.wav` (or `.mp3`, with `-mp3`) for `whisper`, raised to a normal speaking level. ThinkPad build. |
 | [`wake`](man/wake.txt) | Listen for "hey paddy" at the shell prompt; what follows is written down by whisper, answered by gpuchat (Qwen3-4B, kept ready on the GPU) and spoken as it's written. Off by default. ThinkPad build. |
 | [`listen`](man/listen.txt) | Play `.wav` and `.mp3` files, folders and playlists: title and artist from the tags, shuffle, repeat, pause, skipping, and volume. |
-| [`view`](man/view.txt) | Look at pictures (JPEG, PNG, animated GIF, BMP and more): a folder at a time, zoom, turn, and slideshows; phone photos are turned upright. Requires stb_image from `make fetch`. |
+| [`view`](man/view.txt) | Look at pictures (JPEG, PNG, WebP, animated GIF, BMP and more): a folder at a time, zoom, turn, and slideshows; phone photos are turned upright. Requires stb_image from `make fetch`. |
 | [`paint`](man/paint.txt) | Draw with the keyboard (or a mouse, where the firmware has one): brush, lines, boxes, ovals, fill, text, 16 colours and undo; saves `.png`. Requires stb_image from `make fetch`. |
 | [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, “on this day,” and spell checking (F7). |
 | [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
+| [`wiki`](man/wiki.txt) | Read Wikipedia offline from Kiwix `.zim` files in `/data/wikipedia`: search titles, follow links, go back, jump to sections, random articles, and the pictures in the page (or full screen). Requires the zstd decoder from `make fetch`, and a `.zim` from download.kiwix.org. |
 | [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |
 | [`calc`](man/calc.txt) | A calculator with Standard, Scientific, Programmer (HEX/DEC/OCT/BIN, bit keypad), Graphing and Date modes, twelve unit converters, memory and history. |
 
@@ -316,7 +317,7 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | --- | --- |
 | [`src/os.c`](src/os.c) | Shell, command editing, completion, and help. |
 | [`src/lib.c`](src/lib.c), [`src/lib.h`](src/lib.h) | Shared runtime and firmware interfaces. |
-| [`src/con.c`](src/con.c) | Fast pixel-backed text console and the original T-through-O boot logo. |
+| [`src/con.c`](src/con.c) | Fast pixel-backed text console (programs can set its colours and put pictures among the text) and the original T-through-O boot logo. |
 | [`src/gfx.c`](src/gfx.c), [`src/gfx.h`](src/gfx.h) | Shared drawing and game helpers. |
 | [`src/keys.c`](src/keys.c) | Scoped direct keyboard input, held state, events, and firmware handoff. |
 | [`src/bin/`](src/bin/) | Standalone programs, including `apps/`, `games/`, and `system/`. |
@@ -328,7 +329,8 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
 | [`src/exfat.c`](src/exfat.c) | exFAT, read and write, for sticks with no 4 GB file limit (plain C that also builds on the Mac). |
 | [`src/spell.c`](src/spell.c) | Spell checking and suggestions for `tvim` and `diary`, from `/dict/words.txt` ([`tools/words.py`](tools/words.py) makes it from SCOWL's dictionary, from `make fetch`). |
-| [`src/image/`](src/image/) | Pictures for `view` and `paint`: stb_image reads them, stb_image_write saves PNGs (from `make fetch`). |
+| [`src/image/`](src/image/) | Pictures for `view`, `paint` and `wiki`: stb_image reads them, simplewebp reads WebP, stb_image_write saves PNGs (from `make fetch`). |
+| [`src/wiki/`](src/wiki/) | Kiwix `.zim` files for `wiki`: the directory, title index and clusters, unpacked by zstd's educational decoder (from `make fetch`). |
 | [`src/mp3/`](src/mp3/) | `.mp3` for `listen`, `whisper` and `rec`: minimp3 decodes, shine encodes (both from `make fetch`). |
 | [`src/gbc/`](src/gbc/) | The Game Boy: CPU, memory and cartridges, picture, and sound, in plain C that also builds on the Mac. |
 | [`man/`](man/) | The manuals shown by `help`. |
@@ -416,8 +418,15 @@ currently tailored to macOS; other host platforms need build-workflow changes.
   [LGPL 2](third_party/shine/COPYING). Downloaded separately; encodes `.mp3` for `rec`, built
   unchanged (less its AVX2 file) via `src/mp3/`.
 - **stb_image and stb_image_write:** Sean Barrett and contributors, [public domain or MIT](third_party/stb/LICENSE).
-- **SCOWL (the spelling dictionary):** Kevin Atkinson and contributors, [SCOWL's permissive licence](third_party/scowl/README_en_US.txt).
   Downloaded separately; read pictures for `view` and `paint` and save PNGs, built unchanged via `src/image/`.
+- **simplewebp:** Miku AuahDark, from Google's libwebp, [BSD 3-clause](third_party/simplewebp/LICENSE.md)
+  (with WebM's patent grant). Downloaded separately; reads WebP pictures, built unchanged via `src/image/`.
+- **zstd's educational decoder:** Meta Platforms and contributors, [BSD 3-clause](third_party/zstd/LICENSE).
+  Downloaded separately; unpacks `.zim` files for `wiki`, built unchanged via `src/wiki/zstd.c`.
+  `make usb` copies the stb, simplewebp and zstd licences to `/man/licences/` on the stick.
+- **Wikipedia:** none is included. `wiki` reads Kiwix `.zim` files you download yourself; their
+  text is CC BY-SA 4.0 (each article ends with its notice), their pictures under their own licences.
+- **SCOWL (the spelling dictionary):** Kevin Atkinson and contributors, [SCOWL's permissive licence](third_party/scowl/README_en_US.txt).
 - **Sound Open Firmware:** Intel Corporation, BSD 3-clause. Intel's signed build runs on the
   audio DSP for the built-in microphones; downloaded separately by `make fetch` (its licence
   is copied to `/sof/LICENCE.txt`). The steps that load it follow Zephyr's `cavstool.py`

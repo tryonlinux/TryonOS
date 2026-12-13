@@ -17,7 +17,7 @@ VIEW - look at pictures: photos, drawings, screenshots
   s                       slideshow on or off
   q or Esc                back to the shell
 
-It reads JPEG (.jpg, .jpeg, also progressive ones), PNG, GIF (animated
+It reads JPEG (.jpg, .jpeg, also progressive ones), PNG, WebP, GIF (animated
 ones move), BMP, TGA, PSD, and PNM (.ppm, .pgm).
 
 Pictures fit the screen. Big ones are shrunk smoothly; small ones grow

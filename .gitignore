@@ -38,5 +38,9 @@ __pycache__/
 !/third_party/shine/COPYING
 /third_party/stb/*
 !/third_party/stb/LICENSE
+/third_party/simplewebp/*
+!/third_party/simplewebp/LICENSE.md
+/third_party/zstd/*
+!/third_party/zstd/LICENSE
 /third_party/scowl/*
 !/third_party/scowl/README_en_US.txt

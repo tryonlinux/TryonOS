@@ -82,7 +82,14 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
 - **mp3:** `src/mp3/mp3.c` wraps minimp3 (decode) and shine (encode), fetched into `third_party/`.
   Third-party C builds against `src/clib`'s few headers, with `src/clib/clib.c` (memory that keeps
   block sizes, for realloc; strlen ...). listen, whisper and rec get `-DMP3` only when both are
-  fetched; view and paint get `-DPICTURES` when stb_image is (`src/image`).
+  fetched; view, paint and wiki get `-DPICTURES` when stb_image is (`src/image`, plus WebP
+  with `-DWEBP` when simplewebp is).
+- **Wikipedia:** `wiki` reads Kiwix `.zim` files (`src/wiki/zim.c`: directory, title listing,
+  clusters) from `/data/wikipedia`. zstd's educational decoder (`src/wiki/zstd.c`, `-DZSTD`)
+  calls exit() on bad data; that longjmps back into zim.c. Pictures go among the text through
+  `con_cell`/`con_pixels`/`con_hold` (lib.h; con.c's CON_PIXELS table), so a shell built
+  before that shows them as `[Picture n]` links. Test with the small
+  `wikipedia_en_ray-charles_maxi` file.
 - **Spelling:** `src/spell.c` (EXTRA for tvim and diary) checks words against `/dict/words.txt`,
   which `tools/words.py` makes from SCOWL's en_US Hunspell files (`make fetch`) by expanding
   their affixes. The diary keeps its added words in the vault, never in `/home/.words`.

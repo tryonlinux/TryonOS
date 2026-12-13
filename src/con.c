@@ -161,15 +161,40 @@ static void present(void) {
 // to write, and millions of pixels on a big screen) for every line made a full screen crawl.
 // Small changes (typing, a line of text) go out now; big ones at most every THROTTLE_US,
 // and the timer below sends what's left when the text stops.
+static u64 held;                               // con_hold: when it began (0: not held)
+enum { HOLD_MAX_US = 500000 };                  // (a program that forgets to let go)
+static int holding(void) { return held && time_us() - held < HOLD_MAX_US; }
 static void update(void) {
+    if (holding()) return;
     // (and at most a quarter of the time on big updates, if the screen is that slow)
     u64 wait = present_us * 3 > THROTTLE_US ? present_us * 3 : THROTTLE_US;
     if (dirty1 - dirty0 <= 2 * gh || time_us() - last_present >= wait) present();
 }
 static void tick(void *event, void *context) {
     (void)event; (void)context;
-    if (!busy && dirty1 > dirty0 && screen->Mode->Mode == laid_mode) present();
+    if (!busy && !holding() && dirty1 > dirty0 && screen->Mode->Mode == laid_mode) present();
 }
+// Pictures among the text (CON_PIXELS in lib.h)
+static void px_cell(int *w, int *h) { *w = gw; *h = gh; }
+static void px_hold(int on) {
+    held = on ? time_us() | 1 : 0;
+    if (!on && !busy && screen->Mode->Mode == laid_mode) present();
+}
+static void px_put(int x, int y, const u32 *px, int w, int h, int stride) {
+    busy = 1;
+    int x0 = x < 0 ? 0 : x, x1 = x + w > tw ? tw : x + w;
+    for (int r = 0; r < h; r++) {
+        int yy = y + r;
+        if (yy < 0 || yy >= th || x1 <= x0) continue;
+        u32 *to = row_at(yy / gh) + (u64)(yy % gh) * tw;
+        memcpy(to + x0, px + (u64)r * stride + (x0 - x), (u64)(x1 - x0) * 4);
+    }
+    int a = y < 0 ? 0 : y, b = y + h > th ? th : y + h;
+    if (b > a) dirty(a, b);
+    if (!holding()) update();
+    busy = 0;
+}
+static CON_PIXELS pixels = { CON_PIXELS_MAGIC, px_cell, px_put, px_hold };
 static void draw(int c, int r) {
     const GLYPH *g = glyph(cell_ch[r * cols + c]);
     u8 at = cell_at[r * cols + c];
@@ -384,6 +409,8 @@ int con_fast_start(void) {
     ST->ConOut = &fast;
     static EFI_GUID colours_id = CON_COLOURS_GUID;
     BS->InstallConfigurationTable(&colours_id, &colours);
+    static EFI_GUID pixels_id = CON_PIXELS_GUID;
+    BS->InstallConfigurationTable(&pixels_id, &pixels);
     EFI_EVENT ev;                               // timer, every 40 ms (in 100 ns units)
     if (!ERR(BS->CreateEvent(0x80000200, 8, (void *)tick, 0, &ev)))
         ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(ev, 1, THROTTLE_US * 10);

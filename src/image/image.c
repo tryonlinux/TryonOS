@@ -48,12 +48,40 @@ static int orientation(const unsigned char *d, unsigned long long n) {
     return 0;
 }
 
+// WebP (Wikipedia's pictures in Kiwix files), with simplewebp when make fetch has it: RGBA bytes
+#ifdef WEBP
+#define SIMPLEWEBP_DISABLE_STDIO
+#define SIMPLEWEBP_IMPLEMENTATION
+#include "simplewebp.h"
+static unsigned char *webp(const unsigned char *data, unsigned long long len, int *x, int *y) {
+    simplewebp *s;
+    simplewebp_error e = simplewebp_load_from_memory((void *)data, (size_t)len, 0, &s);
+    if (e) { stbi__err(simplewebp_get_error_text(e), 0); return 0; }
+    size_t w, h;
+    simplewebp_get_dimensions(s, &w, &h);
+    unsigned char *px = w && h && w * h < (1u << 28) ? malloc(w * h * 4) : 0;
+    if (!px) { simplewebp_unload(s); stbi__err("too big", 0); return 0; }
+    e = simplewebp_decode(s, px, 0);
+    simplewebp_unload(s);
+    if (e) { free(px); stbi__err(simplewebp_get_error_text(e), 0); return 0; }
+    *x = (int)w; *y = (int)h;
+    return px;
+}
+#else
+static unsigned char *webp(const unsigned char *data, unsigned long long len, int *x, int *y) {
+    (void)data; (void)len; (void)x; (void)y;
+    stbi__err("WebP isn't built in (make fetch gets simplewebp)", 0);
+    return 0;
+}
+#endif
+
 unsigned *image_read(const unsigned char *data, unsigned long long len, int *w, int *h, int *frames, int **delays) {
     int x, y, comp, z = 1;
     unsigned char *px;
     *frames = 1; *delays = 0;
     if (len > 0x7fffffff) { stbi__err("too big", "the file is over 2 GB"); return 0; }
     if (len >= 6 && !memcmp(data, "GIF", 3)) px = stbi_load_gif_from_memory(data, (int)len, delays, &x, &y, &z, &comp, 4);
+    else if (len >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4)) px = webp(data, len, &x, &y);
     else px = stbi_load_from_memory(data, (int)len, &x, &y, &comp, 4);
     if (!px) return 0;
     unsigned *out = (unsigned *)px;                            // RGBA bytes -> 0xAARRGGBB, in place

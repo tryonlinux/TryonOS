@@ -69,7 +69,27 @@ SCOWL
 stb_image
   view and paint read pictures with stb_image, and paint saves PNGs with
   stb_image_write, both by Sean Barrett and others: github.com/nothings/stb,
-  commit 21866938dc82, unchanged. Public domain (or MIT, if you prefer).
+  commit 21866938dc82, unchanged. Public domain (or MIT, if you prefer):
+  /man/licences/stb.txt.
+
+simplewebp
+  view, paint and wiki read WebP pictures with simplewebp, by Miku
+  AuahDark, made from Google's libwebp: github.com/MikuAuahDark/simplewebp,
+  commit 749fea4390df, unchanged. Copyright (c) 2010 Google Inc., 2023
+  Miku AuahDark. BSD 3-clause licence, with the WebM project's patent
+  grant: their full text is in /man/licences/simplewebp.txt and
+  simplewebp-patents.txt.
+
+zstd
+  wiki unpacks Kiwix's .zim files with zstd's educational decoder, from
+  zstd 1.5.7: github.com/facebook/zstd, doc/educational_decoder,
+  unchanged. Copyright (c) Meta Platforms, Inc. and affiliates. BSD
+  3-clause licence, in full in /man/licences/zstd.txt.
+
+Wikipedia
+  wiki reads .zim files made by Kiwix (kiwix.org); none come with
+  TryonOS. Wikipedia's text is by its editors, under Creative Commons
+  Attribution-ShareAlike 4.0; its pictures have their own licences.
 
 Lua
   lua is Lua 5.4.9, by Roberto Ierusalimschy, Luiz Henrique de

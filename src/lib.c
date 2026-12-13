@@ -357,6 +357,29 @@ int con_palette(const u32 *rgb) {
     memcpy(c->rgb, rgb ? rgb : c->standard, sizeof c->rgb);
     return 1;
 }
+static CON_PIXELS *con_px(void) {
+    static EFI_GUID id = CON_PIXELS_GUID;
+    CON_PIXELS *p = config_table(&id);
+    return p && p->magic == CON_PIXELS_MAGIC ? p : 0;
+}
+int con_cell(int *w, int *h) {
+    CON_PIXELS *p = con_px();
+    if (!p) return 0;
+    p->cell(w, h);
+    return 1;
+}
+int con_pixels(int x, int y, const u32 *px, int w, int h, int stride) {
+    CON_PIXELS *p = con_px();
+    if (!p) return 0;
+    flush();
+    p->pixels(x, y, px, w, h, stride);
+    return 1;
+}
+void con_hold(int on) {
+    CON_PIXELS *p = con_px();
+    flush();
+    if (p) p->hold(on);
+}
 void con_size(int *cols, int *rows) {
     UINTN c = 80, r = 25;
     ST->ConOut->QueryMode(ST->ConOut, ST->ConOut->Mode->Mode, &c, &r);

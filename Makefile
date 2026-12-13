@@ -194,15 +194,29 @@ endif
 # Pictures (src/image): stb_image reads them (JPEG, PNG, GIF, BMP ...), stb_image_write saves
 # PNGs, if make fetch has them (public domain). view and paint get -DPICTURES.
 IMAGE_LIBS := $(and $(wildcard third_party/stb/stb_image.h),$(wildcard third_party/stb/stb_image_write.h))
+# WebP too when make fetch has simplewebp (BSD).
 IMAGE_OBJ := build/image/image.o $(CLIB_OBJ)
-build/image/image.o: src/image/image.c src/image/image.h $(wildcard third_party/stb/*.h)
+WEBP_FLAGS := $(if $(wildcard third_party/simplewebp/simplewebp.h),-DWEBP -Ithird_party/simplewebp)
+build/image/image.o: src/image/image.c src/image/image.h $(wildcard third_party/stb/*.h third_party/simplewebp/*.h)
 	@mkdir -p build/image
-	$(CC) $(CLIB_CFLAGS) -Ithird_party/stb -c -o $@ $<
+	$(CC) $(CLIB_CFLAGS) -Ithird_party/stb $(WEBP_FLAGS) -c -o $@ $<
 ifneq ($(IMAGE_LIBS),)
-IMAGE_PROGS := apps/view apps/paint
+IMAGE_PROGS := apps/view apps/paint apps/wiki
 $(foreach p,$(IMAGE_PROGS),$(eval EXTRA_$(p) += $(IMAGE_OBJ)))
 $(foreach p,$(IMAGE_PROGS),$(eval CFLAGS_$(p) += -DPICTURES))
 $(foreach p,$(IMAGE_PROGS),$(eval build/bin/$(p).efi: $(IMAGE_OBJ) src/image/image.h))
+endif
+# wiki: Kiwix .zim files (src/wiki/zim.c); their clusters are zstd, unpacked by zstd's
+# educational decoder (third_party/zstd, BSD) when make fetch has it.
+EXTRA_apps/wiki += src/wiki/zim.c
+build/bin/apps/wiki.efi: src/wiki/zim.c src/wiki/zim.h
+ifneq ($(wildcard third_party/zstd/zstd_decompress.c),)
+EXTRA_apps/wiki := $(filter-out $(CLIB_OBJ),$(EXTRA_apps/wiki)) build/wiki/zstd.o $(CLIB_OBJ)
+CFLAGS_apps/wiki += -DZSTD
+build/bin/apps/wiki.efi: build/wiki/zstd.o
+build/wiki/zstd.o: src/wiki/zstd.c third_party/zstd/zstd_decompress.c third_party/zstd/zstd_decompress.h
+	@mkdir -p build/wiki
+	$(CC) $(CLIB_CFLAGS) -Ithird_party/zstd -c -o $@ $<
 endif
 
 # gbc: the Game Boy (src/gbc), and its test ROMs run on the Mac (make gbc-test)
@@ -323,6 +337,11 @@ define install
 	cp -X third_party/pocket-tts/LICENSE "$(1)/bin/apps/say-credits/LICENSE.txt"
 	cp -X third_party/pocket-tts/TRYONOS.md "$(1)/bin/apps/say-credits/PORT.md"
 	cp -X docs/voice.md "$(1)/bin/apps/say-credits/README.md"
+	@# Licences of downloaded code built into programs (BSD and MIT want their text kept with them)
+	mkdir -p "$(1)/man/licences"
+	@if [ -f third_party/zstd/LICENSE ]; then cp -X third_party/zstd/LICENSE "$(1)/man/licences/zstd.txt"; fi
+	@if [ -f third_party/simplewebp/LICENSE.md ]; then cp -X third_party/simplewebp/LICENSE.md "$(1)/man/licences/simplewebp.txt" && cp -X third_party/simplewebp/PATENTS.md "$(1)/man/licences/simplewebp-patents.txt"; fi
+	@if [ -f third_party/stb/LICENSE ]; then cp -X third_party/stb/LICENSE "$(1)/man/licences/stb.txt"; fi
 	cp -RX examples/ "$(1)/home/examples/"
 	rm -rf "$(1)/home/examples/native"    # built on the Mac with clang (needs src/lib.h): not for tcc
 	@# Models: in /data/models on an exFAT stick ($(2) is its /data), whole; on a FAT32 one in

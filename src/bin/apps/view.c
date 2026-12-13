@@ -20,7 +20,7 @@
 #include "../../image/image.h"
 #endif
 
-ABOUT("[-slideshow [seconds]] [picture|folder ...]", "look at pictures: JPEG, PNG, GIF, BMP (arrows: next/back, z zoom, q quit)")
+ABOUT("[-slideshow [seconds]] [picture|folder ...]", "look at pictures: JPEG, PNG, WebP, GIF, BMP (arrows: next/back, z zoom, q quit)")
 
 #define MAXP 8000
 #define PATHN 260
@@ -38,7 +38,7 @@ static int wends(const CHAR16 *s, const char *ext) {
     return 1;
 }
 static int picture(const CHAR16 *s) {
-    static const char *ext[] = { ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp", ".tga", ".psd", ".ppm", ".pgm", ".pnm", ".pic", 0 };
+    static const char *ext[] = { ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp", ".tga", ".psd", ".ppm", ".pgm", ".pnm", ".pic", ".webp", 0 };
     for (int i = 0; ext[i]; i++) if (wends(s, ext[i])) return 1;
     return 0;
 }

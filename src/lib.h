@@ -75,6 +75,22 @@ int con_palette(const u32 *rgb);
 typedef struct { u64 magic; u32 rgb[16], standard[16]; } CON_COLOURS;   // the console's, shared
 #define CON_COLOURS_GUID { 0x5b7c2e91, 0x4d3a, 0x4f6e, { 0x8a, 0x17, 0xc2, 0x6e, 0x90, 0x3b, 0x5d, 0x48 } }
 #define CON_COLOURS_MAGIC 0x73726f6c6f636e6full
+// Pictures among the text (wiki's): con_cell gives a character cell's size in pixels (0 if
+// the console can't do this: only TryonOS's own can). con_pixels puts a w x h picture
+// (0xRRGGBB, stride pixels a row) at pixel x, y of the text area, clipped to it; text drawn
+// there later covers it. con_hold(1) keeps changes off the screen until con_hold(0), so a
+// screen can be drawn (text, then pictures) without flickering.
+int con_cell(int *w, int *h);
+int con_pixels(int x, int y, const u32 *px, int w, int h, int stride);
+void con_hold(int on);
+typedef struct {
+    u64 magic;
+    void (*cell)(int *w, int *h);
+    void (*pixels)(int x, int y, const u32 *px, int w, int h, int stride);
+    void (*hold)(int on);
+} CON_PIXELS;
+#define CON_PIXELS_GUID { 0x0f3e8a42, 0x91c7, 0x4b5d, { 0xa6, 0x2e, 0x7d, 0x14, 0xc8, 0x53, 0xe9, 0x0b } }
+#define CON_PIXELS_MAGIC 0x736c6578697063ull
 
 // Keyboard. Printable and control characters come back as themselves (Ctrl+S = 19);
 // special keys as K_* values.

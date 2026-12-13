@@ -1,0 +1,48 @@
+WIKI - read Wikipedia offline, with its pictures
+
+  wiki                       the main page (if there are several files, choose one)
+  wiki Ray Charles           that article, or the titles that start like it
+  wiki top.zim               that file (in /data/wikipedia, or a path)
+  wiki top.zim moon          that file, at that article
+
+  Up/Down, PgUp/PgDn, Space  read on (Home and End too)
+  Tab or right / left        choose the next / the last link (lit up)
+  Enter                      follow the link, or look at the picture
+  Backspace                  back where you were
+  s                          search the titles: type, Up/Down, Enter
+  t                          the article's contents: jump to a section
+  p                          the article's pictures, full screen
+                             (left/right: the others, Esc: back)
+  i                          pictures in the page, or as [Picture n] links
+  / and n                    find words in the article, and again
+  r                          a random article
+  m                          the main page
+  f                          another .zim file
+  q or Esc                   back to the shell
+
+Wikipedia comes from Kiwix as one .zim file. Get one on another
+computer from download.kiwix.org/zim/wikipedia and copy it into
+/data/wikipedia on the stick (an exFAT stick: they're bigger than
+FAT32's 4 GB limit). wiki also looks in /home/wikipedia, /wikipedia,
+/data and /home. Some English ones:
+
+  wikipedia_en_top_maxi       the most-read articles, pictures   7 GB
+  wikipedia_en_all_mini       every article, its start only     13 GB
+  wikipedia_en_all_nopic      every article, no pictures        49 GB
+  wikipedia_en_all_maxi       everything                       119 GB
+
+There are smaller ones on single subjects too (medicine, history,
+astronomy, movies, football ...), and other sites Kiwix makes the same
+way. Links only go to articles in the file: a smaller file leaves the
+rest out.
+
+Articles are shown as text: headings, lists, tables row by row, and the
+infobox, with the pictures where they are in the article (choose one
+with Tab and press Enter to see it full screen). Formulas show as their TeX.
+References and boxes that link to other articles are left out.
+
+Search goes by the start of titles. It tries what you typed, then with
+capitals ("ray charles" finds Ray Charles).
+
+Needs the zstd decoder from make fetch (Kiwix files are zstd-packed),
+and stb_image and simplewebp for the pictures (WebP).
