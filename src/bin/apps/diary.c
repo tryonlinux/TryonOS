@@ -607,25 +607,68 @@ static void layout(const char *s, int n, int w) {
 }
 static int line_of(int at) { int l = 0; while (l + 1 < nlay && lay[l + 1] <= at) l++; return l; }
 
-// The text, scrolled so cur shows; [ha, hb) in red (the word the spelling check is on).
+// What the screen shows, a cell at a time, so typing only rewrites the lines that changed (no
+// clearing, no flashing). It holds the diary's text: wiped when the writing ends.
+enum { SH_ROWS = 160, SH_COLS = 400 };
+static CHAR16 sh_ch[SH_ROWS][SH_COLS];
+static u8 sh_at[SH_ROWS][SH_COLS];
+static int sh_valid, live_spell;               // live_spell: the dictionary is loaded, words are checked as you type
+static void sh_forget(void) { wipe(sh_ch, sizeof sh_ch); wipe(sh_at, sizeof sh_at); sh_valid = 0; }
+static void sh_row(int row, const CHAR16 *ch, const u8 *at) {
+    int w = cols - 1 < SH_COLS ? cols - 1 : SH_COLS;
+    if (row < 0 || row >= SH_ROWS) return;
+    if (memeq(sh_ch[row], ch, w * sizeof(CHAR16)) && memeq(sh_at[row], at, w)) return;
+    memcpy(sh_ch[row], ch, w * sizeof(CHAR16)); memcpy(sh_at[row], at, w);
+    con_goto(0, row);
+    int a = -1;
+    for (int i = 0; i < w; i++) { if (at[i] != a) con_attr(a = at[i]); putw(ch[i]); }
+    con_attr(0x07);
+}
+static void sh_dirty(int row) { if (row >= 0 && row < SH_ROWS) sh_at[row][0] = 0xff; }
+// The text, scrolled so cur shows; misspelt words in red (not the one being typed at cur), and
+// [ha, hb) white on red (the word the F7 check is on).
 static void ed_draw(const char *heading, int cur, int *top, int ha, int hb) {
-    int w = cols - 2, h = rows - 3;
+    int w = cols - 2, h = rows - 3, cw = cols - 1 < SH_COLS ? cols - 1 : SH_COLS;
     layout(ed.p, ed.len, w);
     int cl = line_of(cur);
     if (cl < *top) *top = cl;
     if (cl >= *top + h) *top = cl - h + 1;
-    con_clear();
-    bar(0, heading, 0);
-    for (int r = 0; r < h && *top + r < nlay; r++) {
-        int a = lay[*top + r], b = *top + r + 1 < nlay ? lay[*top + r + 1] : ed.len;
-        while (b > a && (ed.p[b - 1] == '\n')) b--;
-        con_goto(1, r + 1);
-        if (ha < hb && ha < b && hb > a) {
-            int x = ha > a ? ha : a, y = hb < b ? hb : b;
-            show(ed.p + a, x - a, -1);
-            con_attr(0x4f); show(ed.p + x, y - x, -1); con_attr(0x07);
-            show(ed.p + y, b - y, -1);
-        } else show(ed.p + a, b - a, w);
+    if (!sh_valid) {
+        con_attr(0x07); con_clear();
+        bar(0, heading, 0);
+        for (int r = 1; r < rows - 1; r++) sh_dirty(r);
+        sh_valid = 1;
+    }
+    static CHAR16 ch[SH_COLS];
+    static u8 at[SH_COLS], bad[SH_COLS * 4];
+    for (int r = 0; r < h + 1; r++) {              // the text's rows, and the empty one under them
+        for (int i = 0; i < cw; i++) { ch[i] = ' '; at[i] = 0x07; }
+        if (r < h && *top + r < nlay) {
+            int a = lay[*top + r], b = *top + r + 1 < nlay ? lay[*top + r + 1] : ed.len;
+            while (b > a && (ed.p[b - 1] == '\n')) b--;
+            if (b - a > (int)sizeof bad) b = a + (int)sizeof bad;
+            memset(bad, 0, b - a);
+            int x, y, i = 0;
+            while (live_spell && spell_next_bad(ed.p + a, b - a, i, &x, &y)) {
+                if (!(a + x <= cur && cur <= a + y)) for (int k = x; k < y; k++) bad[k] = 1;
+                i = y;
+            }
+            int c = 1;
+            for (int j = a; j < b && c < cw; ) {         // UTF-8 to cells
+                u8 u = (u8)ed.p[j];
+                u32 cp = u;
+                int k = u < 0x80 ? 1 : (u & 0xe0) == 0xc0 ? 2 : (u & 0xf0) == 0xe0 ? 3 : (u & 0xf8) == 0xf0 ? 4 : 1;
+                if (k > 1) { cp = u & (0x7f >> k); for (int q = 1; q < k && j + q < b; q++) cp = cp << 6 | (ed.p[j + q] & 63); }
+                if (cp == '\t') cp = ' ';
+                if (cp >= 32) {
+                    ch[c] = cp < 0x10000 ? (CHAR16)cp : '?';
+                    at[c] = j >= ha && j < hb ? 0x4f : bad[j - a] ? 0x0c : 0x07;
+                    c++;
+                }
+                j += k;
+            }
+        }
+        sh_row(r + 1, ch, at);
     }
 }
 static void ed_replace(int a, int b, const char *s) {   // ed[a, b) becomes s
@@ -647,6 +690,7 @@ static int spell_text(const char *heading, int *cur, int *top) {
         int n = spell_suggest(word, b - a, sug, 9);
         seen++;
         ed_draw(heading, a, top, a, b);
+        sh_dirty(rows - 2);
         con_goto(0, rows - 2); con_attr(0x0f); pad(cols - 1); con_goto(1, rows - 2);
         con_attr(0x0c); show(word, b - a, -1); con_attr(0x07); print(":");
         int used = 2 + (b - a);
@@ -660,6 +704,7 @@ static int spell_text(const char *heading, int *cur, int *top) {
         con_attr(0x07);
         footer("  1-9: change   a: add to the diary's words   i: skip   I: skip all   c: type it   Esc: stop");
         int k = key();
+        sh_dirty(rows - 2); sh_dirty(rows - 1);
         if ((k >= '1' && k < '1' + n) || ((k == '\r' || k == '\n') && n)) {
             const char *s = sug[k >= '1' && k <= '9' ? k - '1' : 0];
             ed_replace(a, b, s); i = a + slen(s); changed++;
@@ -686,6 +731,7 @@ static int spell_text(const char *heading, int *cur, int *top) {
     if (*cur > ed.len) *cur = ed.len;
     ed_draw(heading, *cur, top, -1, -1);
     message(m);
+    sh_dirty(rows - 1);
     return changed;
 }
 static void edit_text(ENTRY *e, const char *heading) {
@@ -693,6 +739,10 @@ static void edit_text(ENTRY *e, const char *heading) {
     bputs(&ed, e->text ? e->text : "");
     editing = 1; ed_entry = e;
     int cur = ed.len, top = 0, want_col = -1, h = rows - 3;
+    char last_foot[120] = "";
+    sh_valid = 0;
+    if (!live_spell && spell_load("/home/.words")) live_spell = 1;
+    for (int i = 0; live_spell && i < nmy_words; i++) spell_accept(my_words[i], slen(my_words[i]));
     for (;;) {
         ed_draw(heading, cur, &top, -1, -1);
         int cl = line_of(cur);
@@ -703,7 +753,10 @@ static void edit_text(ENTRY *e, const char *heading) {
         do { nb[k++] = (char)('0' + v % 10); v /= 10; } while (v);
         int sl = slen(st); while (k) st[sl++] = nb[--k]; st[sl] = 0;
         scat(st, words == 1 ? " word" : " words");
-        footer(st);
+        if (!seq(st, last_foot) || sh_at[rows - 1][0] == 0xff) {
+            con_goto(0, rows - 1); con_attr(0x07); pad(cols - 1);
+            footer(st); scpy(last_foot, st); sh_at[rows - 1][0] = 0;
+        }
         con_goto(1 + chars(ed.p + lay[cl], cur - lay[cl]), cl - top + 1);
         con_cursor(1);
         int key_ = key();
@@ -713,7 +766,8 @@ static void edit_text(ENTRY *e, const char *heading) {
         if (key_ == K_ESC) break;
         if (key_ == K_F7) { spell_text(heading, &cur, &top); continue; }
         if (key_ == CTRL('x')) {
-            if (confirm("Throw away the changes to this text?")) { bfree(&ed); editing = 0; return; }
+            if (confirm("Throw away the changes to this text?")) { bfree(&ed); editing = 0; sh_forget(); return; }
+            sh_dirty(rows - 1);
             continue;
         }
         if (key_ == K_LEFT) { if (cur > 0) cur = prev_char(ed.p, cur); }
@@ -762,6 +816,7 @@ static void edit_text(ENTRY *e, const char *heading) {
             cur += 3;
         }
     }
+    sh_forget();
     sset(&e->text, ed.p);
     bfree(&ed);
     editing = 0;
@@ -774,6 +829,7 @@ static void leave(int code) {
     bfree(&ed);
     wipe(keys, sizeof keys); wipe(passphrase, sizeof passphrase); wipe(pool, sizeof pool);
     wipe(lay, sizeof lay);
+    sh_forget();
     con_attr(0x07); con_clear();                 // the screen held the text too
     if (code == 2) print("diary: locked after 5 minutes without a key (saved). Type diary to open it again.\n");
     flush();
