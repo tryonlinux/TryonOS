@@ -26,6 +26,15 @@ and adds its own hardware support where the interesting problems begin. The shel
 applications, games, graphics, and CPU inference code are mostly C, with assembly for
 booting and the low-level pieces.
 
+> **Disclaimer:** TryonOS is an experimental hobby project, provided as is, with no warranty
+> (see the [MIT licence](LICENSE)). It runs with full control of the machine: there is no
+> memory protection between programs, and its own drivers program sound, audio DSP and NVIDIA
+> GPU hardware directly, using vendor firmware those companies did not write for it. Some
+> build steps write straight to a disk (`make usb-format`, `make usb-bios`), so check the
+> device name before running them. Use it on hardware you can afford to experiment with, and
+> keep backups of anything you care about. TryonOS is not affiliated with or endorsed by
+> Lenovo, NVIDIA, Intel, Alibaba (Qwen), OpenAI (Whisper), Kyutai, Kiwix or Wikipedia.
+
 ## A computer you can make things on
 
 - **A real prompt.** Files and directories, command history, Tab completion, pipes,
