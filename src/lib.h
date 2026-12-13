@@ -146,6 +146,8 @@ int gfx_set_shell_mode(int mode);                // the shell's mode, now (scree
 void gfx_apply_shell_mode(void);                 // at start: /home/.screen's shell= size
 void screen_fast(void);                          // make the screen's memory write-combining (fast)
 extern const char *gfx_setting;
+extern int gfx_sharp;           // 1 before gfx_start: a picture pixel for each screen pixel, however big the
+                                // screen (for photos; games get bigger pixels on big screens)
 void gfx_clear(u32 color);
 void gfx_pixel(int x, int y, u32 color);
 void gfx_line(int x0, int y0, int x1, int y1, u32 color);

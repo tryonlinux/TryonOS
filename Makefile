@@ -66,7 +66,14 @@ PAGES := $(patsubst man/%,build/man/%,$(wildcard man/*.txt))
 
 # build/ is laid out like the USB stick: EFI/BOOT/BOOTX64.EFI, bin/, man/
 BIOS  := build/bios/mbr.bin build/bios/boot.bin build/bios/bridge.efi
-all: $(OS) $(PROGS) $(PAGES) $(BIOS) $(TCC) $(LUA) $(AWK)
+# Spelling (src/spell.c, for tvim and diary): /dict/words.txt, made from SCOWL's en_US Hunspell
+# dictionary (make fetch) by tools/words.py. Without it, spell checking says there's no dictionary.
+DICT := $(if $(wildcard third_party/scowl/en_US.dic),build/dict/words.txt)
+build/dict/words.txt: tools/words.py third_party/scowl/en_US.aff third_party/scowl/en_US.dic
+	@mkdir -p build/dict
+	python3 -I tools/words.py third_party/scowl/en_US.aff third_party/scowl/en_US.dic > $@
+	cp third_party/scowl/README_en_US.txt build/dict/LICENSE.txt
+all: $(OS) $(PROGS) $(PAGES) $(BIOS) $(TCC) $(LUA) $(AWK) $(DICT)
 
 # ---- booting on BIOS PCs (src/bios, src/drivers): the boot sector, the loader, and the bridge
 # (a small stand-in for UEFI). They go in the disk's first MB, before the FAT32 partition:
@@ -105,12 +112,13 @@ $(OS): src/os.c src/con.c $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ src/os.c src/con.c src/lib.c src/keys.c src/math.c
 
 # A program can use drivers too: EXTRA_name lists their files (gpu uses the NVIDIA driver)
-EXTRA_apps/diary := src/crypto.c
+EXTRA_apps/diary := src/crypto.c src/spell.c
 build/bin/apps/diary.efi: src/crypto.c src/crypto.h
 # dictation in the editors (src/dictate.c: micd's mics, whisperd's words)
 EXTRA_texty := src/dictate.c
-EXTRA_tvim := src/dictate.c
+EXTRA_tvim := src/dictate.c src/spell.c
 build/bin/texty.efi build/bin/tvim.efi: src/dictate.c src/dictate.h
+build/bin/tvim.efi build/bin/apps/diary.efi: src/spell.c src/spell.h
 EXTRA_gpu := $(wildcard src/drivers/gpu/nvidia/*.c)
 EXTRA_system/gpu := $(EXTRA_gpu)
 build/bin/system/gpu.efi: $(EXTRA_gpu) $(wildcard src/drivers/gpu/nvidia/*.h)
@@ -158,14 +166,19 @@ build/bin/system/whisperd.efi: src/bin/system/whisperd.c src/bin/apps/whisper.c 
 	@mkdir -p build/bin/system
 	$(CC) $(CFLAGS) -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_boot_service_driver -o $@ $< src/lib.c src/keys.c src/math.c src/gfx.c
 build/bin/system/dsp.efi: $(SOF_SRC) src/drivers/sound/sof/sof.h
-# mp3 (src/mp3): minimp3 decodes, shine encodes, if make fetch has them. They're built with
-# src/mp3/libc's few headers; shine's AVX2 file isn't (see mp3.c). Programs that use mp3 get
-# -DMP3; without it they say mp3 isn't built in.
+# Third-party C (minimp3, shine, stb_image) is built against src/clib's few headers, with
+# src/clib/clib.c for what lib.c lacks (memory that knows its size, strlen ...).
+CLIB_OBJ := build/clib/clib.o
+CLIB_CFLAGS := $(filter-out -Wall -Wextra,$(CFLAGS)) -w -Isrc/clib
+build/clib/clib.o: src/clib/clib.c $(wildcard src/clib/*.h)
+	@mkdir -p build/clib
+	$(CC) $(CLIB_CFLAGS) -c -o $@ $<
+# mp3 (src/mp3): minimp3 decodes, shine encodes, if make fetch has them; shine's AVX2 file isn't
+# built (see mp3.c). Programs that use mp3 get -DMP3; without it they say mp3 isn't built in.
 MP3_LIBS := $(and $(wildcard third_party/minimp3/minimp3.h),$(wildcard third_party/shine/src/lib/shine.h))
 SHINE_SRC := $(filter-out %/kernels_x86.c,$(wildcard third_party/shine/src/lib/*.c))
-MP3_OBJ := build/mp3/mp3.o $(patsubst third_party/shine/src/lib/%.c,build/mp3/shine-%.o,$(SHINE_SRC))
-MP3_CFLAGS := $(filter-out -Wall -Wextra,$(CFLAGS)) -w -DSHINE_NO_ENVIRONMENT -Isrc/mp3/libc \
-              -Ithird_party/minimp3 -Ithird_party/shine/src/lib
+MP3_OBJ := build/mp3/mp3.o $(patsubst third_party/shine/src/lib/%.c,build/mp3/shine-%.o,$(SHINE_SRC)) $(CLIB_OBJ)
+MP3_CFLAGS := $(CLIB_CFLAGS) -DSHINE_NO_ENVIRONMENT -Ithird_party/minimp3 -Ithird_party/shine/src/lib
 build/mp3/mp3.o: src/mp3/mp3.c src/mp3/mp3.h third_party/minimp3/minimp3.h
 	@mkdir -p build/mp3
 	$(CC) $(MP3_CFLAGS) -c -o $@ $<
@@ -177,6 +190,19 @@ MP3_PROGS := apps/listen apps/whisper apps/rec
 $(foreach p,$(MP3_PROGS),$(eval EXTRA_$(p) += $(MP3_OBJ)))
 $(foreach p,$(MP3_PROGS),$(eval CFLAGS_$(p) += -DMP3))
 $(foreach p,$(MP3_PROGS),$(eval build/bin/$(p).efi: $(MP3_OBJ) src/mp3/mp3.h))
+endif
+# Pictures (src/image): stb_image reads them (JPEG, PNG, GIF, BMP ...), stb_image_write saves
+# PNGs, if make fetch has them (public domain). view and paint get -DPICTURES.
+IMAGE_LIBS := $(and $(wildcard third_party/stb/stb_image.h),$(wildcard third_party/stb/stb_image_write.h))
+IMAGE_OBJ := build/image/image.o $(CLIB_OBJ)
+build/image/image.o: src/image/image.c src/image/image.h $(wildcard third_party/stb/*.h)
+	@mkdir -p build/image
+	$(CC) $(CLIB_CFLAGS) -Ithird_party/stb -c -o $@ $<
+ifneq ($(IMAGE_LIBS),)
+IMAGE_PROGS := apps/view apps/paint
+$(foreach p,$(IMAGE_PROGS),$(eval EXTRA_$(p) += $(IMAGE_OBJ)))
+$(foreach p,$(IMAGE_PROGS),$(eval CFLAGS_$(p) += -DPICTURES))
+$(foreach p,$(IMAGE_PROGS),$(eval build/bin/$(p).efi: $(IMAGE_OBJ) src/image/image.h))
 endif
 
 # gbc: the Game Boy (src/gbc), and its test ROMs run on the Mac (make gbc-test)
@@ -304,6 +330,7 @@ define install
 	@mkdir -p "$(if $(2),$(2)/models,$(1)/models)"
 	@if [ -d models/pocket-tts ]; then mkdir -p "$(if $(2),$(2)/models,$(1)/models)/pocket-tts" && cp -RX models/pocket-tts/ "$(if $(2),$(2)/models,$(1)/models)/pocket-tts/"; fi
 	@if [ -d bible ]; then mkdir -p "$(1)/bible" && cp -X bible/*.txt "$(1)/bible/"; fi
+	@if [ -f build/dict/words.txt ]; then mkdir -p "$(1)/dict" && cp -X build/dict/*.txt "$(1)/dict/"; fi
 	@if [ -d tests/corpus ]; then mkdir -p "$(1)/home/games" && cp -X tests/corpus/* "$(1)/home/games/"; fi
 	@for f in models/*.gguf models/ggml-*.bin; do [ -f "$$f" ] || continue; b=$$(basename "$$f"); \
 	  size=$$(stat -f%z "$$f"); \

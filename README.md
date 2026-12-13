@@ -31,10 +31,10 @@ booting and the low-level pieces.
 - **A real prompt.** Files and directories, command history, Tab completion, pipes,
   redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
 - **Programming on the machine itself.** Edit with `texty` (F5 runs C, BASIC or Lua), or with
-  `tvim`, a vi-style editor with modes, operators, registers, macros and `:s`.
+  `tvim`, a vi-style editor with modes, operators, registers, macros, `:s` and spell checking.
   TinyCC can run C immediately or produce a standalone `.efi` program.
-- **An arcade in the box.** Sixteen games, from text-mode snake and falling blocks to
-  pixel pinball, a marble-chain shooter, a penguin platformer, a wireframe tank battle, and
+- **An arcade in the box.** Seventeen games, from text-mode snake and falling blocks to
+  pixel pinball, a marble-chain shooter, gem swapping, a penguin platformer, a wireframe tank battle, and
   SpaceCap, a space trading game with real-time dogfights, plus `gbc`, a Game Boy and Game
   Boy Color emulator for your own cartridges.
 - **Local AI.** `chat` runs supported Qwen2/Qwen3 GGUF models on the CPU. `gpuchat` adds
@@ -47,8 +47,10 @@ booting and the low-level pieces.
   answers out loud.
 - **Settings in one place.** `config` has menus for what starts with TryonOS, hey paddy,
   sound, and the screen, plus a live view of what's loaded.
-- **Small everyday tools.** An encrypted diary, calendar, Bible reader, WAV player, text
-  editor, and the file utilities a little OS should have.
+- **Small everyday tools.** A calculator (scientific, programmer, graphing, dates, units), a
+  picture viewer, a keyboard paint program, an encrypted diary with spell checking, calendar,
+  Bible reader, music player (MP3 and WAV), text editor, and the file utilities a little OS
+  should have.
 - **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
   Games can read PS/2 and USB boot keyboards directly for held keys and releases.
 
@@ -93,7 +95,8 @@ BASIC games, and NVIDIA and Intel firmware.
 The classic BASIC games (Super Star Trek, Hammurabi, Lunar and others) are there too.
 Choose TinyCC if you want the C compiler, and Lua and awk too if you want them (they're built
 with TinyCC; awk needs `bison`, which macOS has). Choose minimp3 and shine for `.mp3` in
-`listen`, `whisper` and `rec`. The default PC build does not need NVIDIA or
+`listen`, `whisper` and `rec`, stb_image for `view` and `paint`, and SCOWL's dictionary for spell checking in `tvim`
+and `diary`. The default PC build does not need NVIDIA or
 llm.asm's GPU kernels.
 
 Useful host commands:
@@ -172,7 +175,7 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | Program | What it does |
 | --- | --- |
 | [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C, BASIC or Lua files; Ctrl+D takes dictation (ThinkPad build: the built-in mics and whisper). |
-| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file; F4 takes dictation. |
+| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file; F4 takes dictation; spell checking (`:set spell`, `]s`, `z=`, `:spellcheck`). |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
 | [`lua`](man/lua.txt) | Lua 5.4: a prompt, or run `.lua` programs. Built by TinyCC; optional download. |
 | [`awk`](man/awk.txt) | The One True AWK: find lines and work with their fields. Built by TinyCC; optional download. |
@@ -184,9 +187,12 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`rec`](man/rec.txt) | Record from the built-in digital microphones (through Intel's audio DSP) into a 16 kHz `.wav` (or `.mp3`, with `-mp3`) for `whisper`, raised to a normal speaking level. ThinkPad build. |
 | [`wake`](man/wake.txt) | Listen for "hey paddy" at the shell prompt; what follows is written down by whisper, answered by gpuchat (Qwen3-4B, kept ready on the GPU) and spoken as it's written. Off by default. ThinkPad build. |
 | [`listen`](man/listen.txt) | Play `.wav` and `.mp3` files, folders and playlists: title and artist from the tags, shuffle, repeat, pause, skipping, and volume. |
-| [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, and “on this day.” |
+| [`view`](man/view.txt) | Look at pictures (JPEG, PNG, animated GIF, BMP and more): a folder at a time, zoom, turn, and slideshows; phone photos are turned upright. Requires stb_image from `make fetch`. |
+| [`paint`](man/paint.txt) | Draw with the keyboard (or a mouse, where the firmware has one): brush, lines, boxes, ovals, fill, text, 16 colours and undo; saves `.png`. Requires stb_image from `make fetch`. |
+| [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, “on this day,” and spell checking (F7). |
 | [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
 | [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |
+| [`calc`](man/calc.txt) | A calculator with Standard, Scientific, Programmer (HEX/DEC/OCT/BIN, bit keypad), Graphing and Date modes, twelve unit converters, memory and history. |
 
 ### The arcade
 
@@ -197,6 +203,7 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 | [`bricks`](man/bricks.txt) | Paddle, ball, and a wall waiting to be smashed. |
 | [`defend`](man/defend.txt) | Intercept falling missiles and protect your cities. |
 | [`flow`](man/flow.txt) | Lay a path of pipes through a garden before the water arrives. |
+| [`gems`](man/gems.txt) | Swap neighbouring gems to line up three of a kind; cascades, bomb and rainbow gems, relax or timed. |
 | [`lander`](man/lander.txt) | Manage throttle, angle, and fuel for a gentle landing. |
 | [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
 | [`marbles`](man/marbles.txt) | Shoot marbles into a chain rolling down a spiral; three of a colour vanish, and gaps close into chain reactions. |
@@ -320,6 +327,8 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 | [`third_party/llm.asm/`](third_party/llm.asm/) | Documentation/license for the GPU assembly fetched from upstream. |
 | [`src/crypto.c`](src/crypto.c) | Cryptographic primitives used by the diary. |
 | [`src/exfat.c`](src/exfat.c) | exFAT, read and write, for sticks with no 4 GB file limit (plain C that also builds on the Mac). |
+| [`src/spell.c`](src/spell.c) | Spell checking and suggestions for `tvim` and `diary`, from `/dict/words.txt` ([`tools/words.py`](tools/words.py) makes it from SCOWL's dictionary, from `make fetch`). |
+| [`src/image/`](src/image/) | Pictures for `view` and `paint`: stb_image reads them, stb_image_write saves PNGs (from `make fetch`). |
 | [`src/mp3/`](src/mp3/) | `.mp3` for `listen`, `whisper` and `rec`: minimp3 decodes, shine encodes (both from `make fetch`). |
 | [`src/gbc/`](src/gbc/) | The Game Boy: CPU, memory and cartridges, picture, and sound, in plain C that also builds on the Mac. |
 | [`man/`](man/) | The manuals shown by `help`. |
@@ -406,6 +415,9 @@ currently tailored to macOS; other host platforms need build-workflow changes.
 - **shine:** Gabriel Bouvigne, Pete Everett, Romain Beauxis and contributors,
   [LGPL 2](third_party/shine/COPYING). Downloaded separately; encodes `.mp3` for `rec`, built
   unchanged (less its AVX2 file) via `src/mp3/`.
+- **stb_image and stb_image_write:** Sean Barrett and contributors, [public domain or MIT](third_party/stb/LICENSE).
+- **SCOWL (the spelling dictionary):** Kevin Atkinson and contributors, [SCOWL's permissive licence](third_party/scowl/README_en_US.txt).
+  Downloaded separately; read pictures for `view` and `paint` and save PNGs, built unchanged via `src/image/`.
 - **Sound Open Firmware:** Intel Corporation, BSD 3-clause. Intel's signed build runs on the
   audio DSP for the built-in microphones; downloaded separately by `make fetch` (its licence
   is copied to `/sof/LICENCE.txt`). The steps that load it follow Zephyr's `cavstool.py`

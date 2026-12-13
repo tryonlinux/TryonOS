@@ -11,6 +11,10 @@
 #   llm.asm              third_party/llm.asm/      gpuchat's GPU code (MIT), github.com/alesha-pro/llm.asm
 #   minimp3              third_party/minimp3/  the mp3 decoder (CC0), github.com/lieff/minimp3
 #   shine                third_party/shine/    the mp3 encoder (LGPL 2), github.com/toots/shine
+#   stb_image            third_party/stb/      pictures for view and paint (public domain or MIT),
+#                                          github.com/nothings/stb
+#   SCOWL en_US          third_party/scowl/    the spelling dictionary for tvim and diary (SCOWL's
+#                                          permissive licence), github.com/en-wl/wordlist
 #   Bibles               bible/            KJV, ASV, Douay-Rheims (public domain), from
 #                                          github.com/scrollmapper/bible_databases, converted
 #                                          by tools/bible_convert.py
@@ -51,6 +55,10 @@ MINIMP3_COMMIT=d48cd4c46b56e03a5a06449506f0ef05abd98b19
 MINIMP3_URL=https://raw.githubusercontent.com/lieff/minimp3/$MINIMP3_COMMIT
 SHINE_COMMIT=85b0578207e21fc2c35ee4b7128573d3eec98ada
 SHINE_URL=https://codeload.github.com/toots/shine/tar.gz/$SHINE_COMMIT
+STB_COMMIT=21866938dc8288aec83f31bb02e655a0d3847cd7
+STB_URL=https://raw.githubusercontent.com/nothings/stb/$STB_COMMIT
+SCOWL_REL=2026.02.25
+SCOWL_URL=https://github.com/en-wl/wordlist/releases/download/rel-$SCOWL_REL/hunspell-en_US-$SCOWL_REL.zip
 SST_COMMIT=31c856d86720e85473ce502d006ad5feee6e180b
 SST_URL=https://raw.githubusercontent.com/coding-horror/basic-computer-games/$SST_COMMIT/84_Super_Star_Trek/superstartrek.bas
 
@@ -149,6 +157,24 @@ if step "shine 4.0.0" third_party/shine/ "about 1 MB" "the mp3 encoder for rec -
             mkdir -p "third_party/shine/$(dirname "$f")"; cp "$src/$f" "third_party/shine/$f"
         done
         verify third_party/shine/
+    else echo "  download failed"; fi
+fi
+
+# ---------------------------------------------------------------- pictures
+if step "stb_image" third_party/stb/ "about 400 KB" "reads JPEG, PNG, GIF ... for view and paint, and saves PNGs" \
+        "(public domain or MIT), commit ${STB_COMMIT:0:12} of github.com/nothings/stb"; then
+    mkdir -p third_party/stb
+    for f in stb_image.h stb_image_write.h LICENSE; do get "$STB_URL/$f" "third_party/stb/$f" || echo "  download failed: $f"; done
+    verify third_party/stb/
+fi
+
+# ---------------------------------------------------------------- spelling
+if step "SCOWL en_US" third_party/scowl/ "about 200 KB" "the US English spelling dictionary for tvim and diary" \
+        "(SCOWL's permissive licence), release $SCOWL_REL of github.com/en-wl/wordlist"; then
+    mkdir -p "$TMP/scowl" third_party/scowl
+    if get "$SCOWL_URL" "$TMP/scowl.zip" && tar -xf "$TMP/scowl.zip" -C "$TMP/scowl"; then
+        for f in en_US.dic en_US.aff README_en_US.txt; do cp "$TMP/scowl/$f" third_party/scowl/; done
+        verify third_party/scowl/
     else echo "  download failed"; fi
 fi
 

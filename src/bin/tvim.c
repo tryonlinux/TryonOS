@@ -10,6 +10,7 @@
 // Ctrl+G in insert mode, or :dictate: say it and it's typed in (src/dictate.c).
 #include "../lib.h"
 #include "../dictate.h"
+#include "../spell.h"
 
 ABOUT("[file]", "a vi-style editor: modes, operators, counts, undo, registers, macros, search, :s")
 
@@ -1383,6 +1384,7 @@ static const Map leader_map[] = {
     { "q", "+quit", 0 }, { "qq", "Quit All", 5 },
     { "u", "+ui", 0 }, { "ul", "Toggle Line Numbers", 6 }, { "uL", "Toggle Relative Number", 7 }, { "ug", "Toggle Indent Guides", 8 },
     { "uc", "Toggle Cursor Line", 9 }, { "ur", "Redraw / Clear hlsearch", 10 },
+    { "us", "Toggle Spelling", 15 }, { "uS", "Check Spelling (whole file)", 16 },
     { "b", "+buffer", 0 }, { "bd", "Delete Buffer", 11 },
     { "s", "+search", 0 }, { "sh", "Help Pages", 12 }, { "sr", "Search and Replace", 13 },
     { "w", "Save File", 14 },
@@ -1421,7 +1423,41 @@ static int guide_indent(int r) {                            // a blank line take
     if (a < 0 || b < 0) return 0;
     return mini(a, b);
 }
+// ---------------------------------------------------------------- spelling (src/spell.c)
+static int o_spell;                                         // :set spell: misspelt words in red
+static int sp_on, sp_r = -1, sp_a, sp_b, sp_n;              // the whole-file check: the word, what it might be
+static char sp_word[40], sp_sug[9][40];
+static int spell_ready(void) {
+    if (spell_load("/home/.words")) return 1;
+    err("No spelling dictionary: /dict/words.txt is missing (make fetch, then make usb)");
+    return 0;
+}
+static int spell_here(const u8 *col, int a) {       // in a program, only comments and strings are checked
+    return !lang || !o_syn || col[a] == COMMENT || col[a] == GREEN;
+}
+static void mark_bad(int r, const u8 *col, u8 *bad) {      // bad[i]: byte i of line r is in a misspelt word
+    int n = len(r), a, b, i = 0;
+    memset(bad, 0, (UINTN)n);
+    while (spell_next_bad(L[r].s, n, i, &a, &b)) {
+        if (spell_here(col, a)) for (int k = a; k < b; k++) bad[k] = 1;
+        i = b;
+    }
+}
+// Line r's misspelt words, [a, b) each, at most max; *cmt as colour_line's.
+static int line_bad(int r, int *cmt, int (*ws)[2], int max) {
+    static u8 col[16384];
+    int n = len(r), k = 0, a, b, i = 0;
+    if (n > (int)sizeof col) return 0;
+    colour_line(r, col, cmt);
+    while (n && k < max && spell_next_bad(L[r].s, n, i, &a, &b)) {
+        if (spell_here(col, a)) { ws[k][0] = a; ws[k][1] = b; k++; }
+        i = b;
+    }
+    return k;
+}
+static void check_file(void);
 static void draw_text(void) {
+    if (o_spell && !spell_ready()) o_spell = 0;
     int rows = H - 1;
     int numw = (o_nu || o_rnu) ? maxi(3, digits(nl)) + 1 : 0, gut = 2 + numw, tw = WW - gut;
     if (tw < 4) tw = 4;
@@ -1466,6 +1502,9 @@ static void draw_text(void) {
         }
         int have = n <= (int)sizeof col;
         if (have) colour_line(r, col, &cmt);
+        static u8 bad[16384];
+        int spl = have && o_spell && n;
+        if (spl) mark_bad(r, col, bad);
         static u8 found[16384];
         int cur_m = -1, cur_e = -1;
         if (have && pat[0]) {
@@ -1487,8 +1526,10 @@ static void draw_text(void) {
             if (i == n) break;
             int c = (u8)L[r].s[i], w = c == '\t' ? o_ts - v % o_ts : 1;
             int fg = have ? col[i] : FG, bg = lbg;
+            if (spl && bad[i]) fg = RED;
             if (have && pat[0] && found[i]) { int cur = i >= cur_m && i < cur_e; fg = cur ? BG_DARK : FG; bg = cur ? ORANGE : SEARCH; }
             if (in_visual(r, i)) bg = VISUAL;
+            if (sp_on && r == sp_r && i >= sp_a && i < sp_b) { fg = BG_DARK; bg = RED; }
             for (int k = 0; k < w; k++, v++) {
                 int sc = v + shift - left;
                 if (sc < 0 || sc >= tw) continue;
@@ -1682,6 +1723,21 @@ static void draw_overlays(void) {
         }
         if (!pk_shown) text(r + 3, c + 2, "No results", COMMENT, BG_DARK);
         cur_hw = 1; cur_r = r + 1; cur_c = c + 4 + slen(pk_filter);
+    }
+    // the whole-file spelling check: the word, what it might be, the keys (away from the word)
+    if (sp_on) {
+        int w = mini(64, WW - 2), h = 6 + (sp_n ? (sp_n + 2) / 3 : 1), cw = (w - 4) / 3;
+        int r = sp_r - top < (H - 1) / 2 ? H - 2 - h : 1, c = (WW - w) / 2;
+        box(r, c, h, w, BLUE1, " Spelling ", BLUE1);
+        int x = textn(r + 1, c + 2, "Not in the dictionary: ", w - 4, COMMENT, BG_DARK);
+        textn(r + 1, x, sp_word, c + w - 2 - x, RED, BG_DARK);
+        if (!sp_n) text(r + 3, c + 2, "(no suggestions)", COMMENT, BG_DARK);
+        for (int i = 0; i < sp_n; i++) {
+            int rr = r + 3 + i / 3, cc = c + 2 + (i % 3) * cw;
+            put(rr, cc, (CHAR16)('1' + i), ORANGE, BG_DARK);
+            textn(rr, cc + 2, sp_sug[i], cw - 3, FG, BG_DARK);
+        }
+        textn(r + h - 2, c + 2, "1-9 change  a add  i skip  I skip all  c type  Esc stop", w - 4, COMMENT, BG_DARK);
     }
     // the : line: a box near the top (noice), with what's typed; / and ? stay at the bottom
     if (cmdline_on) {
@@ -2102,6 +2158,7 @@ static void do_ex(const char *line) {
             FLAG("list", "list", o_list)
             FLAG("rnu", "relativenumber", o_rnu)
             FLAG("cul", "cursorline", o_cul)
+            FLAG("spell", "spell", o_spell)
             // name=value: ts tabstop sw shiftwidth sts softtabstop all set the one tab width
             char name[40]; int nn = 0;
             const char *d = o;
@@ -2122,6 +2179,7 @@ static void do_ex(const char *line) {
     }
     if (seq(cmd, "syntax") || seq(cmd, "sy")) { o_syn = !seq(arg, "off"); return; }
     if (seq(cmd, "noh") || seq(cmd, "nohlsearch")) { nohl = 1; return; }
+    if (seq(cmd, "spellcheck") || seq(cmd, "spellc")) { check_file(); return; }
     if (seq(cmd, "dictate") || seq(cmd, "dic")) { dictate_in(0); return; }
     if (cmd[0] == '!') {
         char prog[64]; int k = 0;
@@ -2410,6 +2468,119 @@ static void open_recent(void) {
     if (pick("Recent Files", items, n, f) && may_leave()) load(f);
 }
 static void find_file(void) { char line[400]; if (read_line(':', line, 380, "e ")) do_ex(line); }
+// ---------------------------------------------------------------- spelling: ]s [s, z=, zg, the whole-file check
+static int *cmt_before(void) {                              // each line's colour_line state at its start
+    static u8 col[16384];
+    int *st = malloc(sizeof(int) * (UINTN)(nl + 1)), c = 0;
+    if (!st) return 0;
+    for (int r = 0; r < nl; r++) { st[r] = c; if (len(r) <= (int)sizeof col) colour_line(r, col, &c); }
+    return st;
+}
+static void spell_jump(int dir, int count) {               // ]s [s: the next (previous) misspelt word
+    if (!spell_ready()) return;
+    int *st = cmt_before();
+    if (!st) return;
+    static int ws[512][2];
+    int r = cy, c = cx, wrapped = 0, found = 0;
+    for (int t = 0; t < count; t++) {
+        found = 0;
+        for (int step = 0; step <= nl && !found; step++) {
+            int row = ((r + dir * step) % nl + nl) % nl, s0 = st[row], k = line_bad(row, &s0, ws, 512);
+            for (int j = 0; j < k && !found; j++) {
+                int i = dir > 0 ? j : k - 1 - j, a = ws[i][0];
+                if (step == 0 && (dir > 0 ? a <= c : a >= c)) continue;
+                if (step == nl && (dir > 0 ? a > c : a < c)) continue;
+                if (dir > 0 ? (row < r || step == nl) : (row > r || step == nl)) wrapped = 1;
+                r = row; c = a; found = 1;
+            }
+        }
+        if (!found) break;
+    }
+    free(st);
+    if (!found) { say("No misspelt words"); return; }
+    jumped_from((Pos){ cy, cx });
+    cy = r; cx = c; set_want();
+    if (wrapped) say(dir > 0 ? "search hit BOTTOM, continuing at TOP" : "search hit TOP, continuing at BOTTOM");
+}
+static int word_here(int *a, int *b) {                     // the word under the cursor, if it's one to check
+    int n = len(cy), i = 0;
+    while (n && spell_next_word(L[cy].s, n, i, a, b)) {
+        if (cx >= *a && cx < *b) return 1;
+        if (*a > cx) break;
+        i = *b;
+    }
+    return 0;
+}
+static void replace_word(int r, int a, int b, const char *s) {
+    del_text((Pos){ r, a }, (Pos){ r, b });
+    ins_text((Pos){ r, a }, s, slen(s));
+    cy = r; cx = a; set_want();
+}
+static void spell_fix(void) {                               // z=: a list of what it might be
+    if (!spell_ready()) return;
+    int a, b;
+    if (!word_here(&a, &b)) { err("No word to check under the cursor"); return; }
+    char o[16][40], w[40], title[40];
+    int n = spell_suggest(L[cy].s + a, b - a, o, 16);
+    if (!n) { say("Sorry, no suggestions"); return; }
+    static char items[16][300];
+    for (int i = 0; i < n; i++) scpy(items[i], o[i]);
+    int wl = mini(b - a, 20);
+    memcpy(w, L[cy].s + a, (UINTN)wl); w[wl] = 0;
+    sf(title, "Change \"%s\" to", w);
+    char got[300];
+    if (pick(title, items, n, got)) replace_word(cy, a, b, got);
+}
+static void spell_add(int keep) {                           // zg: into /home/.words; zG: until tvim ends
+    if (!spell_ready()) return;
+    int a, b;
+    if (!word_here(&a, &b)) { err("No word to check under the cursor"); return; }
+    char w[40], t[120];
+    memcpy(w, L[cy].s + a, (UINTN)(b - a)); w[b - a] = 0;
+    if (!keep) { spell_accept(w, b - a); say(sf(t, "Word '%s' accepted until tvim ends", w)); }
+    else if (spell_save_word("/home/.words", w, b - a)) say(sf(t, "Word '%s' added to /home/.words", w));
+    else err("Couldn't write /home/.words");
+}
+// :spellcheck (Space u S): every misspelt word from the top, one at a time, in a box
+static void check_file(void) {
+    if (!spell_ready()) return;
+    static int ws[512][2];
+    Pos start = { cy, cx };
+    int changed = 0, seen = 0, stopped = 0, cmt = 0;
+    for (int r = 0; r < nl && !stopped; r++) {
+        int from = 0, c0 = cmt;
+        for (;;) {
+            int c = c0, k = line_bad(r, &c, ws, 512), i = 0;
+            while (i < k && ws[i][0] < from) i++;
+            if (i == k) { cmt = c; break; }
+            int a = ws[i][0], b = ws[i][1];
+            sp_r = r; sp_a = a; sp_b = b; cy = r; cx = a;
+            memcpy(sp_word, L[r].s + a, (UINTN)(b - a)); sp_word[b - a] = 0;
+            sp_n = spell_suggest(sp_word, b - a, sp_sug, 9);
+            sp_on = 1; seen++;
+            int key = next_key();
+            sp_on = 0;
+            snapped = 0;                                    // each change its own undo
+            if ((key >= '1' && key < '1' + sp_n) || ((key == '\r' || key == '\n') && sp_n)) {
+                const char *s = sp_sug[key >= '1' && key <= '9' ? key - '1' : 0];
+                replace_word(r, a, b, s); from = a + slen(s); changed++;
+            } else if (key == 'c') {
+                char t[200];
+                if (read_line('=', t, 100, "") && t[0]) { replace_word(r, a, b, t); from = a + slen(t); changed++; }
+                else from = a;
+            } else if (key == 'a') { spell_save_word("/home/.words", sp_word, b - a); from = b; }
+            else if (key == 'I') { spell_accept(sp_word, b - a); from = b; }
+            else if (key == 'i' || key == ' ') from = b;
+            else if (key == ESC || key == 'q' || key == CTRL('c')) { stopped = 1; break; }
+            else from = a;                                  // another key: ask again
+        }
+    }
+    sp_r = -1;
+    char t[80];
+    if (stopped) { say(sf(t, "Spelling: stopped (%d changed)", changed)); return; }
+    cy = start.r; cx = start.c; clamp(0); set_want();
+    say(!seen ? "Spelling: no mistakes found" : sf(t, "Spelling: done, %d changed", changed));
+}
 static void act(int a) {
     char t[80];
     switch (a) {
@@ -2427,6 +2598,8 @@ static void act(int a) {
     case 12: do_ex("help"); break;
     case 13: { char line[400]; if (read_line(':', line, 380, "%s/")) do_ex(line); break; }
     case 14: if (fname[0]) do_ex("w"); else err("E32: No file name (:w name)"); break;
+    case 15: o_spell = !o_spell; if (o_spell && !spell_ready()) o_spell = 0; else say(sf(t, "%s Spelling", o_spell ? "Enabled" : "Disabled")); break;
+    case 16: check_file(); break;
     }
 }
 // Space, then keys from leader_map; after a moment without one, which-key shows what's next.
@@ -2478,6 +2651,7 @@ static void normal(void) {
     case ' ': leader(); return;                             // Space: the leader key (which-key)
     case CTRL('s'): if (fname[0]) do_ex("w"); else err("E32: No file name (:w name)"); return;
     case K_F4: dictate_in(0); return;
+    case ']': case '[': { int k2 = next_key(); if (k2 == 's') spell_jump(k == ']' ? 1 : -1, count); return; }
     case ':': {
         char line[400];
         if (read_line(':', line, 380, has ? (count == 1 ? "." : "") : "")) {
@@ -2576,6 +2750,8 @@ static void normal(void) {
         if (z == 'z' || z == '.') top = maxi(0, cy - rows / 2);
         if (z == 't' || z == '\r') top = cy;
         if (z == 'b' || z == '-') top = maxi(0, cy - rows + 1);
+        if (z == '=') spell_fix();
+        if (z == 'g' || z == 'G') spell_add(z == 'g');
         return;
     }
     case CTRL('d'): case CTRL('u'): {

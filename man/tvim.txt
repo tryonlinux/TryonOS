@@ -86,6 +86,22 @@ SEARCHING
   Patterns: .  *  \+  \?  [abc] [^0-9]  ^ $  \< \>  \d \w \s  (\. for a
   real dot). Matches are lit up; :noh turns that off until the next search.
 
+SPELLING
+  :set spell  (Space u s)   misspelt words in red: in a program only its
+                            comments and strings
+  ]s  [s                 the next / previous misspelt word
+  z=                     a list of what the word under the cursor might be
+                         (type to narrow it, Enter changes it)
+  zg  zG                 it's spelt right: add it to /home/.words / just
+                         until tvim ends
+  :spellcheck  (Space u S)   the whole file, one word at a time in a box:
+                         1-9 change it, a add it, i skip, I skip all of
+                         them, c type the word yourself, Esc stop (u undoes
+                         each change)
+  US English, from SCOWL (/dict/words.txt; make fetch). Words in ALL
+  CAPITALS, mixedCase names, and anything with a digit, an _ or in a path
+  or address aren't checked. "set spell" in /home/.tvimrc turns it on.
+
 COMMANDS (:)
   :w [file]  :q  :wq  :x  ZZ  ZQ  :q!     save, quit
   :e file    :e!   :r file                open, reload, read a file in
@@ -98,7 +114,7 @@ COMMANDS (:)
   :marks  :reg  :=  :f                    marks, registers, line count, file info
   :!prog args                             run a TryonOS program, then come back
   :run                                    save, then run a .c file (tcc), .bas file (basic) or .lua file (lua)
-  :set nu ic scs et ai hls list ts=4      options (no... turns one off)
+  :set nu ic scs et ai hls list spell ts=4   options (no... turns one off)
   :syntax off   :help
   Ranges: .  $  %  5,10  'a,'b  '<,'>  /pat/  .+3
 
@@ -108,6 +124,7 @@ LAZYVIM'S KEYS
   Space q q              quit;  Space w  save;  Space b d  close the file
   Space u l / u L / u g / u c   line numbers, relative numbers, indent guides, cursor line
   Space u r              clear the search's colours and redraw
+  Space u s / u S        spelling: colour mistakes / check the whole file
   Space s h / s r        help;  search and replace (:%s/)
   Ctrl+S                 save (normal, insert and visual modes)
   Esc                    also clears the search's colours

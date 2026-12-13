@@ -29,6 +29,12 @@ Writing: arrows, Home/End, PgUp/PgDn, Backspace, Delete. Esc keeps the
 text; Ctrl+X throws the changes away. For a location, type it or the
 number of one you used recently.
 
+F7 checks the spelling of the whole text, one word at a time: 1-9 change
+it to that word, c type the word yourself, i skip it, I skip it
+everywhere, a add it to the diary's own words, Esc stop. Words you add
+(names, say) are kept inside the encrypted diary, not in /home/.words,
+so nobody learns them from the stick. (US English, from /dict/words.txt.)
+
 After 5 minutes without a key, diary saves, wipes itself from memory and
 ends, so a diary left open doesn't stay open.
 

@@ -1341,6 +1341,7 @@ static u32 *shown;                          // what's on the screen now, to skip
 static int fresh;                           // 1: draw every row next time
 static u64 pic_cap, line_cap;               // how big the buffers are (a mode change can need more)
 
+int gfx_sharp;
 u32 *gfx_start(int *w, int *h) {
     if (!gop && ERR(BS->LocateProtocol(&GOP_GUID, 0, (void **)&gop))) { gop = 0; return 0; }
     if (home_mode < 0) {
@@ -1350,7 +1351,7 @@ u32 *gfx_start(int *w, int *h) {
     fb_fast();
     scr_w = (int)gop->Mode->Info->Width;
     scr_h = (int)gop->Mode->Info->Height;
-    zoom = scr_h / 800;
+    zoom = gfx_sharp ? 1 : scr_h / 800;
     if (zoom < 1) zoom = 1;
     pic_w = scr_w / zoom;
     pic_h = scr_h / zoom;

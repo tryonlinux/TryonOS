@@ -36,3 +36,7 @@ __pycache__/
 !/third_party/minimp3/LICENSE
 /third_party/shine/*
 !/third_party/shine/COPYING
+/third_party/stb/*
+!/third_party/stb/LICENSE
+/third_party/scowl/*
+!/third_party/scowl/README_en_US.txt

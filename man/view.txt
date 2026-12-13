@@ -1,0 +1,33 @@
+VIEW - look at pictures: photos, drawings, screenshots
+
+  view                       the pictures in this folder
+  view photos                the pictures in a folder, in name order
+  view cat.jpg               that picture, then the others in its folder
+  view -slideshow photos     one after another, every 5 seconds
+  view -slideshow 10 photos  every 10 seconds
+
+  right, Space, n, PgDn   the next picture
+  left, Backspace, b      back one (PgUp too)
+  Home / End              the first / the last
+  z or 1                  actual size, or fit the screen again
+  + / -                   zoom in / out; the arrows move around a picture
+                          bigger than the screen, Enter fits it again
+  r                       turn it a quarter (clockwise)
+  i                       show or hide the name, size and number
+  s                       slideshow on or off
+  q or Esc                back to the shell
+
+It reads JPEG (.jpg, .jpeg, also progressive ones), PNG, GIF (animated
+ones move), BMP, TGA, PSD, and PNM (.ppm, .pgm).
+
+Pictures fit the screen. Big ones are shrunk smoothly; small ones grow
+by whole steps, so pixel art and drawings stay sharp. Phone photos are
+turned the way they were taken (their EXIF tag). See-through parts show
+a grey checkerboard.
+
+Names sort like people expect: "2.jpg" before "10.jpg". Files starting
+with a dot are left out (macOS's ._ files).
+
+To draw on a picture, or make a new one: paint (help paint).
+
+view needs stb_image from make fetch; without it, it says so.

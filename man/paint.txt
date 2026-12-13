@@ -1,0 +1,44 @@
+PAINT - draw and paint with the keyboard, and save pictures
+
+  paint                a new picture, saved as drawing.png (drawing2.png
+                       and so on if that name is taken)
+  paint cat.png        paint on a picture; one that isn't a .png (a .jpg,
+                       say) is saved beside it as cat.png
+  paint mine.png       a new picture with that name
+
+Moving and drawing:
+  arrows         move the cursor: a tap moves one pixel, holding goes
+                 faster and faster; hold Shift for slow and careful
+  Space          draw: hold Space and move with the arrows
+
+Tools:
+  b  brush        e  eraser (paints white)       f  fill
+  l  line         r  box     R  filled box       o  oval    O  filled oval
+  t  text: type, and the letters go on the picture; Enter starts a new
+     line, + and - make the letters bigger or smaller, Esc stops
+
+  Line, box and oval: hold Space at one corner (or end), move to the
+  other, and let go. Fill fills the patch of one colour under the cursor.
+
+Colours and sizes:
+  1 to 9, 0      the colours shown at the bottom (16 in all)
+  [ and ]        the colour before / after
+  i              take the colour under the cursor
+  + and -        a thicker / thinner brush
+
+  u or Ctrl+Z    undo (up to 23 steps)        y    redo
+  Ctrl+S (F2)    save
+  n              a new, empty picture (it asks first)
+  q or Esc       quit (if it isn't saved, it asks)
+
+The top bar shows the name (with * if it has changed since it was
+saved), the tool, the size, the colour and where the cursor is.
+
+If the computer's firmware has a mouse driver, the mouse works too: the
+left button draws, the right one erases. (Many PCs have one; QEMU's
+firmware doesn't.)
+
+Pictures are saved as PNG, which any computer can open. Look at them
+with view (help view).
+
+paint needs stb_image from make fetch; without it, it says so.

@@ -1,5 +1,5 @@
-// mp3 for TryonOS programs: see mp3.h. Built with src/mp3/libc's headers (it doesn't use lib.h,
-// so it can't clash with the libraries); lib.c, linked in too, gives malloc, free and memcpy.
+// mp3 for TryonOS programs: see mp3.h. Built with src/clib's headers (it doesn't use lib.h, so it
+// can't clash with the libraries); src/clib/clib.c and lib.c, linked in too, give the C library.
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -11,42 +11,6 @@
 #include "kernels.h"
 #include "mp3.h"
 
-// ---- what the libraries need that lib.c doesn't have
-// Their memory: lib.c's malloc with the size kept in front (16 bytes, so blocks stay aligned)
-#undef malloc
-#undef calloc
-#undef realloc
-#undef free
-void *malloc(size_t n);
-void free(void *p);
-void *mp3_malloc(size_t n) {
-    size_t *p = malloc(n + 16);
-    if (!p) return 0;
-    p[0] = n;
-    return (char *)p + 16;
-}
-void mp3_free(void *p) { if (p) free((char *)p - 16); }
-void *mp3_calloc(size_t n, size_t size) {
-    void *p = mp3_malloc(n * size);
-    if (p) memset(p, 0, n * size);
-    return p;
-}
-void *mp3_realloc(void *p, size_t n) {
-    if (!p) return mp3_malloc(n);
-    size_t had = *(size_t *)((char *)p - 16);
-    void *q = mp3_malloc(n);
-    if (!q) return 0;
-    memcpy(q, p, had < n ? had : n);
-    mp3_free(p);
-    return q;
-}
-size_t strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
-int strcmp(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return (unsigned char)*a - (unsigned char)*b; }
-int memcmp(const void *a, const void *b, size_t n) {
-    const unsigned char *x = a, *y = b;
-    for (; n; n--, x++, y++) if (*x != *y) return *x - *y;
-    return 0;
-}
 // shine's AVX2 code asks the CPU through the compiler's runtime, which TryonOS programs don't
 // link: its plain C code instead (kernels_x86.c isn't built).
 const shine_kernels_t *shine_kernels_avx2(void) { return NULL; }

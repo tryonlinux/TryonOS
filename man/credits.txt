@@ -50,6 +50,27 @@ shine
   builds it is in its src/mp3 and Makefile, so rec can be rebuilt with
   another version of it.
 
+SCOWL
+  tvim's and diary's spelling dictionary, /dict/words.txt, is made from
+  SCOWL's en_US Hunspell dictionary (release 2026.02.25), by Kevin
+  Atkinson and others: wordlist.aspell.net, github.com/en-wl/wordlist.
+  tools/words.py adds the endings its rules allow (running, cities); no
+  word is changed. Its licence, which comes with it as /dict/LICENSE.txt:
+  Copyright 2000-2026 by Kevin Atkinson. Permission to use, copy, modify,
+  distribute, and sell any part of SCOWLv2, or word lists created from it,
+  is hereby granted without fee, provided that the above copyright notice
+  appears in all copies and that both the above copyright notice and this
+  notice appear in supporting documentation. Kevin Atkinson makes no
+  representations about the suitability of this database for any
+  purpose. It is provided "as is" without express or implied warranty.
+  (The affix rules are Copyright 1993 Geoff Kuenning, BSD-style; the full
+  notices are in /dict/LICENSE.txt.)
+
+stb_image
+  view and paint read pictures with stb_image, and paint saves PNGs with
+  stb_image_write, both by Sean Barrett and others: github.com/nothings/stb,
+  commit 21866938dc82, unchanged. Public domain (or MIT, if you prefer).
+
 Lua
   lua is Lua 5.4.9, by Roberto Ierusalimschy, Luiz Henrique de
   Figueiredo and Waldemar Celes at PUC-Rio: lua.org. Its source is used

@@ -1,0 +1,33 @@
+GEMS - swap gems to line up three of a kind
+
+  gems            relax: no clock
+  gems timed      two minutes
+
+Swap two gems next to each other to make a line of three or more of the
+same kind, across or down. The line bursts, the gems above fall into the
+gap and new ones drop in from the top. If that makes new lines, they burst
+too: a cascade, worth more each time.
+
+  arrows            move the cursor
+  Space or Enter    pick up the gem under the cursor; then an arrow
+                    swaps it that way (or move and press Space again)
+  h                 a hint: two gems light up
+  p                 pause
+  m                 sound on/off
+  q or Esc          quit (it asks first)
+
+Special gems:
+  four in a line    leave a bomb gem (it glows). When it bursts, the
+                    eight gems around it burst too.
+  five in a line    leave a rainbow. Swap it with any gem and every gem
+                    of that kind bursts; two rainbows swapped clear the
+                    whole board.
+  two lines that cross (an L or a T) leave a bomb too.
+
+A swap that makes no line slides back. Relax mode never ends: a new
+level comes every so often (a new colour, and from level 3 a seventh kind
+of gem), a hint shows only when you press h, and when no move is left the
+board is shuffled. On the first screen, t switches between relax and
+timed.
+
+Best scores are kept in /home/.gems and /home/.gems-timed.

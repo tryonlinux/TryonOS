@@ -80,8 +80,12 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   doing that; `/models` means `/data/models` when that exists. FAT32-only sticks (and QEMU's
   `build/usb.img`) work as before. `make exfat-test` checks writes with macOS's `fsck_exfat`.
 - **mp3:** `src/mp3/mp3.c` wraps minimp3 (decode) and shine (encode), fetched into `third_party/`.
-  They build against `src/mp3/libc`'s few headers, and their memory goes through mp3.c (it keeps
-  block sizes, for realloc). listen, whisper and rec get `-DMP3` only when both are fetched.
+  Third-party C builds against `src/clib`'s few headers, with `src/clib/clib.c` (memory that keeps
+  block sizes, for realloc; strlen ...). listen, whisper and rec get `-DMP3` only when both are
+  fetched; view and paint get `-DPICTURES` when stb_image is (`src/image`).
+- **Spelling:** `src/spell.c` (EXTRA for tvim and diary) checks words against `/dict/words.txt`,
+  which `tools/words.py` makes from SCOWL's en_US Hunspell files (`make fetch`) by expanding
+  their affixes. The diary keeps its added words in the vault, never in `/home/.words`.
 - **Dictation:** `src/dictate.c` (EXTRA for texty and tvim) takes speech from micd's MIC_SERVICE
   and words from whisperd's WHISPER_SERVICE, starting either if needed. `TEST=-DDICTATE_TEST`
   plays `/home/dictate.wav` as the mics, for QEMU.

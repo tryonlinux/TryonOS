@@ -27,6 +27,7 @@
 // (UEFI doesn't clear memory, so the text, the keys and the passphrase are zeroed first).
 #include "../../lib.h"
 #include "../../crypto.h"
+#include "../../spell.h"
 
 ABOUT("", "an encrypted diary: notebooks, tags, a calendar, search")
 
@@ -87,6 +88,9 @@ static int nentries, entries_cap;
 enum { MAX_LIST = 64 };
 static char *notebooks[MAX_LIST], *places[8];  // notebooks (even empty ones); recent locations
 static int nnotebooks, nplaces;
+enum { MAX_WORDS = 256 };
+static char *my_words[MAX_WORDS];              // words added to the spelling dictionary (kept in the vault)
+static int nmy_words;
 
 static ENTRY *new_entry(void) {
     if (nentries == entries_cap) {
@@ -111,7 +115,9 @@ static void forget_everything(void) {          // wipe the diary from memory
     entries = 0; nentries = entries_cap = 0;
     for (int i = 0; i < nnotebooks; i++) sfree(notebooks[i]);
     for (int i = 0; i < nplaces; i++) sfree(places[i]);
-    nnotebooks = nplaces = 0;
+    for (int i = 0; i < nmy_words; i++) sfree(my_words[i]);
+    nnotebooks = nplaces = nmy_words = 0;
+    spell_forget();
 }
 static int notebook_index(const char *name) {
     for (int i = 0; i < nnotebooks; i++) if (sieq(notebooks[i], name)) return i;
@@ -315,6 +321,8 @@ static void to_json(BUF *b) {
     for (int i = 0; i < nnotebooks; i++) { if (i) bputs(b, ", "); json_str(b, notebooks[i]); }
     bputs(b, "],\n \"locations\": [");
     for (int i = 0; i < nplaces; i++) { if (i) bputs(b, ", "); json_str(b, places[i]); }
+    bputs(b, "],\n \"words\": [");
+    for (int i = 0; i < nmy_words; i++) { if (i) bputs(b, ", "); json_str(b, my_words[i]); }
     bputs(b, "],\n \"entries\": [");
     for (int i = 0; i < nentries; i++) {
         ENTRY *e = &entries[i];
@@ -412,6 +420,7 @@ static int from_json(const char *text) {
         if (!jis(':')) { jbad = 1; sfree(k); break; }
         if (seq(k, "notebooks")) jlist(notebooks, &nnotebooks, MAX_LIST);
         else if (seq(k, "locations")) jlist(places, &nplaces, 8);
+        else if (seq(k, "words")) jlist(my_words, &nmy_words, MAX_WORDS);
         else if (seq(k, "entries")) {
             if (!jis('[')) jbad = 1;
             else if (!jis(']')) {
@@ -598,27 +607,98 @@ static void layout(const char *s, int n, int w) {
 }
 static int line_of(int at) { int l = 0; while (l + 1 < nlay && lay[l + 1] <= at) l++; return l; }
 
+// The text, scrolled so cur shows; [ha, hb) in red (the word the spelling check is on).
+static void ed_draw(const char *heading, int cur, int *top, int ha, int hb) {
+    int w = cols - 2, h = rows - 3;
+    layout(ed.p, ed.len, w);
+    int cl = line_of(cur);
+    if (cl < *top) *top = cl;
+    if (cl >= *top + h) *top = cl - h + 1;
+    con_clear();
+    bar(0, heading, 0);
+    for (int r = 0; r < h && *top + r < nlay; r++) {
+        int a = lay[*top + r], b = *top + r + 1 < nlay ? lay[*top + r + 1] : ed.len;
+        while (b > a && (ed.p[b - 1] == '\n')) b--;
+        con_goto(1, r + 1);
+        if (ha < hb && ha < b && hb > a) {
+            int x = ha > a ? ha : a, y = hb < b ? hb : b;
+            show(ed.p + a, x - a, -1);
+            con_attr(0x4f); show(ed.p + x, y - x, -1); con_attr(0x07);
+            show(ed.p + y, b - y, -1);
+        } else show(ed.p + a, b - a, w);
+    }
+}
+static void ed_replace(int a, int b, const char *s) {   // ed[a, b) becomes s
+    int n = slen(s), d = n - (b - a);
+    if (d > 0) { bput(&ed, s, d); ed.len -= d; }        // room at the end first
+    memmove(ed.p + a + n, ed.p + b, ed.len - b + 1);
+    memcpy(ed.p + a, s, n);
+    ed.len += d;
+}
+// F7: every misspelt word in the text, one at a time. Words added go in the diary itself
+// (encrypted), not /home/.words.
+static int spell_text(const char *heading, int *cur, int *top) {
+    if (!spell_load("/home/.words")) { message("No spelling dictionary: /dict/words.txt is missing (make fetch, then make usb)."); return 0; }
+    for (int i = 0; i < nmy_words; i++) spell_accept(my_words[i], slen(my_words[i]));
+    int i = 0, a, b, changed = 0, seen = 0, stop = 0;
+    while (!stop && spell_next_bad(ed.p, ed.len, i, &a, &b)) {
+        char word[40], sug[9][40];
+        memcpy(word, ed.p + a, b - a); word[b - a] = 0;
+        int n = spell_suggest(word, b - a, sug, 9);
+        seen++;
+        ed_draw(heading, a, top, a, b);
+        con_goto(0, rows - 2); con_attr(0x0f); pad(cols - 1); con_goto(1, rows - 2);
+        con_attr(0x0c); show(word, b - a, -1); con_attr(0x07); print(":");
+        int used = 2 + (b - a);
+        if (!n) print("  (no suggestions)");
+        for (int k = 0; k < n; k++) {
+            int l = slen(sug[k]) + 5;
+            if (used + l >= cols - 1) { n = k; break; }
+            con_attr(0x0e); print("  %d ", k + 1); con_attr(0x0f); show(sug[k], slen(sug[k]), -1);
+            used += l;
+        }
+        con_attr(0x07);
+        footer("  1-9: change   a: add to the diary's words   i: skip   I: skip all   c: type it   Esc: stop");
+        int k = key();
+        if ((k >= '1' && k < '1' + n) || ((k == '\r' || k == '\n') && n)) {
+            const char *s = sug[k >= '1' && k <= '9' ? k - '1' : 0];
+            ed_replace(a, b, s); i = a + slen(s); changed++;
+        } else if ((k | 32) == 'c') {
+            char t[100] = "";
+            if (ask(rows - 2, "Change to:", t, sizeof t) && t[0]) { ed_replace(a, b, t); i = a + slen(t); changed++; }
+            else i = a;
+            wipe(t, sizeof t);
+        } else if (k == 'a') {
+            if (nmy_words < MAX_WORDS) my_words[nmy_words++] = sdup(word);
+            spell_accept(word, b - a); i = b;
+        } else if (k == 'I') { spell_accept(word, b - a); i = b; }
+        else if (k == 'i' || k == ' ') i = b;
+        else if (k == K_ESC || k == 'q') { stop = 1; *cur = a; }
+        else i = a;                                  // another key: ask again
+        wipe(word, sizeof word); wipe(sug, sizeof sug);
+    }
+    char m[80];
+    if (stop) scpy(m, "Spelling: stopped");
+    else if (!seen) scpy(m, "Spelling: no mistakes found.");
+    else scpy(m, "Spelling: done.");
+    if (changed) { char nb[12]; int q = 0, v = changed; do { nb[q++] = (char)('0' + v % 10); v /= 10; } while (v);
+        scat(m, "  Changed: "); int l = slen(m); while (q) m[l++] = nb[--q]; m[l] = 0; }
+    if (*cur > ed.len) *cur = ed.len;
+    ed_draw(heading, *cur, top, -1, -1);
+    message(m);
+    return changed;
+}
 static void edit_text(ENTRY *e, const char *heading) {
     bfree(&ed);
     bputs(&ed, e->text ? e->text : "");
     editing = 1; ed_entry = e;
-    int cur = ed.len, top = 0, want_col = -1, w = cols - 2, h = rows - 3;
+    int cur = ed.len, top = 0, want_col = -1, h = rows - 3;
     for (;;) {
-        layout(ed.p, ed.len, w);
+        ed_draw(heading, cur, &top, -1, -1);
         int cl = line_of(cur);
-        if (cl < top) top = cl;
-        if (cl >= top + h) top = cl - h + 1;
-        con_clear();
-        bar(0, heading, 0);
-        for (int r = 0; r < h && top + r < nlay; r++) {
-            int a = lay[top + r], b = top + r + 1 < nlay ? lay[top + r + 1] : ed.len;
-            while (b > a && (ed.p[b - 1] == '\n')) b--;
-            con_goto(1, r + 1);
-            show(ed.p + a, b - a, w);
-        }
         int words = 0;
         for (int i = 0; i < ed.len; i++) words += ed.p[i] != ' ' && ed.p[i] != '\n' && (i == 0 || ed.p[i - 1] == ' ' || ed.p[i - 1] == '\n');
-        char st[120] = "  Esc: done   Ctrl+X: throw away changes   ";
+        char st[120] = "  Esc: done   F7: spelling   Ctrl+X: throw away changes   ";
         char nb[12]; int k = 0, v = words;
         do { nb[k++] = (char)('0' + v % 10); v /= 10; } while (v);
         int sl = slen(st); while (k) st[sl++] = nb[--k]; st[sl] = 0;
@@ -631,6 +711,7 @@ static void edit_text(ENTRY *e, const char *heading) {
         int col = chars(ed.p + lay[cl], cur - lay[cl]);
         if (key_ != K_UP && key_ != K_DOWN && key_ != K_PGUP && key_ != K_PGDN) want_col = -1;
         if (key_ == K_ESC) break;
+        if (key_ == K_F7) { spell_text(heading, &cur, &top); continue; }
         if (key_ == CTRL('x')) {
             if (confirm("Throw away the changes to this text?")) { bfree(&ed); editing = 0; return; }
             continue;

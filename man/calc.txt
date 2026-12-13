@@ -1,0 +1,68 @@
+CALC - a calculator: standard, scientific, programmer, graphing, dates, units
+
+  calc
+
+Tab opens the list of modes (up/down, Enter). Alt+1 to Alt+5 go straight
+to Standard, Scientific, Graphing, Programmer and Date calculation. F1
+shows the keys for the mode you're in. The arrows choose a button on the
+screen and Space presses it; the line at the bottom says what the chosen
+button is and its key. Esc clears; Esc on a clear calculator asks, and a
+second Esc quits (Ctrl+C quits at once). calc remembers its mode.
+
+STANDARD
+  0-9 .        numbers           + - * /    add, subtract, times, divide
+  Enter or =   the answer (= again repeats the last step: 2 + 3 = = = )
+  Esc  C       Del  CE (just this number)     Backspace  one digit
+  %  percent (50 + 10% is 55)    r  1/x    q  x squared    @  square root
+  F9  +/-
+  Ctrl+M  MS (keep the number)   Ctrl+R  MR   Ctrl+P  M+   Ctrl+Q  M-
+  Ctrl+L  MC (forget them)
+  F2  choose from the history (Enter brings one back, Del removes it)
+  Ctrl+D  clear the history
+Standard works out each step as you go, left to right: 2 + 3 * 4 is 20.
+
+SCIENTIFIC
+Times and divide come before plus and minus (2 + 3 * 4 is 14), with
+brackets. Besides the Standard keys:
+  ( )  brackets      y or ^  x to the power y       Ctrl+Y  y-th root
+  #  x cubed         Ctrl+B  cube root    !  n! (and the gamma function
+  l  log    n  ln    Ctrl+N  e^x          Ctrl+G  10^x    between)
+  s o t  sin cos tan     S O T  their inverses    Ctrl+S Ctrl+O Ctrl+T  sinh cosh tanh
+  i  2nd (the other functions on the buttons)     h  hyp (hyperbolic)
+  p  pi    e  e    x  exp (1.5 x 3 is 1.5e+3)     d  mod    |  |x|
+  v  F-E (always e notation)   m  degrees to d.mmss
+  F3 F4 F5  degrees, radians, gradians
+The buttons also have sec csc cot, floor and ceiling, rand, and d.mmss
+back to degrees.
+
+PROGRAMMER
+Whole numbers, shown in HEX, DEC, OCT and BIN at once.
+  A-F  hex digits      F5 HEX   F6 DEC   F7 OCT   F8 BIN
+  w    QWORD (64 bits), DWORD (32), WORD (16), BYTE (8)   (F2 F3 F4 too)
+  &  AND   |  OR   ^  XOR   ~  NOT   (NAND and NOR are buttons)
+  <  Lsh   >  Rsh   %  mod   j  arithmetic, logical or rotating shifts
+  k  the bit keypad: arrows choose one of the 64 bits, Space flips it
+
+GRAPHING
+Up to five curves, y = something with x: 2x^2 - 3x + 1, sin(x)/x, |x|,
+sqrt(x), ln(x), log(x), e^x, pi, asin acos atan sinh cosh tanh floor
+ceil round sign. (Trig is in radians here.)
+  PgUp/PgDn  choose a curve   Enter  change it (or just start typing)
+  Del  empty it    arrows  move around    + -  zoom    Home  the middle
+  t  trace: left/right walk along the curve, up/down to another one
+
+DATE CALCULATION
+The time between two dates (in years, months, weeks and days, and in
+days), or a date plus or minus years, months and days.
+  up/down  a line    left/right  year, month or day    0-9  type it
+  + -  one more or less     t  today
+
+CONVERTERS
+Volume, length, weight and mass, temperature, energy, area, speed, time,
+power, data (bits and bytes, kilo and kibi ...), pressure and angle.
+Type a number; it's shown in the other unit, and in every unit below.
+  up/down  the from or the to unit    left/right  change it
+  Space  swap them    - or F9  minus    Esc  clear
+(There is no currency converter: TryonOS has no network.)
+
+Numbers are shown to 15 digits, so 0.1 + 0.2 is 0.3.
