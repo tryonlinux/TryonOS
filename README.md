@@ -340,7 +340,8 @@ share a small runtime for console output, graphics, sound, files, timing, and in
 Host-side tools live in [`tools/`](tools/): `fetch.sh` downloads pinned dependencies;
 `fetch_voice.py` downloads the pinned speech model and voices (for `make fetch`, or
 `make fetch-voice` alone);
-`diary.py` exports diary vaults; `gguf_info.py` inspects model files; `bible_convert.py`
+`diary.py` exports diary vaults; `zim_extract.py` makes a small `.zim` for testing `wiki` (a few
+articles and their pictures, from a big `.zim` or from en.wikipedia.org); `gguf_info.py` inspects model files; `bible_convert.py`
 converts Bible texts; `vbios_info.py` inspects saved VBIOS data; `nvidia_boot.py` packages
 the GPU boot components; `usb_bios.sh` installs the legacy boot code; `usb_format.sh` (`make usb-format`) lays a stick out
 as FAT32 `/boot` plus exFAT `/`; and `mic_capture.sh`

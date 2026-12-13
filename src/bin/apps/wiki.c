@@ -133,6 +133,19 @@ static int plain(u32 c, char *out3) {
     if (c == 0x2022 || c == 0x2027 || c == 0x2219) { out3[0] = '*'; return 1; }
     if (c == 0x2192) { out3[0] = '-'; out3[1] = '>'; return 2; }
     if (c >= 0x100 && c < 0x180) { out3[0] = latin_a[c - 0x100]; return 1; }
+    if (c >= 0xc0 && c <= 0xff) {               // accented letters (fonts often lack them): plain
+        static const char l1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+        out3[0] = l1[c - 0xc0];
+        return 1;
+    }
+    if (c >= 0x1e00 && c < 0x1f00) {            // Latin Extended Additional (ḥ, ṣ ...): its letter
+        static const char ea[] = "AaBbBbBbCcDdDdDdDdDdEeEeEeEeEeFfGgHhHhHhHhHhIiIiKkKkKkLlLlLlLlMmMmMmNnNnNnNnOoOoOoOoPpPpRrRrRrRrSsSsSsSsSsTtTtTtTtUuUuUuUuUuVvVvWwWwWwWwWwXxXxYyZzZzZzhtwyas????AaAaAaAaAaAaAaAaAaAaAaAaEeEeEeEeEeEeEeEeIiIiOoOoOoOoOoOoOoOoOoOoOoOoUuUuUuUuUuUuUuYyYyYyYy??????";
+        char ch = ea[c - 0x1e00];
+        if (ch == '?') return -1;
+        out3[0] = ch;
+        return 1;
+    }
+    if (c == 0x02be || c == 0x02bf || c == 0x02bb) { out3[0] = '\''; return 1; }   // ʾ ʿ ʻ
     return -1;                                  // something else: try the font
 }
 static int ascii_on;                // also copying text into cap (a picture's caption)

@@ -88,8 +88,9 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   clusters) from `/data/wikipedia`. zstd's educational decoder (`src/wiki/zstd.c`, `-DZSTD`)
   calls exit() on bad data; that longjmps back into zim.c. Pictures go among the text through
   `con_cell`/`con_pixels`/`con_hold` (lib.h; con.c's CON_PIXELS table), so a shell built
-  before that shows them as `[Picture n]` links. Test with the small
-  `wikipedia_en_ray-charles_maxi` file.
+  before that shows them as `[Picture n]` links. The test file is the Jesus article with its
+  pictures: `python3 -I tools/zim_extract.py -web build/wiki/test-jesus.zim Jesus` (from
+  en.wikipedia.org on the Mac; or from a big .zim: `tools/zim_extract.py BIG.zim out.zim Jesus`).
 - **Spelling:** `src/spell.c` (EXTRA for tvim and diary) checks words against `/dict/words.txt`,
   which `tools/words.py` makes from SCOWL's en_US Hunspell files (`make fetch`) by expanding
   their affixes. The diary keeps its added words in the vault, never in `/home/.words`.
