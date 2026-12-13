@@ -168,6 +168,53 @@ runs Intel-signed firmware, so `make fetch` offers Intel's Sound Open Firmware r
 (pinned and checked like everything else) and `make usb` copies it to `/sof`. Then `rec`,
 `micd`, and hey paddy work; see [`help rec`](man/rec.txt) and [`help wake`](man/wake.txt).
 
+## Supported hardware
+
+TryonOS has two kinds of hardware support. Most of it comes from the PC's own UEFI firmware,
+which works on almost any x86-64 PC. A few things have TryonOS's own drivers, and those are
+written for one laptop: the **Lenovo ThinkPad X1 Extreme Gen 5** with an NVIDIA GeForce RTX
+3050 Ti. They're only built with `PROFILE=thinkpad`.
+
+**On any x86-64 PC (UEFI, or legacy BIOS through `make usb-bios`), through the firmware:**
+
+| What | How |
+| --- | --- |
+| Screen | The firmware's graphics output (GOP): text, pictures and games at any resolution it offers |
+| Keyboard | The firmware's keyboard; games also read PS/2 and USB boot keyboards directly for held keys |
+| The USB stick | The firmware's Block I/O and FAT32 drivers; TryonOS's own exFAT on top |
+| CPU | All cores (`chat`, `whisper`); AVX2 for the fast paths |
+| Sound | The PC speaker only: beeps and tunes, which many modern laptops don't wire to anything |
+| Mouse | Only where the firmware offers one (`paint`); many don't |
+
+**ThinkPad X1 Extreme Gen 5 only (`PROFILE=thinkpad`), TryonOS's own drivers:**
+
+| What | The hardware it's written for | Driver |
+| --- | --- | --- |
+| Speakers and headphones | Intel HD Audio controller (8086:51c8, Alder Lake) with a Realtek ALC287 codec | `src/drivers/sound/hda/` |
+| Built-in microphones | Two digital mics on Intel's audio DSP (cAVS 2.5, Tiger Lake / Alder Lake), running Intel's Sound Open Firmware (`sof-adl.ri`) | `src/drivers/sound/sof/` |
+| GPU for `gpuchat` | NVIDIA Ampere (GA10x; tested on the RTX 3050 Ti Laptop GPU) with NVIDIA's GSP firmware from driver 610.43.02 | `src/drivers/gpu/nvidia/` |
+
+**Other computers need other drivers.** The ThinkPad drivers aren't general drivers for
+these kinds of hardware:
+
+- **Sound:** the HD Audio driver switches on every speaker and headphone pin a codec reports,
+  so other Intel HD Audio machines may play sound. Laptops whose speakers sit behind a smart
+  amplifier (Cirrus Logic, TI and others) or need codec-specific settings will stay silent
+  until someone writes support for them. AMD's audio, USB audio, and Intel's newer SoundWire
+  designs need drivers of their own.
+- **Microphones:** only that DSP generation and its firmware file, with that microphone
+  setup. Other laptops' mics, a headset jack, or a USB microphone need new drivers. Without
+  one, `whisper` still works from recorded `.wav` and `.mp3` files.
+- **GPU:** only NVIDIA Ampere chips, with that firmware version. Other NVIDIA generations,
+  AMD and Intel graphics can't run `gpuchat`; `chat` runs the same models on the CPU instead.
+- **Battery, Wi-Fi, Bluetooth, webcams, fingerprint readers, card readers:** not supported on
+  any machine. TryonOS has no networking by design.
+
+New drivers go in their own folders under [`src/drivers/`](src/drivers/README.md), behind a
+Makefile switch like `HDA=1` and `NVIDIA=1`, so the plain build stays for any PC.
+`probe` (`help probe`) writes a report of a machine's hardware to `/home/probe.txt`, which is
+where a new driver starts.
+
 ## The programs
 
 ### Make things, read things, talk to the machine
