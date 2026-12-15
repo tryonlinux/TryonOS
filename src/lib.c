@@ -881,15 +881,22 @@ static MP_SERVICES *mp;
 static EFI_EVENT cores_done;
 static int helpers;                             // other cores working right now
 static struct { void (*fn)(int, void *); void *arg; int n; } job;
-static volatile int next_item, items_done, round_no, quit;
+// Between jobs the counter is far past any job's end (NONE), so a core that comes late takes
+// nothing; and the next job isn't set up until every core is out of take_items. (A core that
+// had taken a number just past the end, but not yet compared it, could otherwise run an item
+// of the next job, with the old job's arg: memory written at random.)
+enum { NONE = 1 << 30 };
+static volatile int next_item = NONE, items_done, round_no, quit, taking;
 
 static void take_items(void) {
+    __atomic_fetch_add(&taking, 1, __ATOMIC_SEQ_CST);
     for (;;) {
         int i = __atomic_fetch_add(&next_item, 1, __ATOMIC_SEQ_CST);
-        if (i >= job.n) return;
+        if (i >= job.n) break;
         job.fn(i, job.arg);
         __atomic_fetch_add(&items_done, 1, __ATOMIC_SEQ_CST);
     }
+    __atomic_fetch_add(&taking, -1, __ATOMIC_SEQ_CST);     // (tcc has no __atomic_fetch_sub)
 }
 // AVX2 does math on 32 bytes at once. The CPU has it, but the firmware leaves it switched
 // off: it is turned on per core, in control register CR4 and in XCR0 (which says which
@@ -1042,6 +1049,8 @@ void parallel(void (*fn)(int, void *), int n, void *arg) {
     __atomic_fetch_add(&round_no, 1, __ATOMIC_SEQ_CST);     // go
     take_items();
     while (__atomic_load_n(&items_done, __ATOMIC_SEQ_CST) < n) __builtin_ia32_pause();
+    __atomic_store_n(&next_item, NONE, __ATOMIC_SEQ_CST);  // late cores take nothing
+    while (__atomic_load_n(&taking, __ATOMIC_SEQ_CST)) __builtin_ia32_pause();
 }
 
 // ---------------------------------------------------------------- pager
