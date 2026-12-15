@@ -26,6 +26,7 @@ KEYS
                           file with BASIC, a .lua file with Lua (a key
                           brings you back)
     Ctrl+D  (or F4)       dictation: say it, and it's typed in (below)
+    Ctrl+R  (or F6)       read it aloud from the cursor (below)
 
     If your keyboard or emulator catches a Ctrl key before TryonOS sees
     it, use F2 to save and F10 to exit.
@@ -40,6 +41,15 @@ DICTATION
     whisper takes a few seconds to load). The model is the one wake uses
     (wake whisper base.en), base.en if wake hasn't chosen one. The
     microphones are in the ThinkPad build.
+
+READING ALOUD
+    Ctrl+R reads the file aloud with the say voice, from the cursor to
+    the end, a sentence at a time. The cursor moves along with what you
+    hear, and stays where it stopped, so Ctrl+R picks up there again.
+    Space or Esc stops it. A heading, a list item or a paragraph ends a
+    sentence too. It speaks through voiced, which it starts if it isn't
+    running. Needs the say voice (make fetch) and HD Audio (the ThinkPad
+    build, or make run in QEMU).
 
 EXAMPLES
     texty todo.txt

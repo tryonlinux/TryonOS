@@ -72,8 +72,8 @@ booting and the low-level pieces.
 
 | Program | What it does |
 | --- | --- |
-| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C, BASIC or Lua files; Ctrl+D takes dictation (ThinkPad build: the built-in mics and whisper). |
-| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file; F4 takes dictation; spell checking (`:set spell`, `]s`, `z=`, `:spellcheck`). |
+| [`texty`](man/texty.txt) | Full-screen text editor. F5 saves and runs C, BASIC or Lua files; Ctrl+D takes dictation (ThinkPad build: the built-in mics and whisper); Ctrl+R reads it aloud with the `say` voice. |
+| [`tvim`](man/tvim.txt) | A vi-style editor, written from scratch, that looks like LazyVim (tokyonight colours, lualine, which-key on Space, word completion, a start screen): normal, insert and visual (char, line, block) modes, counts, operators and text objects, undo, `.`, registers, macros, search and `:s`, `gcc` comments; `:run` runs the file; F4 takes dictation; F6 (`:say`) reads it aloud; spell checking (`:set spell`, `]s`, `z=`, `:spellcheck`). |
 | [`tcc`](man/tcc.txt) | TinyCC on TryonOS: compile and run C, or save a standalone EFI program. Optional download. |
 | [`lua`](man/lua.txt) | Lua 5.4: a prompt, or run `.lua` programs. Built by TinyCC; optional download. |
 | [`awk`](man/awk.txt) | The One True AWK: find lines and work with their fields. Built by TinyCC; optional download. |
@@ -88,7 +88,7 @@ booting and the low-level pieces.
 | [`view`](man/view.txt) | Look at pictures (JPEG, PNG, WebP, animated GIF, BMP and more): a folder at a time, zoom, turn, and slideshows; phone photos are turned upright. Requires stb_image from `make fetch`. |
 | [`paint`](man/paint.txt) | Draw with the keyboard (or a mouse, where the firmware has one): brush, lines, boxes, ovals, fill, text, 16 colours and undo; saves `.png`. Requires stb_image from `make fetch`. |
 | [`diary`](man/diary.txt) | Encrypted journal with notebooks, tags, calendar browsing, search, “on this day,” and spell checking (F7). |
-| [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading. Requires downloaded texts. |
+| [`bible`](man/bible.txt) | Read and search KJV, ASV, and Douay–Rheims, including side-by-side reading, and reads chapters aloud with the `say` voice. Requires downloaded texts. |
 | [`wiki`](man/wiki.txt) | Read Wikipedia offline from Kiwix `.zim` files in `/data/wikipedia`: search titles, follow links, go back, jump to sections, random articles, and the pictures in the page (or full screen). Requires the zstd decoder from `make fetch`, and a `.zim` from download.kiwix.org. |
 | [`cal`](man/cal.txt) | A calendar for this month, a chosen month, or a whole year. |
 | [`calc`](man/calc.txt) | A calculator with Standard, Scientific, Programmer (HEX/DEC/OCT/BIN, bit keypad), Graphing and Date modes, twelve unit converters, memory and history. |

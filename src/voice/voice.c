@@ -13,6 +13,7 @@ static int prefix(const char *s, const char *tag) {
 // Speech waiting to play (48 kHz stereo), so the next sentence is made while this one plays:
 // pump() hands the sound service what fits, and runs between every frame Pocket TTS makes.
 static short *q; static int q_len, q_at, q_cap;
+static u64 q_made;                              // frames ever queued (for voice_service_heard)
 static void pump(void) {
     while (q_at < q_len) {
         int wrote = sound_stream(q + q_at * 2, q_len - q_at);
@@ -23,7 +24,7 @@ static void pump(void) {
 }
 int voice_cancelled(void) {
     int k = pollkey();
-    if (k == K_ESC || k == CTRL('c')) cancelled = 1;
+    if (k == K_ESC || k == CTRL('c') || k == ' ') cancelled = 1;    // (other keys are dropped)
     if (!cancelled) pump();
     return cancelled;
 }
@@ -51,6 +52,7 @@ static int queue_audio(const ptts_audio *a) {
         o[0] = o[1] = o[2] = o[3] = s;
     }
     q_len += a->num_samples * 2;
+    q_made += (u64)a->num_samples * 2;
     pump();
     return 1;
 }
@@ -215,6 +217,17 @@ int voice_service_wait(void) {
     q_at = q_len = 0;
     cancelled = 0;
     return ok;
+}
+u64 voice_service_heard(u64 *made) {
+    int waiting = sound_stream_waiting();
+    u64 left = (u64)(q_len - q_at) + (u64)(waiting > 0 ? waiting : 0);
+    if (made) *made = q_made;
+    return q_made > left ? q_made - left : 0;
+}
+void voice_service_stop(void) {
+    sound_stream_clear();
+    q_at = q_len = 0;
+    cancelled = 0;
 }
 // voiced's timer: one step, if nothing else is using the voice
 int voice_tick(void) {

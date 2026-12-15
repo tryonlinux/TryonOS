@@ -51,6 +51,12 @@ DICTATION
   (wake whisper base.en), or base.en. The microphones are in the ThinkPad
   build. See help texty for more.
 
+READING ALOUD
+  F6  (or :say, or Space r)   read the file aloud from the cursor, a
+                         sentence at a time; the cursor follows, and stays
+                         where it stopped. Space or Esc stops it. Uses the
+                         say voice through voiced, as texty does (help texty).
+
 CHANGING
   x X                    delete the character under / before the cursor
   r x   R                replace one character with x / overtype

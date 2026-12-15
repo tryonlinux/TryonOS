@@ -69,6 +69,8 @@ BIOS  := build/bios/mbr.bin build/bios/boot.bin build/bios/bridge.efi
 # Spelling (src/spell.c, for tvim and diary): /dict/words.txt, made from SCOWL's en_US Hunspell
 # dictionary (make fetch) by tools/words.py. Without it, spell checking says there's no dictionary.
 DICT := $(if $(wildcard third_party/scowl/en_US.dic),build/dict/words.txt)
+# (plain make builds everything, not this first rule)
+.DEFAULT_GOAL := all
 build/dict/words.txt: tools/words.py third_party/scowl/en_US.aff third_party/scowl/en_US.dic
 	@mkdir -p build/dict
 	python3 -I tools/words.py third_party/scowl/en_US.aff third_party/scowl/en_US.dic > $@
@@ -115,10 +117,13 @@ $(OS): src/os.c src/con.c $(LIB)
 EXTRA_apps/diary := src/crypto.c src/spell.c
 build/bin/apps/diary.efi: src/crypto.c src/crypto.h
 # dictation in the editors (src/dictate.c: micd's mics, whisperd's words)
-EXTRA_texty := src/dictate.c
-EXTRA_tvim := src/dictate.c src/spell.c
+EXTRA_texty := src/dictate.c src/readaloud.c
+EXTRA_tvim := src/dictate.c src/spell.c src/readaloud.c
+EXTRA_apps/bible := src/readaloud.c
 build/bin/texty.efi build/bin/tvim.efi: src/dictate.c src/dictate.h
 build/bin/tvim.efi build/bin/apps/diary.efi: src/spell.c src/spell.h
+# reading aloud with the say voice (src/readaloud.c, through voiced)
+build/bin/texty.efi build/bin/tvim.efi build/bin/apps/bible.efi: src/readaloud.c src/readaloud.h src/voice/voice.h src/voice/settings.h
 EXTRA_gpu := $(wildcard src/drivers/gpu/nvidia/*.c)
 EXTRA_system/gpu := $(EXTRA_gpu)
 build/bin/system/gpu.efi: $(EXTRA_gpu) $(wildcard src/drivers/gpu/nvidia/*.h)
@@ -416,16 +421,19 @@ usb-bios: $(BIOS)
 	@sh tools/usb_bios.sh "$(DISK)"
 
 # Run in a window (full screen; Cmd+F to leave full screen, Ctrl+Option+G frees the mouse).
+# Sound comes out of the Mac: the PC speaker, and an Intel HD Audio card (what HDA=1 builds
+# drive: say, bible's reading aloud, listen, gbc), both through the same output.
+QEMU_SOUND := -audiodev coreaudio,id=snd -machine pcspk-audiodev=snd -device intel-hda -device hda-output,audiodev=snd
 run: image
 	qemu-system-x86_64 -m $(MEM) $(QEMU_FAST) $(QEMU_KEYS) -net none -display cocoa,zoom-to-fit=on,full-screen=on \
-	  -audiodev coreaudio,id=snd -machine pcspk-audiodev=snd \
+	  $(QEMU_SOUND) \
 	  -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
 	  -drive format=raw,file=$(IMG)
 
 # The same disk on a PC with a BIOS instead of UEFI (QEMU's own firmware, SeaBIOS, is a BIOS).
 run-bios: image
 	qemu-system-x86_64 -m $(MEM) $(QEMU_FAST) $(QEMU_KEYS) -net none -display cocoa,zoom-to-fit=on \
-	  -audiodev coreaudio,id=snd -machine pcspk-audiodev=snd \
+	  $(QEMU_SOUND) \
 	  -drive format=raw,file=$(IMG)
 
 # chat built as an ordinary program for this Mac, for fast testing (see tests/host.c).

@@ -5,6 +5,10 @@ voice loaded; `config` can start it with TryonOS), `chat` and `gpuchat` speak ea
 of a reply while the next one is still being written. Without it they send the whole reply
 to `say` through an in-memory pipe at the end, keeping the conversation model loaded while
 the separate speech program owns and frees its inference memory.
+`bible`, `texty` and `tvim` read aloud through `voiced` too (starting it if needed), with
+`src/readaloud.c`: bible a verse at a time (`r` for the chapter, `R` on and on), the editors
+a sentence at a time from the cursor (texty Ctrl+R, tvim F6 or `:say`). What's being heard is
+shown (the service's `heard` tells them how far playback has got).
 No cloud service, Python runtime, CUDA runtime or Linux subsystem is needed on
 TryonOS. The CPU port is experimental; expect pauses during synthesis, especially
 under QEMU. GPU acceleration of the speech model is not implemented.
@@ -48,7 +52,7 @@ Inside either `chat` or `gpuchat`:
 `/say` reads the last reply; `/say on` reads future replies automatically. `/voice`
 changes only this chat session; `/voice default` restores the shared saved setting.
 Speech is off by default. Thinking, tool markup and fenced code are excluded.
-Esc/Ctrl+C cancels during FlowLM frame generation or audio playback; model loading
+Esc/Space/Ctrl+C cancels during FlowLM frame generation or audio playback; model loading
 and Mimi decoding are not yet interruptible. Synthesis uses bounded text chunks,
 then plays 24 kHz mono audio through the 48 kHz stereo HD Audio service.
 

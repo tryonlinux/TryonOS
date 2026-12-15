@@ -37,7 +37,19 @@ READING
   g               go to a verse: john 3:16, gen 1, 1 cor 13, ps 23
   f or /          find verses with all the words you type ("love"
                   also finds "loved"); choose one and press Enter
+  r               read the chapter aloud, from the chosen verse
+  R (Shift+R)     read aloud and keep going, chapter after chapter
   q               quit; you start there again next time
+
+READING ALOUD
+
+r and R speak with the say voice (help say), through voiced, which they
+start if it isn't running. The verse being read is lit up, and the text
+moves along with it. Space or Esc stops it, and the verse it stopped on
+stays chosen, so R picks up there again. A new chapter is announced first
+("John, chapter 3"). R also works from the menu, and r everywhere except
+BOOK, where it types a letter. It needs the say voice (make fetch) and
+HD Audio (the ThinkPad build).
 
 Side by side, the two translations are lined up verse by verse. The
 Douay-Rheims numbers the Psalms the old Greek and Latin way, mostly one

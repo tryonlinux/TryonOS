@@ -13,8 +13,10 @@
 //   typing         jumps: "jo" in BOOK, "23" in CH or VS
 //   Enter          read: into the text        PgUp / PgDn / Space   scroll the text
 //   n / p          next / previous chapter    g  go to (john 3:16)   f  find words
+//   r / R          read aloud: the chapter / on into the next ones (Space or Esc stops it)
 //   q              quit (it remembers where you were)
 #include "../../lib.h"
+#include "../../readaloud.h"
 
 ABOUT("[kjv|asv|drc] [book chapter:verse | words to find]", "read the Bible: KJV, ASV, Douay-Rheims")
 
@@ -511,8 +513,8 @@ static void draw(void) {
     }
     if (msg[0]) bar(rows - 1, 0x0e, msg, "");
     else if (focus == L_TEXT)
-        bar(rows - 1, 0x70, "up down PgUp PgDn: scroll   <-: menu   n p: chapter   g: go to   f or /: find   q: quit", "");
-    else bar(rows - 1, 0x70, "<- ->: lists   up down: choose   type a name or number to jump   Enter: read   /: find   q: quit", "");
+        bar(rows - 1, 0x70, "up down PgUp PgDn: scroll   <-: menu   n p: chapter   g: go to   f or /: find   r R: read aloud   q: quit", "");
+    else bar(rows - 1, 0x70, "<- ->: lists   up down: choose   type a name or number to jump   Enter: read   /: find   R: read aloud   q: quit", "");
     flush();
 }
 
@@ -690,6 +692,58 @@ static void search(const char *q) {
     else layout();
 }
 
+// ---------------------------------------------------------------- reading aloud
+// r reads the chapter aloud from the chosen verse; R keeps on into the next chapters. The verse
+// being heard is lit and kept on the screen; Space or Esc stops it (src/readaloud.c).
+// Verse v lit, and on the screen (near the top, when it has to move).
+static void follow(int v) {
+    Bible *B = bib[cur];
+    if (B->vch[v] != chap) { go_verse(v, 1); return; }
+    mark = v;
+    int first = -1, last = -1;
+    for (int i = 0; i < nrws; i++) if (rws[i].va == v) { if (first < 0) first = i; last = i; }
+    if (first < 0 || (first >= top && last < top + text_rows())) return;
+    top = first - 1;
+    if (top > max_top()) top = max_top();
+    if (top < 0) top = 0;
+}
+// What's said for verse v: the verse, after "John, chapter 3." when it starts a chapter.
+static void spoken(Bible *B, int v, char *t, int max) {
+    int c = B->vch[v];
+    char n[12];
+    t[0] = 0;
+    if (v == B->ch_first[c]) {
+        const char *b = B->bname[B->ch_book[c]];
+        if (memeq(b, "III ", 4)) { scpy(t, "Third "); b += 4; }      // "I John" isn't "eye John"
+        else if (memeq(b, "II ", 3)) { scpy(t, "Second "); b += 3; }
+        else if (memeq(b, "I ", 2)) { scpy(t, "First "); b += 2; }
+        if (sieq(b, "Psalms")) scat(t, "Psalm ");
+        else { scat(t, b); scat(t, ", chapter "); }
+        scat(t, itoa_(n, B->ch_num[c])); scat(t, ". ");
+    }
+    int k = slen(t);
+    for (const char *s = B->verse[v]; *s && k < max - 1; s++)
+        if (*s != '[' && *s != ']') t[k++] = *s;        // (verses some manuscripts add, in brackets)
+    t[k] = 0;
+}
+static int read_end;                       // the verse after the last one to read
+static int verse_piece(int v, char *t, int max) {
+    if (v >= read_end) return -1;
+    spoken(bib[cur], v, t, max);
+    return v + 1;
+}
+static void verse_heard(int v) { follow(v); draw(); }
+static void bottom_note(const char *s) { scpy(msg, s); layout(); draw(); }   // (layout: in case starting voiced wrote on the screen)
+static void read_verses(int on) {           // on: into the next chapters too
+    Bible *B = bib[cur];
+    int start = chosen_verse();
+    read_end = on ? B->nv : B->ch_first[B->vch[start] + 1];
+    static const READER reader = { verse_piece, verse_heard, bottom_note };
+    const char *why;
+    if (!read_aloud(start, &reader, &why)) { scpy(msg, why); return; }
+    msg[0] = 0;
+}
+
 // ---------------------------------------------------------------- where you were
 // /home/.bible: the translation, book, chapter, verse, and the one beside it (or -).
 static void save_place(void) {
@@ -756,6 +810,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         if (k == K_LEFT) { if (focus > 0) focus--; typed[0] = 0; }
         else if (k == K_RIGHT || k == '\t') { if (focus < L_TEXT) focus++; else if (k == '\t') focus = 0; typed[0] = 0; }
         else if (k == '\r' || k == '\n') focus = L_TEXT;
+        else if (k == 'R') read_verses(1);  // (in BOOK, a small r is typing)
+        else if (k == 'r' && focus != L_BOOK) read_verses(0);
         else if (focus < L_TEXT && (k == K_UP || k == K_DOWN)) step(focus, k == K_UP ? -1 : 1);
         else if (focus < L_TEXT && focus >= L_BOOK && (k == K_PGUP || k == K_PGDN)) step(focus, k == K_PGUP ? -10 : 10);
         else if (focus < L_TEXT && (k == K_HOME || k == K_END)) step(focus, k == K_HOME ? -9999 : 9999);

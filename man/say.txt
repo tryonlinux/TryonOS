@@ -18,7 +18,7 @@ In chat AND gpuchat:
   /voice marius    override the voice for this chat session
   /voice default   return to the shared default from /home/.voice
 
-Thinking, tool-call markup and fenced code are skipped. Esc or Ctrl+C
+Thinking, tool-call markup and fenced code are skipped. Esc, Space or Ctrl+C
 cancels synthesis at the next FlowLM frame or cancels playback. Model
 loading and the audio decoder may take time before cancellation is checked.
 Speech is generated in bounded chunks; this is not realtime streaming.
@@ -32,7 +32,7 @@ The fetch script installs checksum-verified, pinned weights, tokenizer and
 all eight voice embeddings in models/pocket-tts (about 230 MB). Models
 stay git-ignored. USB installation copies this directory. Needs HD Audio
 speakers/headphones, extra memory alongside your LLM, and a modern CPU.
-QEMU needs -device intel-hda -device hda-duplex in addition to an audio backend.
+In QEMU, make run gives it an Intel HD Audio card that plays on the Mac.
 The speech engine runs on the CPU even with gpuchat. No network at runtime.
 
 LICENSES

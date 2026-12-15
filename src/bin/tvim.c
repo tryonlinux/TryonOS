@@ -11,6 +11,7 @@
 #include "../lib.h"
 #include "../dictate.h"
 #include "../spell.h"
+#include "../readaloud.h"
 
 ABOUT("[file]", "a vi-style editor: modes, operators, counts, undo, registers, macros, search, :s")
 
@@ -847,6 +848,34 @@ static void dictate_in(int insert) {
     if (insert) it_add(b, k);
     else if (cx > 0) cx--;
 }
+// Reading aloud from the cursor (F6, :say, Space r; src/readaloud.c): the cursor goes to each
+// sentence as it's heard, and stays where it stopped. A place is counted across the lines,
+// each with its '\n'; ch_at walks there from the line it was last on.
+static int rd_r, rd_off;                                    // that line, and where it starts
+static int ch_at(int i) {
+    if (i < 0) return -1;
+    if (i < rd_off) rd_r = rd_off = 0;
+    while (rd_r < nl && i > rd_off + len(rd_r)) { rd_off += len(rd_r) + 1; rd_r++; }
+    if (rd_r >= nl || (rd_r == nl - 1 && i == rd_off + len(rd_r))) return -1;   // (no '\n' after the last)
+    return ch(rd_r, i - rd_off);
+}
+static int sentence_piece(int at, char *t, int max) { return read_sentence(ch_at, at, t, max); }
+static void sentence_heard(int at) {
+    ch_at(at);
+    if (rd_r >= nl) { cy = nl - 1; cx = len(cy); } else { cy = rd_r; cx = at - rd_off; }
+    clamp(0); set_want();
+    render();
+}
+static void read_note(const char *s) { if (s[0]) say(s); else msg[0] = 0; render(); }
+static void read_here(void) {
+    static const READER reader = { sentence_piece, sentence_heard, read_note };
+    int at = cx;
+    for (int r = 0; r < cy; r++) at += len(r) + 1;
+    rd_r = rd_off = 0;
+    const char *why;
+    if (!read_aloud(at, &reader, &why)) { err(why); return; }
+    msg[0] = 0;
+}
 static void insert_mode(int count, int replace) {
     mode = replace ? 'R' : 'i';
     itn = 0; itext_clean = 1;
@@ -1388,6 +1417,7 @@ static const Map leader_map[] = {
     { "b", "+buffer", 0 }, { "bd", "Delete Buffer", 11 },
     { "s", "+search", 0 }, { "sh", "Help Pages", 12 }, { "sr", "Search and Replace", 13 },
     { "w", "Save File", 14 },
+    { "r", "Read Aloud (from the cursor)", 17 },
     { 0, 0, 0 } };
 static char wk_pre[8];
 static int wk_on;
@@ -2181,6 +2211,7 @@ static void do_ex(const char *line) {
     if (seq(cmd, "noh") || seq(cmd, "nohlsearch")) { nohl = 1; return; }
     if (seq(cmd, "spellcheck") || seq(cmd, "spellc")) { check_file(); return; }
     if (seq(cmd, "dictate") || seq(cmd, "dic")) { dictate_in(0); return; }
+    if (seq(cmd, "say")) { read_here(); return; }
     if (cmd[0] == '!') {
         char prog[64]; int k = 0;
         while (*arg && *arg != ' ' && k < 63) prog[k++] = *arg++;
@@ -2600,6 +2631,7 @@ static void act(int a) {
     case 14: if (fname[0]) do_ex("w"); else err("E32: No file name (:w name)"); break;
     case 15: o_spell = !o_spell; if (o_spell && !spell_ready()) o_spell = 0; else say(sf(t, "%s Spelling", o_spell ? "Enabled" : "Disabled")); break;
     case 16: check_file(); break;
+    case 17: read_here(); break;
     }
 }
 // Space, then keys from leader_map; after a moment without one, which-key shows what's next.
@@ -2651,6 +2683,7 @@ static void normal(void) {
     case ' ': leader(); return;                             // Space: the leader key (which-key)
     case CTRL('s'): if (fname[0]) do_ex("w"); else err("E32: No file name (:w name)"); return;
     case K_F4: dictate_in(0); return;
+    case K_F6: read_here(); return;
     case ']': case '[': { int k2 = next_key(); if (k2 == 's') spell_jump(k == ']' ? 1 : -1, count); return; }
     case ':': {
         char line[400];

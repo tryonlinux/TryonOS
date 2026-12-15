@@ -1,9 +1,11 @@
 // texty: a small full-screen text editor.  Usage: texty <file>  (edit is another name for it)
 // Ctrl+S saves, Ctrl+X exits, Ctrl+K cuts a line, Ctrl+U pastes it. F5 saves and runs a
 // C program (with tcc) or a BASIC program. Ctrl+D (or F4): say it, and it's typed in (dictation:
-// the built-in mics and whisper, src/dictate.c).
+// the built-in mics and whisper, src/dictate.c). Ctrl+R (or F6) reads it aloud from the cursor,
+// a sentence at a time, the cursor following; Space or Esc stops (src/readaloud.c).
 #include "../lib.h"
 #include "../dictate.h"
+#include "../readaloud.h"
 
 ABOUT("<file>", "edit a file (it is created when you save)")
 
@@ -101,8 +103,8 @@ static void render(void) {
 
     fill(line, emsg);
     draw_row(H - 2, emsg[0] ? 0x70 : 0x07, line);
-    fill(line, runnable() ? " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   ^D Dictate   F5 Run"
-                          : " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   ^D Dictate   (F2 save, F10 exit)");
+    fill(line, runnable() ? " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   ^D Dictate   ^R Read aloud   F5 Run"
+                          : " ^S Save   ^X Exit   ^K Cut line   ^U Paste line   ^D Dictate   ^R Read aloud   (F2 save, F10 exit)");
     draw_row(H - 1, 0x70, line);
 
     con_attr(0x07);
@@ -162,6 +164,18 @@ static void dictate_here(void) {
     if (cur > 0 && text[cur - 1] != ' ' && text[cur - 1] != '\n' && text[cur - 1] != '\t') ins(" ", 1);
     ins(t, n);
 }
+// Reading aloud from the cursor: the cursor goes to each sentence as it's heard.
+static int text_ch(int i) { return i >= 0 && i < tlen ? (u8)text[i] : -1; }
+static int sentence_piece(int at, char *t, int max) { return read_sentence(text_ch, at, t, max); }
+static void sentence_heard(int at) { cur = at < tlen ? at : tlen; render(); }
+static void read_note(const char *s) { scpy(emsg, s); render(); }
+static void read_here(void) {
+    static const READER reader = { sentence_piece, sentence_heard, read_note };
+    const char *why;
+    if (!read_aloud(cur, &reader, &why)) { scpy(emsg, why); return; }
+    emsg[0] = 0;
+}
+
 static void edit(const char *name) {
     int k = kind(name);
     if (k == 2) { print("%s is a directory\n", name); return; }
@@ -202,6 +216,7 @@ static void edit(const char *name) {
         else if (c == CTRL('s') || c == CTRL('o') || c == K_F2) save_file();
         else if (c == K_F5) run_it();
         else if (c == CTRL('d') || c == K_F4) dictate_here();
+        else if (c == CTRL('r') || c == K_F6) read_here();
         else if (c == K_LEFT)  { if (cur > 0) cur--; }
         else if (c == K_RIGHT) { if (cur < tlen) cur++; }
         else if (c == K_UP)    move_vert(-1);

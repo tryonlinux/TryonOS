@@ -30,7 +30,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         return 1;
     }
     static VOICE_SERVICE service = { VOICE_SERVICE_MAGIC, voice_service_say, voice_service_state,
-                                     voice_service_part, voice_service_pump, voice_service_wait };
+                                     voice_service_part, voice_service_pump, voice_service_wait,
+                                     voice_service_heard, voice_service_stop };
     if (ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&VOICE_SERVICE_ID, &service))) return 1;
     again();

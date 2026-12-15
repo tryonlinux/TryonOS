@@ -62,8 +62,9 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   - `PROFILE=thinkpad` (usually set in the git-ignored `config.mk`) turns on `NVIDIA=1`,
     which builds `gpu` and `gpuchat` (llm.asm NASM kernels). It also turns on `HDA=1`
     (`-DHDA`: Intel HD Audio instead of the PC speaker). Changing HDA needs `make -B`.
-  - The plain PC build and QEMU have only PC-speaker sound, so gbc and streamed audio are
-    silent there.
+  - The plain PC build has only PC-speaker sound, so gbc and streamed audio are silent there.
+    `make run` gives QEMU an Intel HD Audio card (`QEMU_SOUND`), so an HDA=1 build plays
+    through the Mac's speakers.
 - **tcc:** `src/tcc/` is TinyCC (fetched into `third_party/tinycc`) built as a PE-targeting
   `.efi`. It has its own libc (`src/tcc/libc.c`), and lib is recompiled with
   `malloc→lib_malloc`. `say` and `voiced` link through those same `build/tcc/*.o` objects.
@@ -97,6 +98,9 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
 - **Dictation:** `src/dictate.c` (EXTRA for texty and tvim) takes speech from micd's MIC_SERVICE
   and words from whisperd's WHISPER_SERVICE, starting either if needed. `TEST=-DDICTATE_TEST`
   plays `/home/dictate.wav` as the mics, for QEMU.
+- **Reading aloud:** `src/readaloud.c` (EXTRA for bible, texty and tvim) speaks pieces of
+  text through voiced's VOICE_SERVICE (starting voiced if needed), making the next while one
+  is heard; `heard` says which piece is playing, so the program can show it.
 - **gbc:**
   - The core is cycle-stepped. Each CPU memory access calls `gb_cycle`, which steps the timer,
     PPU, APU and HDMA.
