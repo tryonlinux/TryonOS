@@ -3,9 +3,14 @@
 // /bin on the stick or a folder in it (ls.efi, apps/basic.efi, games/snake.efi ...). Your files live in /home, manual
 // pages in /man. /EFI, which makes the stick boot, is protected.
 #include "lib.h"
+#include "voice/voice.h"                     // (the say voice's service: the status bar shows it)
 #ifdef HDA
 #include "drivers/sound/hda/hda.c"          // real sound hardware: the sound service (HDA=1)
 #endif
+// The status bar's row at the top (con.c; filled in by status_bar below)
+int con_bar(int on);
+int con_bar_cols(void);
+void con_bar_set(const CHAR16 *ch, const u8 *at, int n);
 
 // ---------------------------------------------------------------- built-in commands
 static void cmd_cd(const char *a) {
@@ -155,8 +160,16 @@ static void man(const char *name) {
 // as its load options and returns to the shell when it exits.
 
 // ---------------------------------------------------------------- line input: history and Tab completion
-// tryonos:~>  where ~ is /home, as on Linux (/home/games shows as ~/games)
+// tryonos:~>  where ~ is /home, as on Linux (/home/games shows as ~/games). On a laptop whose
+// battery TryonOS can read, the charge comes first: green plugged in, yellow under 30%, red
+// under 10% (help battery).
 static void prompt(void) {
+    BATTERY b;
+    if (!con_bar_cols() && battery(&b, 0)) {       // (the status bar shows it, when it's there)
+        con_attr(b.ac || b.charging ? 0x0a : b.percent < 10 || b.critical ? 0x0c : b.percent < 30 ? 0x0e : 0x07);
+        print("%d%% ", b.percent);
+        con_attr(0x07);
+    }
     print("tryonos:");
     const char *p = cwd;
     if (memeq(p, "\\home", 5) && (p[5] == 0 || p[5] == '\\')) { putch('~'); p += 5; }
@@ -414,6 +427,123 @@ static CHAT_SERVICE *kept_chat(void) {
     CHAT_SERVICE *cs = seq(prog, "gpuchat") ? config_table(&GPUCHAT_SERVICE_ID) : seq(prog, "chat") ? config_table(&CHAT_SERVICE_ID) : 0;
     return cs && cs->magic == CHAT_SERVICE_MAGIC && seq(cs->model(), model) ? cs : 0;
 }
+
+// ---------------------------------------------------------------- the status bar
+// A row at the top of the screen while the shell waits (con.c's con_bar; programs get the
+// whole screen): CPU and memory (and the GPU's video memory, if it was started) on the left,
+// the time in the middle, then the services that are running, the volume and the battery.
+// The NVIDIA driver's note (GPU_STATE in src/drivers/gpu/nvidia/compute.c): its first fields
+typedef struct { u64 magic, bar0; u32 boot0, arena_used, put, token; struct { u8 *p; u64 dev; } mem[6];
+                 u64 sem_seq, vram_next, vram_limit, vram_va, vram_start; } GPU_NOTE;
+static EFI_GUID GPU_NOTE_ID = { 0x3d6f1e27, 0x8a4c, 0x4b19, { 0xa2, 0x5e, 0x6c, 0x91, 0x0f, 0x47, 0xd8, 0x3b } };
+enum { BAR_BG = 0x80, BAR_MAX = 400 };
+typedef struct { CHAR16 ch[BAR_MAX]; u8 at[BAR_MAX]; int n; } BAR_PART;
+static void bar_add(BAR_PART *p, int attr, const char *s) {
+    for (; *s && p->n < BAR_MAX; s++) { p->ch[p->n] = (u8)*s; p->at[p->n++] = (u8)(BAR_BG | attr); }
+}
+static void bar_icon(BAR_PART *p, int attr, CHAR16 c) {
+    if (p->n < BAR_MAX) { p->ch[p->n] = c; p->at[p->n++] = (u8)(BAR_BG | attr); }
+}
+static void bar_num(BAR_PART *p, int attr, int v, const char *after) {   // v, then after
+    char s[24]; int k = 0, n = v < 0 ? -v : v;
+    do s[k++] = (char)('0' + n % 10); while (n /= 10);
+    if (v < 0) s[k++] = '-';
+    char t[24]; for (int i = 0; i < k; i++) t[i] = s[k - 1 - i];
+    t[k] = 0;
+    bar_add(p, attr, t); bar_add(p, attr, after);
+}
+static void bar_tenths(BAR_PART *p, int attr, u64 v10, const char *after) {   // 12.3 from 123
+    bar_num(p, attr, (int)(v10 / 10), "");
+    if (v10 < 100) { char d[3] = { '.', (char)('0' + v10 % 10), 0 }; bar_add(p, attr, d); }
+    bar_add(p, attr, after);
+}
+static int busy_attr(int pct) { return pct >= 90 ? 0x0c : pct >= 70 ? 0x0e : 0x0f; }
+// A service's icon, coloured by its state(): green ready, yellow loading, red failed
+static void bar_service(BAR_PART *p, CHAR16 icon, int s) {
+    bar_icon(p, s > 0 ? 0x0a : s == 0 ? 0x0e : 0x0c, icon);
+    bar_add(p, 0x07, " ");
+}
+static void status_bar(void) {
+    int cols = con_bar_cols();
+    if (!cols) return;
+    if (cols > BAR_MAX) cols = BAR_MAX;
+    static BAR_PART left, mid, right, all;
+    left.n = mid.n = right.n = 0;
+    // CPU and memory (only what fits: the left side gives way to the rest)
+    int busy, celsius;
+    bar_add(&left, 0x07, " ");
+    if (cpu_stats(&busy, &celsius) && (busy >= 0 || celsius >= 0)) {
+        bar_add(&left, 0x07, "CPU ");
+        if (busy >= 0) bar_num(&left, busy_attr(busy), busy, "% ");
+        if (celsius >= 0) { bar_num(&left, celsius >= 90 ? 0x0c : celsius >= 75 ? 0x0e : 0x0f, celsius, ""); bar_icon(&left, 0x0f, 0xb0); bar_add(&left, 0x0f, "C "); }
+        bar_add(&left, 0x07, " ");
+    }
+    u64 total, avail, largest;
+    memory_info(&total, &avail, &largest);
+    if (total) {
+        int pct = (int)((total - avail) * 100 / total);
+        bar_add(&left, 0x07, "MEM ");
+        bar_num(&left, busy_attr(pct), pct, "% ");
+        bar_tenths(&left, 0x07, ((total - avail) * 10 + (1 << 29)) >> 30, "/");
+        bar_num(&left, 0x07, (int)((total + (1 << 29)) >> 30), "G  ");
+    }
+    GPU_NOTE *g = config_table(&GPU_NOTE_ID);
+    if (g && g->magic == 0x6574617473757067ull && g->vram_next >= g->vram_start) {
+        bar_add(&left, 0x07, "GPU ");
+        bar_tenths(&left, 0x0f, ((g->vram_next - g->vram_start) * 10 + (1 << 29)) >> 30, "G  ");
+    }
+    // The time
+    EFI_TIME t;
+    if (get_time(&t)) {
+        static const char *day[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+        static const char *mon[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        static const int k[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+        int y = t.Year - (t.Month < 3);
+        bar_add(&mid, 0x07, day[(y + y / 4 - y / 100 + y / 400 + k[t.Month - 1] + t.Day) % 7]);
+        bar_add(&mid, 0x07, " "); bar_add(&mid, 0x07, mon[t.Month - 1]); bar_add(&mid, 0x07, " ");
+        bar_num(&mid, 0x07, t.Day, "   ");
+        bar_num(&mid, 0x0f, t.Hour % 12 ? t.Hour % 12 : 12, ":");
+        bar_num(&mid, 0x0f, t.Minute / 10, ""); bar_num(&mid, 0x0f, t.Minute % 10, t.Hour < 12 ? " AM" : " PM");
+    }
+    // The services running (config's "What's running"), the volume, the battery
+    int pct;
+    VOICE_SERVICE *v = config_table(&VOICE_SERVICE_ID);
+    if (v && v->magic == VOICE_SERVICE_MAGIC) { int s = v->state(&pct); bar_service(&right, 0xe010, s > 0 ? 1 : s); }
+#ifdef HDA
+    MIC_SERVICE *m = config_table(&MIC_SERVICE_ID);
+    if (m && m->magic == MIC_SERVICE_MAGIC) {
+        bar_service(&right, 0xe011, m->state());
+        if (m->state() > 0 && m->wake(-1)) bar_service(&right, 0xe012, 1);   // hey paddy listening
+    }
+    WHISPER_SERVICE *ws = config_table(&WHISPER_SERVICE_ID);
+    if (ws && ws->magic == WHISPER_SERVICE_MAGIC) { int s = ws->state(&pct); bar_service(&right, 0xe013, s > 0 ? 1 : s); }
+    CHAT_SERVICE *cs[2] = { config_table(&GPUCHAT_SERVICE_ID), config_table(&CHAT_SERVICE_ID) };
+    for (int i = 0; i < 2; i++)
+        if (cs[i] && cs[i]->magic == CHAT_SERVICE_MAGIC) { int s = cs[i]->state(&pct); bar_service(&right, 0xe014, s > 0 ? 1 : s); }
+#endif
+    if (right.n) bar_add(&right, 0x07, " ");
+    int vol = sound_volume(-1);
+    if (vol >= 0) { bar_add(&right, 0x07, "VOL "); bar_num(&right, vol ? 0x0f : 0x08, vol, "   "); }
+    BATTERY b;
+    if (battery(&b, 0)) {
+        int a = b.ac || b.charging ? 0x0a : b.percent < 10 || b.critical ? 0x0c : b.percent < 30 ? 0x0e : 0x0f;
+        bar_icon(&right, a, (CHAR16)(0xe020 + (b.percent * 8 + 50) / 100));
+        bar_num(&right, a, b.percent, b.charging ? "%+" : "%");
+        bar_add(&right, 0x07, " ");
+    }
+    // Put together: the time centred, the rest at the sides, the left cut short if it must be
+    all.n = cols;
+    for (int i = 0; i < cols; i++) { all.ch[i] = ' '; all.at[i] = BAR_BG | 0x07; }
+    int m0 = (cols - mid.n) / 2, r0 = cols - right.n;
+    if (r0 < m0 + mid.n + 1) { m0 = 0; mid.n = 0; r0 = cols - right.n; }   // too narrow for the time
+    if (r0 < 0) r0 = 0;
+    for (int i = 0; i < mid.n; i++) { all.ch[m0 + i] = mid.ch[i]; all.at[m0 + i] = mid.at[i]; }
+    for (int i = 0; i < right.n && r0 + i < cols; i++) { all.ch[r0 + i] = right.ch[i]; all.at[r0 + i] = right.at[i]; }
+    int lmax = (mid.n ? m0 : r0) - 1;
+    for (int i = 0; i < left.n && i < lmax; i++) { all.ch[i] = left.ch[i]; all.at[i] = left.at[i]; }
+    con_bar_set(all.ch, all.at, all.n);
+}
+
 static void ask_ai(MIC_SERVICE *m, const char *said) {
     char how[16], prog[40], model[64], a[1200];
     wake_setting("reply", "say", how, sizeof how);
@@ -466,10 +596,15 @@ static int hey_paddy(MIC_SERVICE *m, u64 from, u64 to) {   // 1 if it showed any
 }
 // The next key; meanwhile, with wake on, whatever "hey paddy" was said to
 static int shell_key(const char *b, int n) {
-    static u64 last_key;
+    static u64 last_key, last_bar;
     for (;;) {
+        if (time_us() - last_bar >= 1000000) { status_bar(); last_bar = time_us(); }   // once a second
         MIC_SERVICE *m = mic_listening();
-        if (!m) return getkey();
+        if (!m) {
+            int c = getkey_ms(1000 - (int)((time_us() - last_bar) / 1000 % 1000));
+            if (c >= 0) return c;
+            continue;
+        }
         int c = pollkey();
         if (c >= 0) { last_key = time_us(); return c; }
         CHAT_SERVICE *cs = kept_chat();
@@ -644,6 +779,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     }
     con_fast_start();                       // our own console: much faster than the firmware's (con.c)
     gfx_apply_shell_mode();                 // the screen size chosen with screen size, if any
+    con_bar(1);                             // the status bar (status_bar fills it in)
     con_attr(0x07);
     con_clear();
     con_cursor(1);
@@ -695,6 +831,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     for (;;) {
         prompt();
         if (shell_readline(line, sizeof line) < 0) continue;
+        con_bar(0);                         // programs get the whole screen
         run_line(line);
+        con_bar(1);
+        status_bar();
     }
 }

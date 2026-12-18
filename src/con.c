@@ -78,6 +78,36 @@ static int shape(CHAR16 c, GLYPH *g) {
     case 0x2580: for (int y = 0; y < m; y++) hline(g, y, 0, e); return 1;                // ▀
     case 0x2584: for (int y = m; y < gh; y++) hline(g, y, 0, e); return 1;               // ▄
     }
+    // The status bar's icons (U+E010-E014, private use): 8x8, scaled to the cell's width and
+    // centred in its height. Bit 7 is the leftmost pixel.
+    static const u8 icons[][8] = {
+        { 0x08, 0x18, 0xfa, 0xf9, 0xf9, 0xfa, 0x18, 0x08 },   // E010 the say voice: a speaker
+        { 0x38, 0x38, 0x38, 0xba, 0x82, 0x7c, 0x10, 0x7c },   // E011 the microphones
+        { 0x10, 0x50, 0x54, 0xd5, 0x54, 0x50, 0x10, 0x00 },   // E012 hey paddy listening: a sound wave
+        { 0xfc, 0x86, 0xb2, 0x82, 0xba, 0x82, 0xba, 0xfe },   // E013 speech to text: a page
+        { 0x7e, 0x81, 0xa5, 0x81, 0x7e, 0x20, 0x40, 0x00 },   // E014 the AI: a speech bubble
+    };
+    if (c >= 0xe010 && c < 0xe010 + sizeof icons / sizeof *icons) {
+        const u8 *ic = icons[c - 0xe010];
+        int y0 = (gh - gw) / 2;
+        for (int y = 0; y < gw; y++)
+            for (int x = 0; x < gw; x++)
+                if (ic[y * 8 / gw] & (0x80 >> (x * 8 / gw))) hline(g, y0 + y, x, x);
+        return 1;
+    }
+    if (c >= 0xe020 && c <= 0xe028) {             // a battery standing up, filled in eighths (U+E020-E028)
+        int x0 = gw >= 8 ? 1 : 0, x1 = gw - 1 - x0, y0 = gh / 6, y1 = gh - 1 - gh / 8;
+        hline(g, y0, x0 + 2, x1 - 2);                                     // the nub
+        hline(g, y0 + 1, x0, x1); hline(g, y1, x0, x1); vline(g, x0, y0 + 1, y1); vline(g, x1, y0 + 1, y1);
+        int inside = y1 - y0 - 3, full = (inside * (int)(c - 0xe020) + 4) / 8;
+        for (int y = 0; y < full; y++) hline(g, y1 - 2 - y, x0 + 2, x1 - 2);
+        return 1;
+    }
+    if (c == 0x00b0) {                            // °, drawn so every firmware has it
+        int s = gw >= 12 ? 4 : 3;
+        hline(g, 1, 1, s); hline(g, s, 1, s); vline(g, 1, 1, s); vline(g, s, 1, s);
+        return 1;
+    }
     if (c >= 0xe0b0 && c <= 0xe0b3) {             // ▶ ⟩ ◀ ⟨, as wide as the cell, as tall as it
         for (int y = 0; y < gh; y++) {
             int d = 2 * y + 1 - gh; if (d < 0) d = -d;                    // 0 mid-cell, gh at the edges
@@ -121,6 +151,12 @@ static volatile int busy;                       // a call is changing the text: 
 static u32 laid_mode;                           // the screen mode the grid was laid out for
 static u32 boot_mode;                           // the mode the firmware chose: its text grid fits it
 enum { THROTTLE_US = 40000 };                   // big updates at most this often (25 a second)
+// The shell's status bar (con_bar): a row above the text area, so nothing scrolls over it.
+static int bar_on;                              // wanted (the shell turns it on)
+static int bar_row;                             // laid out: 1 if the row is there
+static CHAR16 *bar_ch;                          // its cells, as for the text
+static u8 *bar_at;
+static u32 *bar_px;                             // its pixels (tw x gh)
 
 // The firmware console's colours (EDK2's GraphicsConsole), as 0x00RRGGBB
 static const u32 standard[16] = {
@@ -228,6 +264,40 @@ static void scroll(void) {
 }
 static void newline(void) { if (mode.CursorRow == rows - 1) scroll(); else mode.CursorRow++; }
 
+// The status bar's row: its cells drawn into bar_px, then out to the screen just above the text.
+static void bar_draw(void) {
+    if (!bar_row || screen->Mode->Mode != laid_mode) return;
+    for (int c = 0; c < cols; c++) {
+        const GLYPH *g = glyph(bar_ch[c]);
+        u32 fg = palette[bar_at[c] & 15], bg = palette[bar_at[c] >> 4 & 15];
+        u32 *p = bar_px + (u64)c * gw;
+        for (int y = 0; y < gh; y++, p += tw)
+            for (int x = 0; x < gw; x++) p[x] = g->row[y] & (0x8000 >> x) ? fg : bg;
+    }
+    int y = oy - gh;
+    if (direct) {
+        GOP_MODE *m = screen->Mode;
+        u32 *fb = (u32 *)m->FrameBufferBase;
+        int bgr = m->Info->PixelFormat == 1;
+        for (int r = 0; r < gh; r++) {
+            u32 *to = fb + (u64)(y + r) * m->Info->PixelsPerScanLine + ox, *from = bar_px + (u64)r * tw;
+            if (bgr) memcpy(to, from, (u64)tw * 4);
+            else for (int x = 0; x < tw; x++) { u32 p = from[x]; to[x] = (p >> 16 & 0xff) | (p & 0xff00) | (p & 0xff) << 16; }
+        }
+    } else screen->Blt(screen, bar_px, 2, 0, 0, ox, y, tw, gh, (UINTN)tw * 4);
+}
+// The shell's calls (src/os.c): turn the bar on or off (the screen is cleared); how many cells
+// it has; what's in them (ch and at, n cells from the left; the rest blank).
+int con_bar(int on);
+int con_bar_cols(void) { return bar_row ? cols : 0; }
+void con_bar_set(const CHAR16 *ch, const u8 *at, int n) {
+    if (!bar_row) return;
+    busy = 1;
+    for (int c = 0; c < cols; c++) { bar_ch[c] = c < n ? ch[c] : ' '; bar_at[c] = c < n ? at[c] : 0x07; }
+    bar_draw();
+    busy = 0;
+}
+
 // ---------------------------------------------------------------- what programs call
 static EFI_STATUS output(TEXT_OUT *self, CHAR16 *s) {
     (void)self;
@@ -260,6 +330,7 @@ static EFI_STATUS clear(TEXT_OUT *self) {
     // The whole screen too, not just the text area: a game leaves its picture around it.
     if (screen->Mode->Mode == laid_mode)
         screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
+    bar_draw();                                 // (that cleared the bar's row too)
     dirty(0, th);
     mode.CursorColumn = mode.CursorRow = 0;
     cursor_on = 0;
@@ -307,9 +378,11 @@ static int layout(void) {
     if (laid_mode != boot_mode) { cols = info->Width / gw; rows = info->Height / gh; }   // screen size WxH
     if (cols * gw > (int)info->Width) cols = info->Width / gw;
     if (rows * gh > (int)info->Height) rows = info->Height / gh;
+    bar_row = bar_on && rows > 4;
+    if (bar_row) rows--;                        // (the bar's row: programs see one row fewer)
     tw = cols * gw; th = rows * gh;
     screen_fast();                              // writes in bursts: often 10x faster (lib.c)
-    ox = ((int)info->Width - tw) / 2; oy = ((int)info->Height - th) / 2;
+    ox = ((int)info->Width - tw) / 2; oy = ((int)info->Height - th - bar_row * gh) / 2 + bar_row * gh;
     direct = (info->PixelFormat == 0 || info->PixelFormat == 1) && screen->Mode->FrameBufferBase;
     UINTN pages = ((u64)tw * th * 4 + 4095) / 4096;
     if (pages > back_pages) {
@@ -321,9 +394,64 @@ static int layout(void) {
     free(cell_ch); free(cell_at);
     cell_ch = malloc((u64)cols * rows * 2);
     cell_at = malloc((u64)cols * rows);
+    free(bar_ch); free(bar_at); free(bar_px);
+    bar_ch = 0; bar_at = 0; bar_px = 0;
+    if (bar_row) {
+        bar_ch = malloc((u64)cols * 2); bar_at = malloc((u64)cols); bar_px = malloc((u64)tw * gh * 4);
+        if (!bar_ch || !bar_at || !bar_px) bar_row = 0;
+        else for (int c = 0; c < cols; c++) { bar_ch[c] = ' '; bar_at[c] = 0x07; }
+    }
     dirty0 = th; dirty1 = 0;
     top = 0;
     return cell_ch && cell_at;
+}
+// The text stays where it is on the screen: with the bar off, its row becomes a blank text
+// row 0 (the rest are one row further down the grid); back on, that row goes again, unless a
+// program wrote there (cleared the screen, say), and then the text moves down a row instead.
+int con_bar(int on) {
+    if (ST->ConOut != &fast || on == bar_on) return bar_row;   // (the firmware's console: no bar)
+    busy = 1;
+    cursor(0);
+    int oc = cols, orow = rows, was = bar_row;
+    u32 mode0 = laid_mode;
+    CHAR16 *och = malloc((u64)oc * orow * 2);
+    u8 *oat = malloc((u64)oc * orow);
+    for (int i = 0; och && oat && i < oc * orow; i++) { och[i] = cell_ch[i]; oat[i] = cell_at[i]; }
+    int otw = tw;                               // and the pixels (the logo, pictures), row by row
+    u32 *opx = malloc((u64)tw * th * 4);
+    for (int r = 0; opx && r < orow; r++) memcpy(opx + (u64)r * gh * tw, row_at(r), (u64)gh * tw * 4);
+    bar_on = on;
+    int ok = layout();
+    if (!ok) { bar_on = 0; ok = layout(); }
+    int shift = 0;                              // new row = old row + shift
+    if (bar_row && !was) {
+        int blank = 1;
+        for (int c = 0; och && c < oc; c++) if (och[c] != ' ') blank = 0;
+        shift = blank || mode.CursorRow >= rows ? -1 : 0;
+    } else if (!bar_row && was) shift = 1;
+    for (int i = 0; ok && i < cols * rows; i++) { cell_ch[i] = ' '; cell_at[i] = (u8)mode.Attribute; }
+    int same = ok && och && oat && oc == cols && tw == otw && laid_mode == mode0;
+    if (same)
+        for (int r = 0; r < orow; r++)
+            if (r + shift >= 0 && r + shift < rows)
+                for (int c = 0; c < cols; c++) { cell_ch[(r + shift) * cols + c] = och[r * oc + c]; cell_at[(r + shift) * cols + c] = oat[r * oc + c]; }
+    free(och); free(oat);
+    mode.CursorRow += shift;
+    if (mode.CursorRow < 0) mode.CursorRow = 0;
+    if (mode.CursorRow >= rows) mode.CursorRow = rows - 1;
+    if (mode.CursorColumn >= cols) mode.CursorColumn = cols - 1;
+    if (ok && screen->Mode->Mode == laid_mode) {
+        for (int r = 0; r < rows; r++)
+            if (same && opx && r - shift >= 0 && r - shift < orow) memcpy(row_at(r), opx + (u64)(r - shift) * gh * tw, (u64)gh * tw * 4);
+            else for (int c = 0; c < cols; c++) draw(c, r);
+        dirty(0, th);
+        bar_draw();
+        cursor(1);
+        present();
+    }
+    free(opx);
+    busy = 0;
+    return bar_row;
 }
 static EFI_STATUS set_mode(TEXT_OUT *self, UINTN m) {
     if (m) return UNSUPPORTED;

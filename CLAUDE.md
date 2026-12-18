@@ -48,9 +48,13 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
 - **Runtime (`src/lib.h`):** the only interface programs use. It covers console, files (UEFI
   SimpleFS on the boot stick, `vol`/`cwd`), `gfx_*` framebuffer, `sound_*`/`sound_stream`,
   `keys_*`/`key_held` and `time_us`. It also has multicore (`cores_start`/`parallel`) and
-  `alloc_big`. Nothing else has to talk to hardware.
+  `alloc_big`, `battery()` (a ThinkPad's EC, as its DSDT's _BST/_BIF read it) and `cpu_stats`
+  (MPERF busy %, Intel's thermal MSRs). Nothing else has to talk to hardware.
 - **Shell:** `src/os.c` and `src/con.c` (pixel console) build `EFI/BOOT/BOOTX64.EFI`. It runs
-  programs with LoadImage/StartImage.
+  programs with LoadImage/StartImage. While it waits for a command, a status bar (con.c's
+  `con_bar`, filled by os.c's `status_bar` once a second) takes the top row. Its icons are
+  con.c `shape()` glyphs at U+E010-E014 and U+E020-E028. It goes away while a program runs, and
+  the text and pixels stay put on the screen.
 - **Games:**
   - Include `src/bin/games/game.h`, which wraps `efi_main` so that `keys_end()` always gives the
     keyboard back to firmware. It also has the board/timing/high-score helpers.

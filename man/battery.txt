@@ -1,0 +1,46 @@
+BATTERY - how charged the battery is
+
+  battery          show it once
+  battery -watch   keep it up to date (every 2 seconds) until you press a key
+
+It shows the charge as a percentage and a gauge, and whether it's charging,
+on battery or full. Then:
+
+  energy    how much is in it now, and how much it holds when full
+  power     how fast it's charging or being used, with about how long
+            until it's full or empty (rough: it changes with what you do)
+  wear      how much it holds now compared with when it was new, and how
+            many charge cycles it has been through
+  voltage   its voltage and current
+  battery   its maker, model and chemistry
+
+THE SHELL'S STATUS BAR
+
+While the shell waits for a command, a bar across the top of the
+screen shows, once a second:
+
+  left      CPU: how busy the main core is, and how hot the CPU is (Intel
+            CPUs, not in QEMU); MEM: memory in use, as a percentage and
+            in gigabytes; GPU: video memory in use, once the NVIDIA GPU has
+            been started (gpuchat, whisper -gpu or hey paddy)
+  middle    the day, the date and the time (from the PC's clock)
+  right     an icon for each background service that's running: a
+            speaker for the say voice (voiced), a microphone (micd), a
+            sound wave while hey paddy listens, a page for speech to text
+            (whisperd) and a speech bubble for the AI (chatd, gpuchatd).
+            Green when it's ready, yellow while it loads, red if it failed.
+            Then the volume (0 to 10) and the battery: a battery icon
+            filled as far as it's charged, and the percentage (a + while
+            charging). The battery is green while plugged in, yellow under
+            30% and red under 10%.
+
+A program gets the whole screen while it runs; the bar comes back when
+it ends. On a narrow screen the left part is shortened first, then the
+time is left out.
+
+TryonOS reads the battery straight from the laptop's embedded controller,
+where the firmware's own ACPI code finds it. Only ThinkPads for now: other
+laptops keep it elsewhere, and on a PC without a battery (or in QEMU) the
+bar has no battery on it.
+
+See also: probe, volume

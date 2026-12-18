@@ -99,6 +99,7 @@ enum { K_UP = 0x101, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_INS, K_DEL, K_PGU
 #define CTRL(c) ((c) & 0x1f)
 int getkey(void);                               // waits for a key
 int pollkey(void);                              // a key, or -1 if none is waiting
+int getkey_ms(int ms);                          // a key, or -1 after ms (resting meanwhile, as getkey)
 // Direct input is scoped to a game/keytest. Shell input remains with the firmware.
 enum { K_LCTRL = 0x120, K_LSHIFT, K_LALT, K_LGUI, K_RCTRL, K_RSHIFT, K_RALT, K_RGUI };
 typedef struct { int key, down; } KEY_EVENT;     // canonical lowercase key, press=1 / release=0
@@ -141,6 +142,7 @@ void *config_table(EFI_GUID *id);                // a UEFI configuration table, 
 int enable_avx2(void);                          // turn on AVX2 (fast vector math) if the CPU has it:
                                                 // 1 if on. Call it before cores_start.
 int cpu_turbo(char *report);                    // every core at full speed; report: what happened
+int cpu_stats(int *busy, int *celsius);         // the main core's busy % since last call, CPU °C (-1: unknown)
 int cores_start(void);                          // returns how many cores will work
 void cores_stop(void);
 void parallel(void (*fn)(int i, void *arg), int n, void *arg);
@@ -180,6 +182,19 @@ const u8 *gfx_glyph(int c);    // c's 5x7 picture (7 rows, 5 bits: 16 is the lef
 void sound_play(const short *tune);
 void sound_tick(void);
 void sound_wait(void);
+
+// The battery, from a ThinkPad's embedded controller (the numbers its ACPI _BST/_BIF read).
+// 1 if there's one it can read (a ThinkPad, for now); details: also the design capacity
+// and the chemistry, maker and model (a little slower). -1: not known.
+typedef struct {
+    int percent;                                // charge, 0-100
+    int ac, charging, discharging, critical;    // plugged in; what the battery is doing
+    int now_mwh, full_mwh, design_mwh;          // energy now, when full, when new
+    int mw, mv, ma;                             // power in or out; voltage; current (+ charging)
+    int cycles;
+    char chemistry[8], maker[20], model[20];
+} BATTERY;
+int battery(BATTERY *b, int details);
 void sound_stop(void);
 extern int sound_muted;
 int sound_volume(int level);                    // 0-10 sets it (and returns it); -1 only asks.

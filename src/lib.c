@@ -428,6 +428,23 @@ int getkey(void) {
         BS->WaitForEvent(1, kbx ? &kbx->WaitForKeyEx : &ST->ConIn->WaitForKey, &idx);
     }
 }
+int getkey_ms(int ms) {
+    static EFI_EVENT timer;
+    if (!timer && ERR(BS->CreateEvent(0x80000000 /* timer */, 0, 0, 0, &timer))) timer = 0;
+    u64 end = time_us() + (u64)ms * 1000;
+    for (;;) {
+        flush();
+        int c = keys_active() ? keys_read() : firmware_key();
+        if (c >= 0) return c;
+        u64 now = time_us();
+        if (now >= end) return -1;
+        if (keys_active() || !timer) { BS->Stall(1000); continue; }
+        ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(timer, 1 /* relative */, (end - now) * 10);
+        EFI_EVENT ev[2] = { kbx ? kbx->WaitForKeyEx : ST->ConIn->WaitForKey, timer };
+        UINTN idx;
+        BS->WaitForEvent(2, ev, &idx);              // resting: a key, or the time's up
+    }
+}
 int readline(char *b, int max) {
     int n = 0;
     for (;;) {
@@ -970,6 +987,36 @@ static int core_mhz(void) {
     while (time_us() - t0 < 50000) spin++;      // busy, so it doesn't sleep
     u64 m1 = rdmsr_(0xe7), a1 = rdmsr_(0xe8);
     return m1 > m0 ? (int)(base * (a1 - a0) / (m1 - m0)) : 0;
+}
+// How busy the main core has been since the last call (the share of the time it wasn't
+// resting: MPERF only counts while it runs, at the time stamp counter's rate), and how hot
+// the CPU is (Intel's digital sensor: degrees below its limit, TjMax). -1 when it can't tell:
+// not Intel, or a virtual machine (whose CPU may not have these registers).
+int cpu_stats(int *busy, int *celsius) {
+    static int ok = -1, therm, pkg;
+    static u64 m0, t0;
+    u32 r[4];
+    *busy = *celsius = -1;
+    if (ok < 0) {
+        cpuid(0, r);
+        int intel = r[1] == 0x756e6547 && r[3] == 0x49656e69 && r[2] == 0x6c65746e, max = (int)r[0];
+        cpuid(1, r);
+        ok = intel && max >= 6 && !(r[2] >> 31 & 1);           // (bit 31: running under a hypervisor)
+        if (ok) { cpuid(6, r); therm = r[0] & 1; pkg = r[0] >> 6 & 1; ok = (r[2] & 1) ? 2 : 1; }   // 2: has MPERF
+    }
+    if (!ok) return 0;
+    if (ok == 2) {
+        u64 m = rdmsr_(0xe7), t = rdtsc();
+        if (t0 && t > t0) { u64 b = (m - m0) * 100 / (t - t0); *busy = b > 100 ? 100 : (int)b; }
+        m0 = m; t0 = t;
+    }
+    if (therm) {
+        int tjmax = (int)(rdmsr_(0x1a2) >> 16 & 0xff);
+        u64 s = rdmsr_(pkg ? 0x1b1 : 0x19c);
+        if (tjmax < 70 || tjmax > 120) tjmax = 100;
+        if (s >> 31 & 1) *celsius = tjmax - (int)(s >> 16 & 0x7f);   // (bit 31: the reading is valid)
+    }
+    return 1;
 }
 static int turbo_on;
 int cpu_turbo(char *report) {
@@ -1598,4 +1645,120 @@ void sound_tick(void) {
 void sound_wait(void) {
     while (tune_at) { sleep_ms(2); sound_tick(); }
     while (service() && service()->busy()) sleep_ms(2);
+}
+
+// ---------------------------------------------------------------- battery
+// A ThinkPad keeps its battery's numbers in its embedded controller (EC, ports 0x62/0x66), as
+// its ACPI code reads them for _BST and _BIF: 0x38 the first battery's state (bit 7: there;
+// 0x20 charging, 0x40 discharging; low 3 bits 0: critical, 7: no readings), 0x46 bit 4 the AC
+// adapter, and 0x81 a page number choosing what 0xa0.. shows (16-bit, low byte first):
+//   page 0: remaining, full charge, -, -, current (mA, + charging), voltage (mV)
+//   page 1: mode (bit 15: capacities in 10 mWh, else mAh), -, cycle count
+//   page 2: design capacity, design voltage     page 4: chemistry   5: maker   6: model
+// Only on a Lenovo ThinkPad (SMBIOS): choosing a page writes to the EC, and other makers' ECs
+// keep other things there.
+static int ec_wait(int bit, int want) {
+    for (int i = 0; i < 20000; i++) { if ((inb(0x66) >> bit & 1) == want) return 1; BS->Stall(1); }
+    return 0;
+}
+static int ec_read(u8 a) {                          // -1 if the EC didn't answer
+    if (!ec_wait(1, 0)) return -1;
+    outb(0x66, 0x80);
+    if (!ec_wait(1, 0)) return -1;
+    outb(0x62, a);
+    if (!ec_wait(0, 1)) return -1;
+    return inb(0x62);
+}
+static int ec_write(u8 a, u8 v) {
+    if (!ec_wait(1, 0)) return 0;
+    outb(0x66, 0x81);
+    if (!ec_wait(1, 0)) return 0;
+    outb(0x62, a);
+    if (!ec_wait(1, 0)) return 0;
+    outb(0x62, v);
+    return ec_wait(1, 0);
+}
+// Page p's 16-bit words (n of them) from 0xa0, or 0. Read again if something else changed the
+// page meanwhile (the firmware's own code may use it too).
+static int ec_page(int p, int *w, int n) {
+    for (int tries = 0; tries < 3; tries++) {
+        if (!ec_write(0x81, (u8)p)) return 0;
+        int ok = 1;
+        for (int i = 0; i < n && ok; i++) {
+            int lo = ec_read((u8)(0xa0 + i * 2)), hi = ec_read((u8)(0xa1 + i * 2));
+            if (lo < 0 || hi < 0) ok = 0; else w[i] = lo | hi << 8;
+        }
+        if (ok && ec_read(0x81) == p) return 1;
+    }
+    return 0;
+}
+static int ec_text(int p, char *out, int max) {     // a page of text (up to 16 bytes)
+    int w[8];
+    out[0] = 0;
+    if (!ec_page(p, w, 8)) return 0;
+    int k = 0;
+    for (int i = 0; i < 16 && k < max - 1; i++) {
+        int c = w[i / 2] >> (i % 2 * 8) & 0xff;
+        if (!c) break;
+        out[k++] = c >= 32 && c < 127 ? (char)c : '?';
+    }
+    while (k && out[k - 1] == ' ') k--;
+    out[k] = 0;
+    return 1;
+}
+static const char *smbios_str(u8 *s, int index) {
+    if (!index) return "";
+    char *p = (char *)s + s[1];
+    while (--index && *p) p += slen(p) + 1;
+    return *p ? p : "";
+}
+static int is_thinkpad(void) {                      // SMBIOS type 1: LENOVO, version "ThinkPad ..."
+    static EFI_GUID S3 = { 0xf2fd1544, 0x9794, 0x4a2c, { 0x99, 0x2e, 0xe5, 0xbb, 0xcf, 0x20, 0xe3, 0x94 } };
+    static EFI_GUID S2 = { 0xeb9d2d31, 0x2d88, 0x11d3, { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } };
+    u8 *e = config_table(&S3), *t = 0, *end = 0;
+    if (e && memeq(e, "_SM3_", 5)) { t = (u8 *)*(u64 *)(e + 0x10); end = t + *(u32 *)(e + 0x0c); }
+    else if ((e = config_table(&S2)) && memeq(e, "_SM_", 4)) { t = (u8 *)(UINTN)*(u32 *)(e + 0x18); end = t + *(u16 *)(e + 0x16); }
+    while (t && t + 4 <= end && t[0] != 127 && t[1] >= 4) {
+        if (t[0] == 1) return seq(smbios_str(t, t[4]), "LENOVO") && memeq(smbios_str(t, t[6]), "ThinkPad", 8);
+        u8 *p = t + t[1];
+        while (p + 1 < end && (p[0] || p[1])) p++;
+        t = p + 2;
+    }
+    return 0;
+}
+int battery(BATTERY *b, int details) {
+    static int known = -1;                          // a ThinkPad with an EC: 1, not: 0
+    memset(b, 0, sizeof *b);
+    b->now_mwh = b->full_mwh = b->design_mwh = b->cycles = -1;
+    if (known < 0) known = is_thinkpad() && inb(0x66) != 0xff;
+    if (!known) return 0;
+    if (inb(0x66) & 1) inb(0x62);                   // something left unread: drop it
+    int s = ec_read(0x38), ac = ec_read(0x46);
+    if (s < 0 || ac < 0 || !(s & 0x80)) return 0;   // no answer, or no battery
+    b->ac = ac >> 4 & 1;
+    b->charging = (s & 0x20) != 0;
+    b->discharging = !b->charging && (s & 0x40);
+    b->critical = (s & 7) == 0;
+    if ((s & 7) == 7) return 0;                     // there, but no readings
+    int p0[6], p1[3], p2[2];
+    if (!ec_page(0, p0, 6) || !ec_page(1, p1, 3)) return 0;
+    int tens = p1[0] >> 15 & 1, have_design = details && ec_page(2, p2, 2);
+    int mv = p0[5], ma = p0[4] >= 0x8000 ? p0[4] - 0x10000 : p0[4];
+    // in mWh: 10 mWh units, or mAh (times the design voltage, or the voltage now)
+    int vmul = have_design && p2[1] ? p2[1] : mv;
+    #define MWH(x) (tens ? (x) * 10 : (int)((long long)(x) * vmul / 1000))
+    b->now_mwh = MWH(p0[0]);
+    b->full_mwh = MWH(p0[1]);
+    if (have_design) b->design_mwh = MWH(p2[0]);
+    #undef MWH
+    b->mv = mv;
+    b->ma = ma;
+    b->mw = (int)((long long)(ma < 0 ? -ma : ma) * mv / 1000);
+    b->cycles = p1[2];
+    if (b->full_mwh > 0) {
+        b->percent = (b->now_mwh * 100 + b->full_mwh / 2) / b->full_mwh;
+        if (b->percent > 100) b->percent = 100;
+    }
+    if (details) { ec_text(4, b->chemistry, sizeof b->chemistry); ec_text(5, b->maker, sizeof b->maker); ec_text(6, b->model, sizeof b->model); }
+    return 1;
 }

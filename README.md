@@ -38,7 +38,8 @@ booting and the low-level pieces.
 ## A computer you can make things on
 
 - **A real prompt.** Files and directories, command history, Tab completion, pipes,
-  redirection, and a built-in manual. Your work lives in `/home` on the boot drive.
+  redirection, and a built-in manual. Your work lives in `/home` on the boot drive. A status bar
+  shows CPU, memory, the time, what's running in the background, the volume and the battery.
 - **Programming on the machine itself.** Edit with `texty` (F5 runs C, BASIC or Lua), or with
   `tvim`, a vi-style editor with modes, operators, registers, macros, `:s` and spell checking.
   TinyCC can run C immediately or produce a standalone `.efi` program.
@@ -161,6 +162,7 @@ cat files.txt | grep .c
 | [`keytest`](man/keytest.txt) | Highlight held keys and show press/release events for PS/2, USB, or firmware input. |
 | [`turbo`](man/turbo.txt) | Request higher CPU performance on supported hardware. |
 | [`volume`](man/volume.txt) | Show or set how loud sound is, from 0 to 10; kept across restarts. |
+| [`battery`](man/battery.txt) | Battery charge, charging or not, time left and wear (`-watch` keeps it up to date); `help battery` also explains the shell's status bar. ThinkPads for now. |
 | [`probe`](man/probe.txt) | Report the hardware (PCI, USB, ACPI, sound codecs, and more) to `/home/probe.txt`. |
 | [`dsp`](man/dsp.txt) | Load Intel's signed Sound Open Firmware onto the audio DSP and report what it says (a diagnostic; `micd` and `rec` do this themselves). ThinkPad build. |
 | [`config`](man/config.txt) | TryonOS's settings in menus: what starts with TryonOS, hey paddy, sound, screen, and what's running now. |
