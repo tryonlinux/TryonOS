@@ -92,6 +92,44 @@ typedef struct {
 #define CON_PIXELS_GUID { 0x0f3e8a42, 0x91c7, 0x4b5d, { 0xa6, 0x2e, 0x7d, 0x14, 0xc8, 0x53, 0xe9, 0x0b } }
 #define CON_PIXELS_MAGIC 0x736c6578697063ull
 
+// Terminals (src/tasks.c, in the shell). Alt+F1..F6, or Ctrl+B then 1..6, show another
+// terminal; each has its own shell, and the programs in them all keep running. The terminals
+// take turns on the CPU (cooperative: no program is interrupted mid-step). Turns pass when a
+// program waits for a key or sleeps, and when it calls time_us, prints, or reads a key after
+// `due` has been set (every 20 ms when there's more than one terminal). Programs don't call this
+// themselves: lib.c's key reads, waits, output and gfx_show do.
+enum { TERMS = 6 };
+typedef struct {
+    int state;                                  // 0 not started; T_PROMPT, T_BUSY, T_WAITING
+    int done;                                   // a command ended while it wasn't on screen
+    int shown;                                  // it's the one on the screen
+    char what[24];                              // the command it's running ("" at the prompt)
+} TERM_INFO;
+enum { T_PROMPT = 1, T_BUSY, T_WAITING };       // at the shell's prompt; running; waiting for a key
+typedef struct {
+    u64 magic;
+    volatile int *due;                          // set when another terminal should have a turn
+    void (*yield)(void);                        // a turn for the others (if any is ready)
+    int (*key)(void);                           // the next key typed into this terminal, or -1
+    void (*wait)(u64 us, int keys);             // for us microseconds (0: no limit), or until a key (keys)
+    int (*shown)(void);                         // 1 if the calling terminal is on the screen
+    u32 *(*run_id)(void);                       // this terminal's current run (lib.c's run, alloc_big)
+    void (*gfx)(void (*redraw)(void));          // gfx_start/gfx_end: what puts its picture back
+    int (*list)(TERM_INFO *t);                  // TERMS entries; returns the calling terminal's number (0-5)
+    int (*show)(int n);                         // put terminal n (0-5) on the screen, starting it if needed
+    void (*doing)(const char *what);            // the shell: what this terminal runs now ("" none)
+} TASK_SERVICE;
+#define TASK_SERVICE_GUID { 0x4c9d2e71, 0x3a58, 0x4f0b, { 0x86, 0x1d, 0x5e, 0xa7, 0x20, 0xc4, 0x9b, 0x36 } }
+#define TASK_SERVICE_MAGIC 0x736b7361746d7265ull
+TASK_SERVICE *tasks(void);                      // the service, or 0 (the firmware's console; tests)
+// Ending a program from deep inside it: lib_setjmp in efi_main (0 the first time), then
+// lib_longjmp(env, 1) from anywhere makes that lib_setjmp return 1. (Not UEFI's Exit: that
+// only works for the program started last, which with terminals may be another one.)
+typedef u64 LIB_JMP[30];
+int lib_setjmp(LIB_JMP env) __attribute__((returns_twice));
+void lib_longjmp(LIB_JMP env, int value) __attribute__((noreturn));
+void tasks_found(TASK_SERVICE *t);              // (the shell: its own, as soon as it's made)
+
 // Keyboard. Printable and control characters come back as themselves (Ctrl+S = 19);
 // special keys as K_* values.
 enum { K_UP = 0x101, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_INS, K_DEL, K_PGUP, K_PGDN,
@@ -113,6 +151,7 @@ int key_held(int key);
 int key_event(KEY_EVENT *event);                // independent of pollkey's press queue
 int keys_read(void);                            // internal: press/repeat queue
 int firmware_key(void);                         // internal: never calls the direct reader
+int firmware_key_ex(u32 *shift);                // internal: the firmware's next key and its Shift/Ctrl/Alt
 void firmware_keys_reset(void);                 // discard buffered game input at handoff
 int readline(char *buf, int max);               // line input with echo; -1 if Ctrl+C
 

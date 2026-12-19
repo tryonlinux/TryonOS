@@ -8,6 +8,9 @@ char cwd[400];
 char args[400];
 
 static TEXT_IN_EX *kbx;      // extended keyboard (reports Ctrl), if the firmware has it
+static TASK_SERVICE *tsk;    // the terminals (src/tasks.c), if the shell made them
+static int turn_in_time;     // time_us may hand over a turn (a program; not the shell itself)
+void flush(void);
 
 EFI_GUID LOADED_IMAGE_GUID = {0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static EFI_GUID FS_GUID           = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
@@ -203,7 +206,24 @@ int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (x && !ERR(x->Open(x, &bin, bin_path, MODE_READ, 0))) { bin->Close(bin); root_vol = x; }
     top_vol = (TOP){ top_proto, root_vol, 0 };
     vol = &top_vol.f;
+    // The terminals (src/tasks.c), for an app. A driver (voiced, micd ...) never hands over a
+    // turn: other programs call it, and a second call while the first one waits would tangle it.
+    static EFI_GUID task_id = TASK_SERVICE_GUID;
+    TASK_SERVICE *t = config_table(&task_id);
+    if (t && t->magic == TASK_SERVICE_MAGIC && li->ImageCodeType == 1) { tsk = t; turn_in_time = 1; }
     return 1;
+}
+// ---------------------------------------------------------------- the terminals' turns
+TASK_SERVICE *tasks(void) { return tsk; }
+void tasks_found(TASK_SERVICE *t) { tsk = t; turn_in_time = 0; }   // (the shell: not in time_us, which con.c and the sound driver call)
+static int in_parallel;                         // (cores are working for us: no turns until they finish)
+static void take_turn(void) {
+    if (!tsk || !*tsk->due || in_parallel) return;
+    UINTN tpl = BS->RaiseTPL(31);
+    BS->RestoreTPL(tpl);
+    if (tpl != 4) return;                       // only at TPL_APPLICATION: not in a timer's code
+    flush();
+    tsk->yield();
 }
 
 char prog_name[64];
@@ -288,6 +308,7 @@ void flush(void) {
     obuf[olen] = 0;
     ST->ConOut->OutputString(ST->ConOut, obuf);
     olen = 0;
+    take_turn();                                // (printing a lot: the other terminals get turns)
 }
 void putw(CHAR16 c) {
 #ifdef KEYBOARD_QEMU_TEST
@@ -393,7 +414,10 @@ void firmware_keys_reset(void) {
     if (kbx) kbx->Reset(kbx, 0);
     if (ST->ConIn) ST->ConIn->Reset(ST->ConIn, 0);
 }
-int firmware_key(void) {        // -1 if no key is waiting
+// The keyboard as the firmware has it: the next key (-1 none), and the Shift/Ctrl/Alt state
+// with it (UEFI's KeyShiftState: 0 if the firmware doesn't say). The terminals (src/tasks.c)
+// read through this; programs get their keys from firmware_key.
+int firmware_key_ex(u32 *shift) {
     // A game may have disconnected/reconnected a keyboard since our last read.
     // Never retain a pointer to the old firmware driver's protocol allocation.
     kbx = 0;
@@ -401,7 +425,9 @@ int firmware_key(void) {        // -1 if no key is waiting
     KEY_DATA k = {0}; EFI_STATUS s;
     if (kbx) s = kbx->ReadKeyStrokeEx(kbx, &k);
     else s = ST->ConIn->ReadKeyStroke(ST->ConIn, &k.Key);
+    *shift = 0;
     if (ERR(s)) return -1;
+    if (k.ShiftState & 0x80000000u) *shift = k.ShiftState;
     int c = k.Key.UnicodeChar;
     // Some firmware reports Ctrl+S as 's' plus a Ctrl flag rather than as 19.
     if ((k.ShiftState & 0x80000000u) && (k.ShiftState & 0x0c)) {
@@ -412,6 +438,11 @@ int firmware_key(void) {        // -1 if no key is waiting
     if (k.Key.ScanCode) return 0x100 + k.Key.ScanCode;
     return -1;                     // a lone modifier key
 }
+int firmware_key(void) {        // -1 if no key is waiting
+    if (tsk) { take_turn(); return tsk->key(); }   // (the keys typed into this terminal)
+    u32 shift;
+    return firmware_key_ex(&shift);
+}
 int pollkey(void) { flush(); return keys_active() ? keys_read() : firmware_key(); }
 int getkey(void) {
     for (;;) {
@@ -419,11 +450,13 @@ int getkey(void) {
         if (keys_active()) {
             int c = keys_read();
             if (c >= 0) return c;
+            take_turn();
             BS->Stall(1000);
             continue;
         }
         int c = firmware_key();
         if (c >= 0) return c;
+        if (tsk) { tsk->wait(0, 1); continue; }    // (the others run meanwhile)
         UINTN idx;
         BS->WaitForEvent(1, kbx ? &kbx->WaitForKeyEx : &ST->ConIn->WaitForKey, &idx);
     }
@@ -438,7 +471,8 @@ int getkey_ms(int ms) {
         if (c >= 0) return c;
         u64 now = time_us();
         if (now >= end) return -1;
-        if (keys_active() || !timer) { BS->Stall(1000); continue; }
+        if (tsk && !keys_active()) { tsk->wait(end - now, 1); continue; }
+        if (keys_active() || !timer) { take_turn(); BS->Stall(1000); continue; }
         ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(timer, 1 /* relative */, (end - now) * 10);
         EFI_EVENT ev[2] = { kbx ? kbx->WaitForKeyEx : ST->ConIn->WaitForKey, timer };
         UINTN idx;
@@ -460,12 +494,13 @@ int readline(char *b, int max) {
 // UEFI doesn't free what a program allocated when it ends, so a program that loads a 9 GB
 // model would leave 9 GB behind every time. Big blocks are listed in one list that every
 // program shares (found through a UEFI configuration table that the OS makes): when a program
-// ends, whatever started it (run, below) frees every block listed since it started. Programs
-// run one inside another, so the list is a stack. Memory that must outlive the program (the
-// GPU's, see drivers/gpu/nvidia) is allocated directly instead.
-typedef struct { u64 magic; u32 n, cap; struct { u64 addr, pages; } e[]; } BIG_LIST;
+// ends, whatever started it (run, below) frees every block that run listed. Each run has a
+// number; the terminals (src/tasks.c) keep one current run each, since their programs take
+// turns. Memory that must outlive the program (the GPU's, see drivers/gpu/nvidia) is
+// allocated directly instead.
+typedef struct { u64 magic; u32 n, cap, next_run, run; struct { u64 addr, pages; u32 run, pad; } e[]; } BIG_LIST;
 static EFI_GUID BIG_LIST_ID = { 0x7a1b3c5d, 0x2e4f, 0x4a61, { 0x9b, 0x8c, 0x71, 0x0d, 0x5e, 0x3f, 0x2a, 0x14 } };
-enum { BIG_MAGIC = 0x7473696c67696221ull, BIG_CAP = 4000 };
+enum { BIG_MAGIC = 0x7473696c67696222ull, BIG_CAP = 4000 };
 
 void *config_table(EFI_GUID *id) {
     for (UINTN i = 0; i < ST->NumberOfTableEntries; i++)
@@ -478,20 +513,28 @@ static BIG_LIST *big_list(void) {
     list = config_table(&BIG_LIST_ID);
     if (list && list->magic == BIG_MAGIC) return list;
     u64 a;                                      // the first program (the OS) makes it
-    UINTN pages = (16 + BIG_CAP * 16ull + 4095) / 4096;
+    UINTN pages = (24 + BIG_CAP * 24ull + 4095) / 4096;
     if (ERR(BS->AllocatePages(0, 2, pages, &a))) return list = 0;
     list = (BIG_LIST *)a;
-    list->magic = BIG_MAGIC; list->n = 0; list->cap = BIG_CAP;
+    list->magic = BIG_MAGIC; list->n = 0; list->cap = BIG_CAP; list->next_run = 1; list->run = 0;
     if (ERR(BS->InstallConfigurationTable(&BIG_LIST_ID, list))) { BS->FreePages(a, pages); return list = 0; }
     return list;
 }
+static u32 *run_now(BIG_LIST *l) { return tsk ? tsk->run_id() : &l->run; }   // the run in progress here
 void *alloc_big(UINTN n) { return alloc_big_below(n, 0); }
 void *alloc_big_below(UINTN n, u64 limit) {     // limit: it must end below this address (0: anywhere)
     u64 addr = limit - 1;
     UINTN pages = (n + 4095) / 4096;
     if (ERR(BS->AllocatePages(limit ? 1 : 0, 2 /* EfiLoaderData */, pages, &addr))) return 0;
     BIG_LIST *l = big_list();
-    if (l && l->n < l->cap) { l->e[l->n].addr = addr; l->e[l->n].pages = pages; l->n++; }
+    if (l) {
+        u32 i = 0;
+        while (i < l->n && l->e[i].addr) i++;   // a gap, or the end
+        if (i < l->cap) {
+            l->e[i].addr = addr; l->e[i].pages = pages; l->e[i].run = *run_now(l);
+            if (i == l->n) l->n++;
+        }
+    }
     return (void *)addr;
 }
 void free_big(void *p) {
@@ -504,15 +547,34 @@ void free_big(void *p) {
             return;
         }
 }
-static u32 big_mark(void) { BIG_LIST *l = big_list(); return l ? l->n : 0; }
-static void big_release(u32 mark) {               // frees every block listed after mark
+// A run begins: its number is now the current one here (the one before it is returned)
+static u32 big_begin(void) {
+    BIG_LIST *l = big_list();
+    if (!l) return 0;
+    u32 *r = run_now(l), before = *r;
+    *r = l->next_run++;
+    return before;
+}
+static void big_end(u32 before) {                 // frees every block the run listed
     BIG_LIST *l = big_list();
     if (!l) return;
-    while (l->n > mark) { l->n--; if (l->e[l->n].addr) BS->FreePages(l->e[l->n].addr, l->e[l->n].pages); }
+    u32 *r = run_now(l), run = *r;
+    for (u32 i = 0; i < l->n; i++)
+        if (l->e[i].addr && l->e[i].run == run) { BS->FreePages(l->e[i].addr, l->e[i].pages); l->e[i].addr = 0; }
+    while (l->n && !l->e[l->n - 1].addr) l->n--;
+    *r = before;
 }
 
 // ---------------------------------------------------------------- time
-void sleep_ms(u64 ms) { flush(); BS->Stall(ms * 1000); }
+void sleep_ms(u64 ms) {
+    flush();
+    if (tsk && !in_parallel) {                  // (the other terminals run meanwhile)
+        u64 end = time_us() + ms * 1000, now;
+        while ((now = time_us()) < end) tsk->wait(end - now, 0);
+        return;
+    }
+    BS->Stall(ms * 1000);
+}
 // The CPU counts cycles in its time stamp counter. We measure how fast it counts
 // against the firmware's Stall the first time we're asked.
 static u64 rdtsc(void) { u32 lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return (u64)hi << 32 | lo; }
@@ -525,6 +587,7 @@ u64 time_us(void) {
         if (!tsc_hz) tsc_hz = 1;
         tsc_start = a;
     }
+    if (turn_in_time) take_turn();              // (a program busy working: the other terminals get turns)
     u64 d = rdtsc() - tsc_start;
     return d / tsc_hz * 1000000 + (d % tsc_hz) * 1000000 / tsc_hz;
 }
@@ -819,9 +882,10 @@ static int run(const char *name, const char *a, const char *input, UINTN input_l
 
     flush();
     if (capture) capture_begin(capture, capture_max, quiet);   // listen in while it runs
-    u32 mark = big_mark();
+    u32 before = big_begin();
     BS->StartImage(child, 0, 0);
-    big_release(mark);                      // the big memory it didn't free
+    if (tsk) tsk->gfx(0);                   // (its picture's code is gone)
+    big_end(before);                        // the big memory it didn't free
     { SOUND_SERVICE *s = config_table(&SOUND_SERVICE_ID);   // a tune it left playing
       if (s && s->magic == SOUND_SERVICE_MAGIC) s->stop(); }
     if (capture) capture_end();
@@ -1089,7 +1153,8 @@ void cores_stop(void) {
     helpers = 0;
 }
 void parallel(void (*fn)(int, void *), int n, void *arg) {
-    if (!helpers) { for (int i = 0; i < n; i++) fn(i, arg); return; }
+    in_parallel++;                              // (no turns for other terminals in the middle of a job)
+    if (!helpers) { for (int i = 0; i < n; i++) fn(i, arg); in_parallel--; return; }
     job.fn = fn; job.arg = arg; job.n = n;
     items_done = 0;
     __atomic_store_n(&next_item, 0, __ATOMIC_SEQ_CST);
@@ -1098,7 +1163,45 @@ void parallel(void (*fn)(int, void *), int n, void *arg) {
     while (__atomic_load_n(&items_done, __ATOMIC_SEQ_CST) < n) __builtin_ia32_pause();
     __atomic_store_n(&next_item, NONE, __ATOMIC_SEQ_CST);  // late cores take nothing
     while (__atomic_load_n(&taking, __ATOMIC_SEQ_CST)) __builtin_ia32_pause();
+    in_parallel--;
 }
+
+// ---------------------------------------------------------------- setjmp/longjmp
+// Microsoft x64: rbx rbp rdi rsi r12-r15, the stack, where to return, xmm6-15. For a program
+// that ends from deep inside: UEFI's Exit only works for the program started last, and with
+// terminals (src/tasks.c) that may be another terminal's. (Code TinyCC makes keeps nothing in
+// xmm6-15, and its assembler doesn't know movdqu: lib.c built by tcc leaves them out.)
+#ifdef __TINYC__
+#define LIB_XMM_SAVE ""
+#define LIB_XMM_LOAD ""
+#else
+#define LIB_XMM_SAVE \
+    "  movdqu %xmm6, 80(%rcx)\n  movdqu %xmm7, 96(%rcx)\n  movdqu %xmm8, 112(%rcx)\n" \
+    "  movdqu %xmm9, 128(%rcx)\n  movdqu %xmm10, 144(%rcx)\n  movdqu %xmm11, 160(%rcx)\n" \
+    "  movdqu %xmm12, 176(%rcx)\n  movdqu %xmm13, 192(%rcx)\n  movdqu %xmm14, 208(%rcx)\n" \
+    "  movdqu %xmm15, 224(%rcx)\n"
+#define LIB_XMM_LOAD \
+    "  movdqu 80(%rcx), %xmm6\n  movdqu 96(%rcx), %xmm7\n  movdqu 112(%rcx), %xmm8\n" \
+    "  movdqu 128(%rcx), %xmm9\n  movdqu 144(%rcx), %xmm10\n  movdqu 160(%rcx), %xmm11\n" \
+    "  movdqu 176(%rcx), %xmm12\n  movdqu 192(%rcx), %xmm13\n  movdqu 208(%rcx), %xmm14\n" \
+    "  movdqu 224(%rcx), %xmm15\n"
+#endif
+__asm__(
+    ".text\n"
+    ".globl lib_setjmp\n"
+    "lib_setjmp:\n"
+    "  movq %rbx, 0(%rcx)\n  movq %rbp, 8(%rcx)\n  movq %rdi, 16(%rcx)\n  movq %rsi, 24(%rcx)\n"
+    "  movq %r12, 32(%rcx)\n  movq %r13, 40(%rcx)\n  movq %r14, 48(%rcx)\n  movq %r15, 56(%rcx)\n"
+    "  leaq 8(%rsp), %rdx\n  movq %rdx, 64(%rcx)\n  movq (%rsp), %rdx\n  movq %rdx, 72(%rcx)\n"
+    LIB_XMM_SAVE
+    "  xorl %eax, %eax\n  ret\n"
+    ".globl lib_longjmp\n"
+    "lib_longjmp:\n"
+    "  movl %edx, %eax\n  testl %eax, %eax\n  jnz 1f\n  incl %eax\n1:\n"
+    "  movq 0(%rcx), %rbx\n  movq 8(%rcx), %rbp\n  movq 16(%rcx), %rdi\n  movq 24(%rcx), %rsi\n"
+    "  movq 32(%rcx), %r12\n  movq 40(%rcx), %r13\n  movq 48(%rcx), %r14\n  movq 56(%rcx), %r15\n"
+    LIB_XMM_LOAD
+    "  movq 64(%rcx), %rsp\n  jmp *72(%rcx)\n");
 
 // ---------------------------------------------------------------- pager
 // Shows text a screenful at a time, like more: Space = next page, Enter = next line, q = quit.
@@ -1421,6 +1524,7 @@ static int fresh;                           // 1: draw every row next time
 static u64 pic_cap, line_cap;               // how big the buffers are (a mode change can need more)
 
 int gfx_sharp;
+static void gfx_again(void);
 u32 *gfx_start(int *w, int *h) {
     if (!gop && ERR(BS->LocateProtocol(&GOP_GUID, 0, (void **)&gop))) { gop = 0; return 0; }
     if (home_mode < 0) {
@@ -1442,6 +1546,7 @@ u32 *gfx_start(int *w, int *h) {
     *w = pic_w; *h = pic_h;
     gfx_clear(0);
     fresh = 1;
+    if (tsk) tsk->gfx(gfx_again);
     return pic;
 }
 
@@ -1450,7 +1555,13 @@ void gfx_size(int *w, int *h) { *w = pic_w; *h = pic_h; }
 // Copies the picture to the screen, only the rows that changed since last time. When the
 // screen's memory holds pixels the same way we do (blue, green, red, unused: format 1), we
 // write straight into it; otherwise the firmware's Blt copies each row for us.
+static void gfx_put(void);
+static void gfx_again(void) { fresh = 1; gfx_put(); }   // (the terminals: this one is back on the screen)
 void gfx_show(void) {
+    if (tsk && !tsk->shown()) { take_turn(); return; }    // another terminal is on the screen
+    gfx_put();
+}
+static void gfx_put(void) {
     GOP_MODE *m = gop->Mode;
     int direct = m->Info->PixelFormat == 1 && m->FrameBufferBase;
     u32 *fb = (u32 *)m->FrameBufferBase;
@@ -1475,6 +1586,7 @@ void gfx_show(void) {
 // Back to text: the screen's own mode again if a game changed it, and the text console set up
 // for it afresh.
 void gfx_end(void) {
+    if (tsk) tsk->gfx(0);
     keys_end();
     if (home_mode >= 0) {
         ((GOP_SET_FN)gop->SetMode)(gop, (u32)home_mode);

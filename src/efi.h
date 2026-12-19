@@ -130,6 +130,8 @@ typedef struct {
     u32 Revision; EFI_HANDLE Parent; SYSTEM_TABLE *ST; EFI_HANDLE DeviceHandle;
     void *FilePath, *Reserved;
     u32 LoadOptionsSize; void *LoadOptions;
+    void *ImageBase; u64 ImageSize; u32 ImageCodeType, ImageDataType;   // 1 an app, 3 a driver
+    void *Unload;
 } LOADED_IMAGE;
 typedef struct { u64 Size, FileSize, PhysicalSize; u8 Times[48]; u64 Attribute; CHAR16 Name[256]; } FILE_INFO;
 typedef struct { u64 Size; u8 ReadOnly; u64 VolumeSize, FreeSpace; u32 BlockSize; CHAR16 Label[64]; } FILE_SYSTEM_INFO;

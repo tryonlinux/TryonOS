@@ -109,9 +109,9 @@ define install_bios
 	fi
 endef
 
-$(OS): src/os.c src/con.c $(LIB)
+$(OS): src/os.c src/con.c src/tasks.c $(LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ src/os.c src/con.c src/lib.c src/keys.c src/math.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ src/os.c src/con.c src/tasks.c src/lib.c src/keys.c src/math.c
 
 # A program can use drivers too: EXTRA_name lists their files (gpu uses the NVIDIA driver)
 EXTRA_apps/diary := src/crypto.c src/spell.c
@@ -502,7 +502,7 @@ gbc-test: $(GBC_SRC) src/gbc/gb.h tests/gbc_test.c tests/gbc_compare.py
 # Instrumented graphical regression build; diagnostic output goes only to QEMU port 0xe9.
 keys-graphics-build:
 	@mkdir -p build/keys-graphics
-	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/BOOTX64.EFI src/os.c src/con.c src/lib.c src/keys.c src/math.c
+	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/BOOTX64.EFI src/os.c src/con.c src/tasks.c src/lib.c src/keys.c src/math.c
 	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/keytest.efi src/bin/system/keytest.c src/lib.c src/keys.c src/math.c src/gfx.c
 	$(CC) $(CFLAGS) -DKEYBOARD_QEMU_TEST $(LDFLAGS) -o build/keys-graphics/leap.efi src/bin/games/leap.c src/lib.c src/keys.c src/math.c src/gfx.c
 

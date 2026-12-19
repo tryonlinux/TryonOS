@@ -465,10 +465,25 @@ static void bar_service(BAR_PART *p, CHAR16 icon, int s) {
 }
 static void status_bar(void) {
     int cols = con_bar_cols();
-    if (!cols) return;
+    TASK_SERVICE *ts = tasks();
+    if (!cols || (ts && !ts->shown())) return;  // (a terminal that isn't on the screen: when it is)
     if (cols > BAR_MAX) cols = BAR_MAX;
     static BAR_PART left, mid, right, all;
     left.n = mid.n = right.n = 0;
+    // The terminals, when there's more than one: this one in cyan, the others by what they're
+    // doing: grey at the prompt, yellow working, cyan text waiting for a key, green finished
+    // something while you were elsewhere
+    TERM_INFO ti[TERMS];
+    int live = 0;
+    if (ts) { ts->list(ti); for (int i = 0; i < TERMS; i++) live += ti[i].state != 0; }
+    if (live > 1) {
+        for (int i = 0; i < TERMS; i++) {
+            if (!ti[i].state) continue;
+            int a = ti[i].shown ? 0x30 : BAR_BG | (ti[i].done ? 0x0a : ti[i].state == T_BUSY ? 0x0e : ti[i].state == T_WAITING ? 0x0b : 0x07);
+            char s[4] = { ' ', (char)('1' + i), ' ', 0 };
+            for (int k = 0; k < 3; k++) { left.ch[left.n] = (u8)s[k]; left.at[left.n++] = (u8)a; }
+        }
+    }
     // CPU and memory (only what fits: the left side gives way to the rest)
     int busy, celsius;
     bar_add(&left, 0x07, " ");
@@ -596,12 +611,14 @@ static int hey_paddy(MIC_SERVICE *m, u64 from, u64 to) {   // 1 if it showed any
 }
 // The next key; meanwhile, with wake on, whatever "hey paddy" was said to
 static int shell_key(const char *b, int n) {
-    static u64 last_key, last_bar;
+    static u64 last_key, bar_at[TERMS];         // (each terminal's own bar, refreshed once a second)
+    TERM_INFO ti[TERMS];
+    u64 *last_bar = &bar_at[tasks() ? tasks()->list(ti) : 0];
     for (;;) {
-        if (time_us() - last_bar >= 1000000) { status_bar(); last_bar = time_us(); }   // once a second
-        MIC_SERVICE *m = mic_listening();
+        if (time_us() - *last_bar >= 1000000) { status_bar(); *last_bar = time_us(); }   // once a second
+        MIC_SERVICE *m = tasks() && !tasks()->shown() ? 0 : mic_listening();   // (the terminal on the screen listens)
         if (!m) {
-            int c = getkey_ms(1000 - (int)((time_us() - last_bar) / 1000 % 1000));
+            int c = getkey_ms(1000 - (int)((time_us() - *last_bar) / 1000 % 1000));
             if (c >= 0) return c;
             continue;
         }
@@ -772,12 +789,43 @@ static void centred(const char *s, int attr) {
     for (int i = (cols - slen(s)) / 2; i > 0; i--) putch(' ');
     con_attr(attr); print("%s\n", s); con_attr(0x07);
 }
+// A terminal's shell: terminal 1's runs for ever; the others (src/tasks.c starts them, on
+// Alt+F2..F6) end with exit.
+int tasks_start(void (*sh)(int n));
+static void shell_loop(int n) {
+    if (n) {
+        con_bar(1);
+        con_attr(0x0b); print("TryonOS terminal %d", n + 1);
+        con_attr(0x08); print("  (Alt+F1..F6 or Ctrl+B 1..6: terminals; exit ends this one)\n\n");
+        con_attr(0x07);
+    }
+    char line[300];
+    for (;;) {
+        prompt();
+        if (shell_readline(line, sizeof line) < 0) continue;
+        const char *w = line;
+        while (*w == ' ') w++;
+        if (memeq(w, "exit", 4) && (!w[4] || w[4] == ' ')) {
+            if (n) return;
+            print("exit: terminal 1 stays (Alt+F2..F6 open the others, and exit ends those)\n");
+            continue;
+        }
+        TASK_SERVICE *ts = tasks();
+        if (ts) ts->doing(w);               // (for the status bar's terminals, and term)
+        con_bar(0);                         // programs get the whole screen
+        run_line(line);
+        con_bar(1);
+        if (ts) ts->doing("");
+        status_bar();
+    }
+}
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!lib_init(image, st)) {
         st->ConOut->OutputString(st->ConOut, (CHAR16 *)L"TryonOS: cannot open the boot drive's file system.\r\n");
         for (;;) getkey();
     }
-    con_fast_start();                       // our own console: much faster than the firmware's (con.c)
+    if (con_fast_start())                   // our own console: much faster than the firmware's (con.c)
+        tasks_start(shell_loop);            // and with it, terminals (src/tasks.c)
     gfx_apply_shell_mode();                 // the screen size chosen with screen size, if any
     con_bar(1);                             // the status bar (status_bar fills it in)
     con_attr(0x07);
@@ -827,13 +875,6 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         if (startup("voice", 2)) run_program("voiced", "-boot", 0, 0);   // the say voice (src/bin/system/voiced.c)
     }
     print("Type 'help' to see what you can do.\n\n");
-    char line[300];
-    for (;;) {
-        prompt();
-        if (shell_readline(line, sizeof line) < 0) continue;
-        con_bar(0);                         // programs get the whole screen
-        run_line(line);
-        con_bar(1);
-        status_bar();
-    }
+    shell_loop(0);
+    return 0;
 }

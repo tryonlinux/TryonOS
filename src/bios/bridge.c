@@ -350,7 +350,8 @@ static EFI_STATUS load_image(u8 policy, EFI_HANDLE parent, void *path, void *src
     img->magic = IMAGE_MAGIC;
     img->base = base;
     img->entry = (void *)(base + *(u32 *)(opt + 16));
-    img->li = (LOADED_IMAGE){ 0x1000, parent, &st, &disk_handle, 0, 0, 0, 0 };
+    int app = *(u16 *)(opt + 68) == 10;         // the PE subsystem: 10 an app, 11 a boot services driver
+    img->li = (LOADED_IMAGE){ 0x1000, parent, &st, &disk_handle, 0, 0, 0, 0, (void *)base, 0, app ? 1 : 3, app ? 2 : 4, 0 };
     *out = img;
     return 0;
 }

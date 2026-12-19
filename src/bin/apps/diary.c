@@ -824,6 +824,7 @@ static void edit_text(ENTRY *e, const char *heading) {
 
 // ================================================================ ending: save, wipe, leave
 static char passphrase[200];
+static LIB_JMP leave_to;                        // efi_main, where leave goes back to
 static void leave(int code) {
     forget_everything();
     bfree(&ed);
@@ -833,7 +834,7 @@ static void leave(int code) {
     con_attr(0x07); con_clear();                 // the screen held the text too
     if (code == 2) print("diary: locked after 5 minutes without a key (saved). Type diary to open it again.\n");
     flush();
-    ((EFI_STATUS (*)(EFI_HANDLE, EFI_STATUS, UINTN, void *))BS->Exit)(IMAGE, 0, 0, 0);
+    lib_longjmp(leave_to, 1);                   // (efi_main returns: see there)
 }
 static void auto_lock(void) {
     if (editing && ed_entry && ed.p) sset(&ed_entry->text, ed.p);   // keep what was being written
@@ -1294,6 +1295,7 @@ static void main_view(void) {
 
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
+    if (lib_setjmp(leave_to)) return 0;         // leave (everything wiped) comes back here
     con_size(&cols, &rows);
     last_key_ms = now_ms();
     con_attr(0x07); con_clear(); con_cursor(0);

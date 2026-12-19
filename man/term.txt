@@ -1,0 +1,49 @@
+TERM - the terminals
+
+  term          what each terminal is doing
+  term 3        switch to terminal 3 (starting it if it isn't running)
+  term new      switch to a new terminal (the first one that isn't running)
+
+TryonOS has six terminals, like the text consoles on Linux. Each has its own
+shell, screen and current folder, and the programs in them all keep running
+while you look at another one: start a chat in one, edit in another, and come
+back when the answer is written.
+
+KEYS (anywhere, in any program)
+
+  Alt+F1 .. Alt+F6     terminal 1 to 6
+  Alt+Left, Alt+Right  the previous or next terminal that's running
+  Ctrl+B then a key    (like tmux)
+      1 .. 6           terminal 1 to 6
+      n, p             the next or previous terminal
+      c                a new terminal
+      l                the last one you were in
+      Ctrl+B           a Ctrl+B for the program (tvim's page up: PgUp works too)
+
+On a ThinkPad the F keys may need Fn Lock (Fn+Esc), or hold Fn as well.
+Games that read the keyboard themselves (snake, leap ...) keep the keyboard
+while they run: leave the game to switch.
+
+The shell's status bar shows the terminals that are running, when there is
+more than one: the one you're in is highlighted, and the others are
+coloured by what they're doing:
+
+  grey     at the prompt
+  yellow   working (a program is busy)
+  cyan     waiting for a key
+  green    finished a command while you were elsewhere
+
+exit ends a terminal (not terminal 1, which always stays).
+
+HOW IT WORKS
+
+There's one main core, so the terminals take turns, about every 20 ms, at
+moments when a program can safely stop for a while. Those are when it waits
+for a key, sleeps, prints, or checks the time. A program that does none of
+those for a long time keeps the turn until it does. A program drawing a
+picture (view, paint) stops showing it while another terminal is on the
+screen and puts it back when you return. Other cores work for one program at
+a time: a second program that wants them runs on one core until the first
+lets them go.
+
+See also: help, config

@@ -157,6 +157,9 @@ static int bar_row;                             // laid out: 1 if the row is the
 static CHAR16 *bar_ch;                          // its cells, as for the text
 static u8 *bar_at;
 static u32 *bar_px;                             // its pixels (tw x gh)
+// The terminals (src/tasks.c): each has a screen of its own here (con_vt, at the end). The
+// variables above hold the one being written to, vt_sel; vt_shown is the one on the screen.
+static int vt_sel, vt_shown;
 
 // The firmware console's colours (EDK2's GraphicsConsole), as 0x00RRGGBB
 static const u32 standard[16] = {
@@ -173,7 +176,7 @@ static void dirty(int y0, int y1) {
     if (y1 > dirty1) dirty1 = y1;
 }
 static void present(void) {
-    if (dirty1 <= dirty0) return;
+    if (dirty1 <= dirty0 || vt_sel != vt_shown) return;   // (a terminal that isn't on the screen keeps it)
     u64 t0 = time_us();
     if (direct) {
         GOP_MODE *m = screen->Mode;
@@ -266,7 +269,7 @@ static void newline(void) { if (mode.CursorRow == rows - 1) scroll(); else mode.
 
 // The status bar's row: its cells drawn into bar_px, then out to the screen just above the text.
 static void bar_draw(void) {
-    if (!bar_row || screen->Mode->Mode != laid_mode) return;
+    if (!bar_row || screen->Mode->Mode != laid_mode || vt_sel != vt_shown) return;
     for (int c = 0; c < cols; c++) {
         const GLYPH *g = glyph(bar_ch[c]);
         u32 fg = palette[bar_at[c] & 15], bg = palette[bar_at[c] >> 4 & 15];
@@ -328,7 +331,7 @@ static EFI_STATUS clear(TEXT_OUT *self) {
     top = 0;
     for (u64 i = 0; i < (u64)tw * th; i++) back[i] = bg;
     // The whole screen too, not just the text area: a game leaves its picture around it.
-    if (screen->Mode->Mode == laid_mode)
+    if (screen->Mode->Mode == laid_mode && vt_sel == vt_shown)
         screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
     bar_draw();                                 // (that cleared the bar's row too)
     dirty(0, th);
@@ -460,6 +463,71 @@ static EFI_STATUS set_mode(TEXT_OUT *self, UINTN m) {
     busy = 0;
     if (!ok) return UNSUPPORTED;
     return clear(self);
+}
+
+// ---------------------------------------------------------------- terminals
+// Each terminal's screen (src/tasks.c): everything above that belongs to one screen, kept
+// here while another is being written to. Switching is copying these back and forth.
+#define VT_STATE X(cell_ch) X(cell_at) X(back) X(back_pages) X(top) X(mode) X(cursor_on) X(dirty0) \
+    X(dirty1) X(held) X(bar_on) X(bar_row) X(bar_ch) X(bar_at) X(bar_px) X(cols) X(rows) X(tw) X(th) \
+    X(ox) X(oy) X(laid_mode)
+enum { VTS = 6 };
+static struct {
+#define X(v) __typeof__(v) v;
+    VT_STATE
+#undef X
+    u32 rgb[16];                                // its colours (a program may set its own)
+    int made;
+} vt[VTS];
+static void vt_save(int n) {
+#define X(v) vt[n].v = v;
+    VT_STATE
+#undef X
+    memcpy(vt[n].rgb, colours.rgb, sizeof colours.rgb);
+}
+static void vt_load(int n) {
+#define X(v) v = vt[n].v;
+    VT_STATE
+#undef X
+    memcpy(colours.rgb, vt[n].rgb, sizeof colours.rgb);
+}
+// What's written from now on goes to terminal n's screen (made the first time, blank).
+void con_vt(int n) {
+    if (ST->ConOut != &fast || n == vt_sel || n < 0 || n >= VTS) return;
+    busy = 1;
+    present();                                  // (the one on the screen: what's waiting goes out now)
+    vt_save(vt_sel);
+    vt[vt_sel].made = 1;
+    vt_sel = n;
+    if (!vt[n].made) {
+        cell_ch = 0; cell_at = 0; back = 0; back_pages = 0; bar_ch = 0; bar_at = 0; bar_px = 0;
+        bar_on = bar_row = 0; held = 0; cursor_on = 0; top = 0;
+        mode = (TEXT_MODE){ .MaxMode = 1, .Attribute = 0x07, .CursorVisible = 1 };
+        memcpy(colours.rgb, standard, sizeof standard);
+        vt[n].made = 1;
+        if (layout()) clear(&fast);
+    } else {
+        vt_load(n);
+        if (laid_mode != screen->Mode->Mode && layout()) clear(&fast);   // (the screen's size changed meanwhile)
+    }
+    busy = 0;
+}
+// Puts terminal n's screen on the screen (making it if it's new).
+void con_vt_show(int n) {
+    if (ST->ConOut != &fast || n < 0 || n >= VTS) return;
+    int was = vt_sel;
+    con_vt(n);
+    busy = 1;
+    vt_shown = n;
+    if (screen->Mode->Mode == laid_mode) {
+        u32 bg = palette[mode.Attribute >> 4 & 15];
+        screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
+        dirty(0, th);
+        present();
+        bar_draw();
+    }
+    busy = 0;
+    con_vt(was);
 }
 
 // The boot logo: a T whose stem runs through an O, then "TryonOS" in the font made bigger.

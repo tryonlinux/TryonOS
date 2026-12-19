@@ -162,6 +162,7 @@ cat files.txt | grep .c
 | [`keytest`](man/keytest.txt) | Highlight held keys and show press/release events for PS/2, USB, or firmware input. |
 | [`turbo`](man/turbo.txt) | Request higher CPU performance on supported hardware. |
 | [`volume`](man/volume.txt) | Show or set how loud sound is, from 0 to 10; kept across restarts. |
+| [`term`](man/term.txt) | Six terminals, like Linux's text consoles: Alt+F1..F6 (or Ctrl+B then 1..6) switch, and programs keep running in the ones you aren't looking at. `term` lists what each is doing. |
 | [`battery`](man/battery.txt) | Battery charge, charging or not, time left and wear (`-watch` keeps it up to date); `help battery` also explains the shell's status bar. ThinkPads for now. |
 | [`probe`](man/probe.txt) | Report the hardware (PCI, USB, ACPI, sound codecs, and more) to `/home/probe.txt`. |
 | [`dsp`](man/dsp.txt) | Load Intel's signed Sound Open Firmware onto the audio DSP and report what it says (a diagnostic; `micd` and `rec` do this themselves). ThinkPad build. |

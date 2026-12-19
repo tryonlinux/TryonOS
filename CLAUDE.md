@@ -55,6 +55,14 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   `con_bar`, filled by os.c's `status_bar` once a second) takes the top row. Its icons are
   con.c `shape()` glyphs at U+E010-E014 and U+E020-E028. It goes away while a program runs, and
   the text and pixels stay put on the screen.
+- **Terminals:** `src/tasks.c` (in the shell) runs six terminals, each with its own stack, shell,
+  con.c screen (`con_vt`), keys, cwd and big-memory run id. Switching is cooperative, through
+  `TASK_SERVICE` (lib.h). lib.c hands over turns when a program waits for a key or sleeps. It
+  also does when `due` is set (a 20 ms timer) and the program calls time_us, flush or a key
+  read, at TPL_APPLICATION only. Drivers (voiced and so on) and the shell's own time_us never
+  hand over, so services aren't re-entered. A loop that calls none of these keeps its turn.
+  Programs must not use UEFI's `Exit` (it fails unless they were started last): use
+  `lib_setjmp`/`lib_longjmp` (diary) or return.
 - **Games:**
   - Include `src/bin/games/game.h`, which wraps `efi_main` so that `keys_end()` always gives the
     keyboard back to firmware. It also has the board/timing/high-score helpers.
