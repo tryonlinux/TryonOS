@@ -15,8 +15,23 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NX, NY, NZ = 96, 40, 96
+# Offsets into a save as read() returns it, without the date played.
 GRID_END = 32 + NX * NY * NZ
 SAVE_END = GRID_END + 4 + 16 + 128 + 16 * 20 + 4  # seed, survival state, bag, animals, how many
+OLD_DATE = (((2020 * 16 + 1) * 32 + 1) * 32) * 64  # 1 January 2020, so the list puts it last
+
+
+def read(path):
+    """A saved world without its date, which changes with every save."""
+    data = path.read_bytes() if path.exists() else b''
+    return data[:32] + data[36:]
+
+
+def world(blocks, x, y, z, yaw, pitch, selected, survival=(0, 0, 10, 10), carried=(0,) * 64, animals=()):
+    return (struct.pack('<4sI5f2I', b'MINE', 1, x, y, z, yaw, pitch, selected, OLD_DATE) + blocks +
+            struct.pack('<5I64H', 1, *survival, *carried) +
+            b''.join(struct.pack('<4fI', *a) for a in animals) + bytes((16 - len(animals)) * 20) +
+            struct.pack('<I', len(animals)))
 
 
 def bag(data, material):
@@ -54,16 +69,33 @@ def main():
     (disk / 'home/.screen').write_text('game=640x480\n')
     for src, dst in [('EFI/BOOT/BOOTX64.EFI', 'EFI/BOOT/BOOTX64.EFI'),
                      ('bin/games/mine.efi', 'bin/games/mine.efi'), ('bin/date.efi', 'bin/date.efi'),
-                     ('bin/cp.efi', 'bin/cp.efi')]:
+                     ('bin/ls.efi', 'bin/ls.efi')]:
         shutil.copy(ROOT / 'build' / src, disk / dst)
-    saved = disk / 'home/.cairn'
+    folder = disk / 'home/mine'
+    saved = folder / 'garden-1'
     qmp_path = work / 'qmp.sock'
     log = work / 'serial.log'
 
+    running = False  # q leaves a world for the title, and only a second one ends the program
+
     def read_save():
-        return saved.read_bytes() if saved.exists() else b''
+        return read(saved)
+
+    def start(keys):
+        nonlocal running
+        if not running:
+            keys(*'mine', 'ret')
+            time.sleep(1.5)
+        running = True
+
+    def load(keys):
+        """Open the first world listed: the last one played."""
+        start(keys)
+        keys('l', 'ret')
 
     def boot(check):
+        nonlocal running
+        running = False
         if qmp_path.exists():
             qmp_path.unlink()
         p = subprocess.Popen([
@@ -121,7 +153,7 @@ def main():
                 sock.close()
 
     def play(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', '5', 'f5')
         before = wait_for(read_save, 'initial garden save')[32:GRID_END]
@@ -165,7 +197,7 @@ def main():
         keys('e', 'q')
         wait_for(lambda: read_save()[32:GRID_END] == placed, 'quit saves the edited garden')
         time.sleep(1)
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(2)
         keys('ret', 'x', 'f5')
         wait_for(lambda: read_save()[32:GRID_END] == before, 'loaded material 25 can be removed again')
@@ -173,7 +205,7 @@ def main():
         keys('e', 'q')
         wait_for(lambda: read_save()[32:GRID_END] == placed, 'reloaded garden saves on quit')
         time.sleep(1)
-        keys('d', 'a', 't', 'e', 'spc', 'shift-dot', 'spc', 'o', 'k', 'dot', 't', 'x', 't', 'ret')
+        keys('q', 'd', 'a', 't', 'e', 'spc', 'shift-dot', 'spc', 'o', 'k', 'dot', 't', 'x', 't', 'ret')
         wait_for(lambda: (disk / 'home/ok.txt').exists(), 'firmware keyboard works after quitting')
         assert (disk / 'home/ok.txt').read_text().strip(), 'date did not run after the game'
 
@@ -181,96 +213,92 @@ def main():
     blocks = bytearray(NY * NZ * NX)
     blocks[(6 * NZ + 10) * NX + 20] = 2
     blocks[(8 * NZ + 14) * NX + 20] = 2
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.401, 10.5, 0, 0, 3) + blocks)
-    original = read_save()
     generated = {}
-    for seed in (42, 314, 42, 0, 2147483647):
-        path = disk / f'home/.mine-{seed}'
-        if path.exists():
-            path.unlink()  # force generation again, not merely loading the same file
+    for seed in (42, 314, 42, 0, 2147483647):  # the first also makes the folder
+        path = folder / f'garden-{seed}'
+        for old in folder.glob('*'):
+            old.unlink()  # force generation again, not merely loading the same file
 
         def seeded(keys, qmp):
-            keys('m', 'i', 'n', 'e', 'spc', *str(seed), 'ret')
+            start(keys)
+            keys('n', *str(seed), 'ret')
             time.sleep(1)
             keys('q')
-            data = wait_for(lambda: path.exists() and path.read_bytes(), 'seeded garden save')
-            assert len(data) == SAVE_END and struct.unpack_from('<I', data, 4)[0] == 4
+            data = wait_for(lambda: read(path), 'seeded garden save')
+            assert len(data) == SAVE_END and data[:8] == b'MINE\1\0\0\0'
             assert struct.unpack_from('<I', data, GRID_END)[0] == seed, 'seed was not persisted'
-            assert read_save() == original, 'trying a seed overwrote the original garden'
+            assert path.read_bytes()[32:36] != bytes(4), 'the date played was not saved'
             for material in (31, 32, 33, 34, 39):
                 assert material in data[32:GRID_END], ('new world lacks an ore, cave plant or water', seed, material)
             if seed in generated:
                 assert data == generated[seed], 'same seed did not generate the same world'
             generated[seed] = data
-            keys('m', 'i', 'n', 'e', 'spc', *str(seed), 'ret')
+            load(keys)
             time.sleep(1)
             keys('q')
-            assert path.read_bytes() == data, 'seeded garden did not reload unchanged'
+            assert read(path) == data, 'seeded garden did not reload unchanged'
 
         boot(seeded)
     assert generated[42][32:GRID_END] != generated[314][32:GRID_END], 'different seeds made identical terrain'
 
-    def random_worlds(keys, qmp):
-        previous = set((disk / 'home').glob('.mine-*'))
+    for old in folder.glob('*'):
+        old.unlink()
+    saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3))
+    original = read_save()
+
+    def menus(keys, qmp):
+        def worlds():
+            return {path.name: read(path) for path in folder.glob('*')}
+
+        start(keys)
+        previous = worlds()
         for _ in range(2):
-            keys('m', 'i', 'n', 'e', 'spc', 'r', 'a', 'n', 'd', 'o', 'm', 'ret')
+            keys('n', 'ret')  # no seed: one is picked
             time.sleep(1)
             keys('q')
-            current = set((disk / 'home').glob('.mine-*'))
-            created = current - previous
-            assert len(created) == 1, 'random did not create a separate new garden'
-            path = created.pop()
-            data = path.read_bytes()
-            seed = struct.unpack_from('<I', data, GRID_END)[0]
-            assert path.name == f'.mine-{seed}', 'random seed cannot reopen its own save'
-            assert read_save() == original, 'random replaced the original garden'
+            current = worlds()
+            created = current.keys() - previous.keys()
+            assert len(created) == 1, 'an empty seed did not make one new world'
+            name = created.pop()
+            assert name == f"garden-{struct.unpack_from('<I', current[name], GRID_END)[0]}", 'a world is not named after its seed'
+            assert previous.items() <= current.items(), 'a new world changed another'
             previous = current
-        for invalid in ('2147483648', '-1', '12x', '1 2'):
-            codes = ['spc' if c == ' ' else 'minus' if c == '-' else c for c in invalid]
-            keys('m', 'i', 'n', 'e', 'spc', *codes, 'ret')
-            time.sleep(1)
-            keys('q', 'ret')  # quit if incorrectly accepted, otherwise clear the shell line
-            assert set((disk / 'home').glob('.mine-*')) == previous, 'invalid seed created a save'
-            assert read_save() == original, 'invalid seed overwrote the original garden'
+        # An eleventh digit and anything past 2147483647 are not taken; Backspace removes one.
+        keys('n', *'2147483648', '7', '1', 'minus', 'backspace', '6', 'ret')
+        time.sleep(1)
+        keys('q')
+        assert worlds().keys() - previous.keys() == {'garden-2147483646'}, 'seed typing took the wrong number'
+        # A seed that has a world stays on the page. The same seed in the other mode is another world.
+        previous = worlds()
+        keys('n', '1', 'ret')
+        time.sleep(1)
+        assert worlds() == previous, 'making a world twice replaced it'
+        keys('down', 'ret')
+        time.sleep(1)
+        keys('q')
+        assert worlds().keys() - previous.keys() == {'survival-1'}, 'survival did not get its own world'
+        assert read_save() == original
+        # The oldest world is last. Only Y deletes it.
+        previous = worlds()
+        keys('l', 'up', 'x', 'n', 'x', 'ret')
+        time.sleep(1)
+        assert worlds() == previous, 'a world was deleted without a Y'
+        # QEMU's host-directory disk keeps its copy of a deleted file, and soon after stops on
+        # an assertion in vvfat.c (a disk image has neither problem). So ask the OS what is
+        # left, as the last thing this machine does.
+        keys('x', 'y', 'esc', 'q')
+        keys(*'ls', 'spc', *'mine', 'spc', 'shift-dot', 'spc', *'left', 'dot', *'txt', 'ret')
+        left = disk / 'home/left.txt'
+        listed = set(wait_for(lambda: left.exists() and left.read_text(), 'listing the worlds left').split())
+        assert listed & previous.keys() == previous.keys() - {'garden-1'}, ('deleting took the wrong world', listed)
+        del previous['garden-1']
+        assert previous.items() <= worlds().items(), 'deleting a world changed another'
 
-    boot(random_worlds)
+    boot(menus)
+    for old in folder.glob('*'):
+        old.unlink()
+    saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3))
     boot(play)
-
-    # A version-one garden keeps every old cell, including air and the far corners.
-    old = bytearray(24 * 40 * 40)
-    for y in range(24):
-        for z in range(40):
-            for x in range(40):
-                if (x * 3 + y * 11 + z * 17) % 29 == 0:
-                    old[(y * 40 + z) * 40 + x] = 1 + (x + y + z) % 25
-    old[(6 * 40 + 10) * 40 + 20] = 2
-    for y in (7, 8):
-        old[(y * 40 + 10) * 40 + 20] = 0
-    legacy = struct.pack('<II5fI', 0x4e524143, 1, 20.5, 8.401, 10.5, .37, -.6, 24) + old
-    saved.write_bytes(legacy)
-
-    def migration(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
-        time.sleep(2)
-        assert read_save() == legacy, 'loading alone rewrote the original save'
-        keys('q')
-        data = wait_for(lambda: (s := read_save()) and len(s) == SAVE_END and s, 'expanded save')
-        assert struct.unpack_from('<I', data, 4)[0] == 4
-        assert struct.unpack_from('<I', data, SAVE_END - 4)[0], 'old garden gained no animals'
-        assert state(data)[0] == 0, 'old garden turned into survival'
-        assert struct.unpack_from('<I', data, GRID_END)[0] == 0xffffffff, 'old garden gained an invented seed'
-        assert data[8:32] == legacy[8:32], 'migration moved the player or changed selection'
-        for y in range(24):
-            for z in range(40):
-                assert data[32 + (y * NZ + z) * NX:32 + (y * NZ + z) * NX + 40] == old[(y * 40 + z) * 40:(y * 40 + z + 1) * 40]
-        assert data[32 + (9 * NZ + 19) * NX + 57], 'outer islands were not added'
-        assert any(26 <= b <= 29 for b in data[32:GRID_END]), 'outer islands lack shaped plants'
-        keys('m', 'i', 'n', 'e', 'ret')
-        time.sleep(2)
-        keys('q')
-        assert read_save() == data, 'expanded garden did not round-trip unchanged'
-
-    boot(migration)
 
     # The sixth material page holds cutout plants and a real half-height slab.
     # Aim through the common stem, not through a transparent corner of the plant.
@@ -281,10 +309,10 @@ def main():
     target = (8 * NZ + 14) * NX + 20
     placed_at = target - NX
     blocks[target] = 2
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.46875, 8.401, 10.5, 0, 0, 1) + blocks)
+    saved.write_bytes(world(blocks, 20.46875, 8.401, 10.5, 0, 0, 1))
 
     def shapes(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'b', 'b', 'b', 'b', 'b')
         for slot in range(1, 11):  # then the seventh page: ores, glowcap and glass
@@ -296,7 +324,7 @@ def main():
             wait_for(lambda: read_save()[32:GRID_END] == expected, f'placing shape {slot}')
             keys('p', 'q')
             assert struct.unpack_from('<I', read_save(), 28)[0] == 25 + slot, 'matching a shape failed'
-            keys('m', 'i', 'n', 'e', 'ret')
+            load(keys)
             time.sleep(1)
             keys('ret', 'x', 'f5')
             wait_for(lambda: read_save()[32:GRID_END] == blocks, f'mining reloaded shape {slot}')
@@ -309,16 +337,16 @@ def main():
     blocks[(29 * NZ + 88) * NX + 90] = 2
     target = (31 * NZ + 92) * NX + 90
     blocks[target] = 19
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 90.5, 31.401, 88.5, 0, 0, 30) + blocks)
+    saved.write_bytes(world(blocks, 90.5, 31.401, 88.5, 0, 0, 30))
 
     def far_build(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'e', 'q')
         expected = bytearray(blocks)
         expected[target - NX] = 30
         wait_for(lambda: read_save()[32:GRID_END] == expected, 'building in expanded sky')
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'x', 'q')
         assert read_save()[32:GRID_END] == blocks, 'expanded coordinates or slab did not reload'
@@ -346,7 +374,7 @@ def main():
             blocks[(11 * NZ + 70) * NX + 80] = 16
             blocks[(12 * NZ + 70) * NX + 80] = 5
             blocks[(10 * NZ + 70) * NX + 81] = 30  # only safe perch is a slab
-        saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.401, 10.5, 0, 0, 3) + blocks)
+        saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3))
 
         def lanterns(keys, qmp):
             def position():
@@ -356,7 +384,7 @@ def main():
                 assert struct.unpack_from('<I', data, 28)[0] == 3, 'travel changed the selected material'
                 return struct.unpack_from('<5f', data, 8)
 
-            keys('m', 'i', 'n', 'e', 'ret')
+            load(keys)
             time.sleep(1)
             keys('ret')
             start = position()
@@ -370,7 +398,7 @@ def main():
                 assert abs(dest[0] - 81.5) < .001 and abs(dest[1] - 11.9) < .02 and abs(dest[2] - 70.5) < .001, (
                     'did not skip unsafe links and arrive on the safe slab', dest)
                 keys('v', 'esc', 'q')
-                keys('m', 'i', 'n', 'e', 'ret')
+                load(keys)
                 time.sleep(1)
                 keys('ret', 't')
                 returned = position()
@@ -391,14 +419,14 @@ def main():
         blocks = bytearray(NY * NZ * NX)
         if side != 'floor':
             blocks[6 * NZ * NX:7 * NZ * NX] = bytes([2]) * (NZ * NX)
-        saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, x, 8.401, z, yaw, pitch, 3) + blocks)
+        saved.write_bytes(world(blocks, x, 8.401, z, yaw, pitch, 3))
 
         def bedrock(keys, qmp):
             def snapshot():
                 keys('f5')
                 return struct.unpack_from('<5f', read_save(), 8)
 
-            keys('m', 'i', 'n', 'e', 'ret')
+            load(keys)
             time.sleep(1)
             keys('ret')
             if side == 'floor':
@@ -427,7 +455,7 @@ def main():
 
         boot(bedrock)
 
-    # A low saved eye position above a two-block ledge, with a lower landing beyond it.
+    # Standing on a two-block ledge, with a lower landing beyond it.
     # Independent geometry makes the expected eye heights 8 + 1.4 and 6 + 1.4.
     blocks = bytearray(NY * NZ * NX)
     for z in range(10, 30):
@@ -436,7 +464,7 @@ def main():
             if z < 17:
                 for y in (6, 7):
                     blocks[(y * NZ + z) * NX + x] = 2
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.25, 15.5, 0, -.7, 3) + blocks)
+    saved.write_bytes(world(blocks, 20.5, 9.401, 15.5, 0, -.7, 3))
 
     def walking(keys, qmp):
         def held(code, down):
@@ -446,15 +474,15 @@ def main():
         def snapshot():
             keys('f5')
             data = read_save()
-            assert data[32:GRID_END] == blocks, 'walking or loading a legacy save changed blocks'
+            assert data[32:GRID_END] == blocks, 'walking changed blocks'
             return struct.unpack_from('<5f', data, 8)
 
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret')
         time.sleep(1)
         baseline = snapshot()
-        assert abs(baseline[1] - 9.4) < .02, ('legacy player did not stand on the ledge', baseline)
+        assert abs(baseline[1] - 9.4) < .02, ('player did not stand on the ledge', baseline)
         hold = 1.4  # a shorter one spans so few frames that a slow one upsets the comparison
         held('a', True)
         time.sleep(hold)
@@ -522,7 +550,7 @@ def main():
                         blocks[(y * NZ + z) * NX + x] = 30 if z == 12 + (y - 7) * 2 and y < 9 else 2
                 if mode == 'roof' and z == 12:
                     blocks[(9 * NZ + z) * NX + x] = 2
-        saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.401, 10.5, 0, -.2, 3) + blocks)
+        saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, -.2, 3))
 
         def stairs(keys, qmp):
             def held(code, down):
@@ -535,7 +563,7 @@ def main():
                 assert data[32:GRID_END] == blocks, 'walking stairs changed the garden'
                 return struct.unpack_from('<3f', data, 8)
 
-            keys('m', 'i', 'n', 'e', 'ret')
+            load(keys)
             time.sleep(1)
             keys('ret')
             if mode == 'sneak':
@@ -577,10 +605,10 @@ def main():
         blocks[target] = b if index % 2 else a
         blocks[partner] = a if index % 2 else b
         blocks[target + NX - 1] = blocks[partner]  # diagonal decoy, never consumed
-        saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.401, 10.5, 0, 0, 3) + blocks)
+        saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3))
 
         def crafting(keys, qmp):
-            keys('m', 'i', 'n', 'e', 'ret')
+            load(keys)
             time.sleep(1)
             keys('ret', 'c', 'w', 'x', 'e', str((index + 1) % 5 + 1), 'esc', 'f5')
             assert read_save()[32:GRID_END] == blocks, 'failed recipe or workshop controls changed blocks'
@@ -612,10 +640,10 @@ def main():
 
     # A matching ingredient touching only at a corner is not a valid pair.
     blocks[partner] = 0
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.401, 10.5, 0, 0, 3) + blocks)
+    saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3))
 
     def diagonal(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'c', 'b', 'b', '5', 'esc', 'q')
         assert read_save()[32:GRID_END] == blocks, 'diagonal ingredient was incorrectly consumed'
@@ -628,10 +656,10 @@ def main():
     near = (8 * NZ + 13) * NX + 20
     far = (8 * NZ + 20) * NX + 20
     blocks[near], blocks[far] = 16, 19
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.5, 8.401, 10.5, 0, 0, 3) + blocks)
+    saved.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3))
 
     def zoom_reach(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'z', 'x', 'x', 'e', 'f5')
         expected = bytearray(blocks)
@@ -651,7 +679,7 @@ def main():
     wall = (8 * NZ + 14) * NX + 20
     blocks[wall] = 10
     cell, above = wall - NX, wall - NX + NZ * NX
-    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.15, 8.401, 10.5, 0, 0, 1) + blocks)
+    saved.write_bytes(world(blocks, 20.15, 8.401, 10.5, 0, 0, 1))
 
     def pieces(keys, qmp):
         def becomes(changes, description):
@@ -664,7 +692,7 @@ def main():
                 return read_save()[32:GRID_END] == expected
             wait_for(saved_blocks, description)
 
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', *['b'] * 7, 'e')
         becomes({cell: 36, above: 36}, 'a door fills two cells')
@@ -700,19 +728,19 @@ def main():
     blocks[wall + NX] = 2
     carried = [0] * 64
     carried[2], carried[3], carried[28] = 5, 5, 2
-    saved_as = disk / 'home/.mine-survival'
+    saved.unlink()
+    saved_as = folder / 'survival-1'
 
     def survival_save(pitch):
-        return (struct.pack('<II5fI', 0x4e524143, 4, 20.5, 8.401, 10.5, 0, pitch, 28) + blocks +
-                struct.pack('<5I64H', 5, 1, 0, 10, 5, *carried) +
-                struct.pack('<4fI', 20.5, 7.001, 12.3, 3, 0) + bytes(15 * 20) + struct.pack('<I', 1))
+        return world(blocks, 20.5, 8.401, 10.5, 0, pitch, 28, survival=(1, 0, 10, 5), carried=carried,
+                     animals=[(20.5, 7.001, 12.3, 3, 0)])
     saved_as.write_bytes(survival_save(-.46))
 
     def brushing(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'f', 'f', 'q')
-        data = saved_as.read_bytes()
+        data = read(saved_as)
         assert bag(data, 40) == 2 and bag(data, 28) == 2, 'brushing a woolly twice did not give wool just once'
 
     boot(brushing)
@@ -721,9 +749,9 @@ def main():
     def survival(keys, qmp):
         def now():
             keys('f5')
-            return saved_as.read_bytes()
+            return read(saved_as)
 
-        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'ret')
+        load(keys)
         time.sleep(1)
         keys('ret', 'f')
         data = now()
@@ -743,53 +771,34 @@ def main():
         data = now()
         assert data[32 + wall + NX] == 0 and bag(data, 2) == 4, 'a stone pickaxe did not take three strikes'
         keys('q')
-        before = saved_as.read_bytes()
-        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'ret')
+        before = read(saved_as)
+        load(keys)
         time.sleep(1)
         keys('q')
-        assert saved_as.read_bytes() == before, 'survival did not reload unchanged'
-        # A numbered survival world is separate, and starts with an empty bag.
-        numbered = disk / 'home/.mine-survival-42'
-        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'spc', '4', '2', 'ret')
+        assert read(saved_as) == before, 'survival did not reload unchanged'
+        # A new survival world starts with an empty bag.
+        keys('n', 'down', '4', '2', 'ret')
         time.sleep(1)
         keys('q')
-        data = wait_for(lambda: numbered.exists() and numbered.read_bytes(), 'numbered survival world')
+        data = wait_for(lambda: read(folder / 'survival-42'), 'new survival world')
         assert state(data) == (1, 0, 10, 10) and not any(bag(data, i) for i in range(64)), 'survival started with something'
         assert data[32:GRID_END] == generated[42][32:GRID_END], 'survival changed the seed\'s terrain'
 
     boot(survival)
 
-    # A version-three garden keeps its seed and every block, and gains animals.
-    path = disk / 'home/.mine-42'
-    data = generated[42]
-    path.write_bytes(data[:4] + struct.pack('<I', 3) + data[8:GRID_END + 4])
-
-    def version_three(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'spc', '4', '2', 'ret')
-        time.sleep(1)
-        keys('q')
-        # The upgrade grows the file without needing another cluster, and QEMU's host-directory
-        # disk leaves the host's copy at its old length then. A new file made inside the OS
-        # shows what was really saved.
-        upgraded = disk / 'home/upgraded'
-        keys('c', 'p', 'spc', 'dot', *'mine', 'minus', '4', '2', 'spc', *'upgraded', 'ret')
-        data3 = wait_for(lambda: upgraded.exists() and len(upgraded.read_bytes()) == SAVE_END and upgraded.read_bytes(),
-                         'version-three garden')
-        assert data3[8:GRID_END + 4] == data[8:GRID_END + 4] and state(data3)[0] == 0, 'version-three garden changed'
-        assert struct.unpack_from('<I', data3, SAVE_END - 4)[0] == 16, 'version-three garden has no animals'
-
-    boot(version_three)
+    for old in folder.glob('*'):
+        old.unlink()
     saved.write_bytes(b'not a valid garden')
 
     def corrupt(keys, qmp):
-        keys('m', 'i', 'n', 'e', 'ret')
+        load(keys)
         time.sleep(1)
-        keys('d', 'a', 't', 'e', 'spc', 'shift-dot', 'spc', 's', 'a', 'f', 'e', 'dot', 't', 'x', 't', 'ret')
-        wait_for(lambda: (disk / 'home/safe.txt').exists(), 'unreadable save returns to shell')
-        assert read_save() == b'not a valid garden', 'unreadable garden was overwritten'
+        keys('esc', 'q', 'd', 'a', 't', 'e', 'spc', 'shift-dot', 'spc', 's', 'a', 'f', 'e', 'dot', 't', 'x', 't', 'ret')
+        wait_for(lambda: (disk / 'home/safe.txt').exists(), 'unreadable save returns to the title')
+        assert saved.read_bytes() == b'not a valid garden', 'unreadable garden was overwritten'
 
     boot(corrupt)
-    print('mine: reproducible/separate/random seeded worlds, invalid seeds, all 40 materials, cutout/slab edits, expanded coordinates, lantern links/safe landings, bedrock floor/four walls, picker/cancel, matching, map, zoom/reach, time of day, caves and ores in new worlds, recipes on every garden page, doors, ladders, fences, flowing water, survival mining/food/crafting/animals, save/load, lossless migration, automatic half steps/headroom/full-height jumps, sprint/sneak, jump/land, ledge drop, keyboard handoff and bad-save protection passed')
+    print('mine: title, new/load/delete menus, seed typing, reproducible/separate/random seeded worlds, all 40 materials, cutout/slab edits, expanded coordinates, lantern links/safe landings, bedrock floor/four walls, picker/cancel, matching, map, zoom/reach, time of day, caves and ores in new worlds, recipes on every garden page, doors, ladders, fences, flowing water, survival mining/food/crafting/animals, save/load, automatic half steps/headroom/full-height jumps, sprint/sneak, jump/land, ledge drop, keyboard handoff and bad-save protection passed')
     print('Disposable disk and firmware log:', work)
 
 

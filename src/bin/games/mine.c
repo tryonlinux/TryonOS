@@ -2,9 +2,9 @@
 // Explore, combine materials, and build something of your own. No borrowed assets.
 #include "game.h"
 
-ABOUT("[survival] [seed | random]", "a first-person sky garden: walk, jump and build (F1 controls, saves on quit)")
+ABOUT("", "a first-person sky garden: walk, jump, build or survive (F1 controls, saves on quit)")
 
-enum { NX = 96, NY = 40, NZ = 96, SAVE_VERSION = 4, ANIMALS = 16, MOST = 10, BAG_MOST = 999 };
+enum { NX = 96, NY = 40, NZ = 96, MAGIC = 0x454e494d /* "MINE" */, SAVE_VERSION = 1, ANIMALS = 16, MOST = 10, BAG_MOST = 999 };
 // Existing material numbers stay fixed: saved worlds store these byte values directly.
 enum { AIR, MOSS, STONE, TIMBER, CLAY, LAMP, EARTH, LEAVES, SAND, SNOW, BRICK,
        SLATE, MARBLE, COBBLE, BASALT, SANDSTONE, COPPER, IRON, BRASS, CRYSTAL,
@@ -17,28 +17,26 @@ enum { AIR, MOSS, STONE, TIMBER, CLAY, LAMP, EARTH, LEAVES, SAND, SNOW, BRICK,
        // on the block at low z, high z, low x or high x. Water runs 4 cells out, then falls.
        DOOR_SIDE, LADDER_S, LADDER_W, LADDER_E, FLOW1, FLOW2, FLOW3, FLOW4, FALL, STATES };
 #define PI 3.14159265f
-#define SAVE_PATH "/home/.cairn"
 #define REACH 7.0f
 #define RADIUS 0.22f
 #define EYE_HEIGHT 1.4f
+#define MOST_SEED 2147483647u
 
-// Keep the original header and material numbers; version 1 grids migrate row by row.
-// Coordinates are the eyes. Falling velocity is deliberately not persisted.
+// Exactly what a save holds. Coordinates are the eyes. Falling velocity is deliberately
+// not persisted.
 static struct {
     u32 magic, version;
     float x, y, z, yaw, pitch;
     u32 selected;
+    u32 saved;                                  // when, as packed by clock_now
     u8 block[NY][NZ][NX];
     u32 seed;
-    // Version 4 adds the rest. A garden ignores the bag, pickaxe, health and food.
-    u32 survival, tier, health, food;
+    u32 survival, tier, health, food;           // a garden ignores all of these, and the bag
     u16 bag[64];
     struct { float x, y, z, yaw; u32 kind; } animal[ANIMALS];   // y is at the feet
     u32 animals;
 } g;
-enum { GRID_END = 32 + NX * NY * NZ };
-static char save_path[48] = SAVE_PATH;
-static u32 new_seed, new_survival;
+static char save_path[48];
 typedef struct { int x, y, z, nx, ny, nz, type; float t; } Hit;
 static int W, H, ui, help = 1, changed, redraw = 1;
 static u32 *pic;
@@ -309,14 +307,14 @@ static int ground_at(int x, int z) {
     int y = top_at(x, z);
     return y >= 0 && plant(block_at(x, y, z)) ? y : y + 1;
 }
-// Deep islands taper to a point far below, with room inside for caves.
-static void island(int cx, int cz, int radius, int level, int deep) {
+// Islands taper to a point far below, with room inside for caves.
+static void island(int cx, int cz, int radius, int level) {
     for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) {
         int dx = x - cx, dz = z - cz, d = dx * dx + dz * dz;
         if (d >= radius * radius) continue;
         int rim = radius * radius - d;
         int top = level + (rim > radius * radius / 2) + (rim > radius * radius * 4 / 5);
-        int bottom = top - 2 - rim / (deep ? radius : radius * 2);
+        int bottom = top - 2 - rim / radius;
         if (bottom < 1) bottom = 1;
         for (int y = bottom; y <= top; y++)
             set_block(x, y, z, y == top ? MOSS : y >= top - 2 ? EARTH : STONE);
@@ -328,21 +326,6 @@ static void tree(int x, int z) {
         for (int dy = 2; dy <= 4; dy++)
             if (dx * dx + dz * dz + (dy - 3) * (dy - 3) < 7) set_block(x + dx, y + dy, z + dz, LEAVES);
     for (int dy = 0; dy < 4; dy++) set_block(x, y + dy, z, TIMBER);
-}
-// These islands never touch the old 40 x 40 footprint, including its empty sky.
-static void outer_islands(void) {
-    island(57, 19, 17, 8, 0); island(73, 63, 19, 10, 0); island(29, 72, 18, 7, 0);
-    island(58, 44, 12, 9, 0); island(14, 54, 11, 8, 0); island(53, 79, 11, 12, 0);
-    island(87, 27, 7, 14, 0); island(84, 87, 8, 8, 0);
-    tree(52, 17); tree(63, 21); tree(67, 61); tree(79, 69);
-    tree(25, 68); tree(35, 77); tree(59, 43); tree(13, 55);
-    for (int z = 1; z < NZ - 1; z++) for (int x = 1; x < NX - 1; x++) {
-        if (x < 40 && z < 40) continue;
-        int y = top_at(x, z);
-        unsigned seed = (unsigned)(x * 137 + z * 199);
-        if (y >= 0 && block_at(x, y, z) == MOSS && seed % 7 == 0)
-            set_block(x, y + 1, z, BLOOM + seed / 7 % 4);
-    }
 }
 static int natural(int type) { return type == MOSS || type == EARTH || type == STONE || (type >= COPPER_ORE && type <= CRYSTAL_ORE); }
 static void carve(float cx, float cy, float cz, float r, float ry) {
@@ -416,8 +399,7 @@ static int pond(float cx, float cz, float r, float out, int stream) {
     }
     return 1;
 }
-// Animals start on open moss, a few near you and the rest anywhere. This has its own
-// random numbers, so that a garden from before animals gets the same ones each time.
+// Animals start on open moss, a few near you and the rest anywhere.
 static void add_animals(void) {
     u32 n = g.seed * 2654435761u + 77;
     for (int i = 0; i < 4000 && g.animals < ANIMALS; i++) {
@@ -432,10 +414,10 @@ static void add_animals(void) {
         g.animal[a].yaw = (float)(a % 6) - 3; g.animal[a].kind = a % 3;
     }
 }
-static void make_world(u32 seed) {
+static void make_world(u32 survival, u32 seed) {
     memset(&g, 0, sizeof g);
-    g.magic = 0x4e524143; g.version = SAVE_VERSION;
-    g.survival = new_survival; g.health = g.food = MOST;
+    g.magic = MAGIC; g.version = SAVE_VERSION;
+    g.survival = survival; g.health = g.food = MOST;
     g.seed = seed; seed_ = (u64)seed + 1;
     struct { int x, z, radius, level; } land[11];
     land[0].x = 20; land[0].z = 17; land[0].radius = 11 + rnd(4); land[0].level = 13 + rnd(4);
@@ -450,7 +432,7 @@ static void make_world(u32 seed) {
         land[3 + i].x = centers[i][0] + rnd(7) - 3; land[3 + i].z = centers[i][1] + rnd(7) - 3;
         land[3 + i].radius = (i < 3 ? 12 : 6) + rnd(5); land[3 + i].level = 12 + rnd(10);
     }
-    for (int i = 0; i < 11; i++) island(land[i].x, land[i].z, land[i].radius, land[i].level, 1);
+    for (int i = 0; i < 11; i++) island(land[i].x, land[i].z, land[i].radius, land[i].level);
     ores();
     // The first island's cave opens in view of the spawn; the others have to be found.
     for (int i = 0; i < 11; i++) if (land[i].radius >= 9)
@@ -488,7 +470,7 @@ static void make_world(u32 seed) {
         if (i < 4) y = ground_at(x, z);
         set_block(x, y, z, COPPER); set_block(x, y + 1, z, LAMP);
     }
-    // A few lantern-topped cairns, and stepping stones leading towards the small island.
+    // A few lantern-topped pillars, and stepping stones leading towards the small island.
     for (int i = 0; i < 3; i++) {
         int x = 19 + i * 3, z = 21 - i * 2, y = ground_at(x, z);
         for (int j = 0; j <= i; j++) set_block(x, y + j, z, CLAY);
@@ -512,49 +494,40 @@ static void make_world(u32 seed) {
     g.x = 20.5f; g.y = top_at(20, 10) + 1 + EYE_HEIGHT + 0.001f;
     g.z = 10.5f; g.pitch = -0.42f; g.selected = TIMBER;
     add_animals();
+    seed_ = 0;                      // what happens from here on is chance again, not the seed
     changed = 1;
 }
 // Refuse unreadable or incompatible saves instead of silently replacing someone's garden.
 static int load_world(void) {
-    if (!kind(save_path)) { make_world(new_seed); return 1; }
     UINTN len = 0;
     char *data = read_file(save_path, &len);
-    if (!data || len < 32) { if (data) free(data); return 0; }
-    memset(&g, 0, sizeof g); memcpy(&g, data, 32);
-    int legacy = g.version == 1, old = g.version < SAVE_VERSION;
-    static const u32 sizes[] = { 0, 32 + 24 * 40 * 40, GRID_END, GRID_END + 4, sizeof g };
-    if (g.magic != 0x4e524143 || g.version < 1 || g.version > SAVE_VERSION || len != sizes[g.version]) { free(data); return 0; }
-    g.seed = 0xffffffffu; // The oldest hand-built gardens have no generation seed.
-    g.health = g.food = MOST;
-    if (legacy) {
-        for (int y = 0; y < 24; y++) for (int z = 0; z < 40; z++)
-            memcpy(g.block[y][z], data + 32 + (y * 40 + z) * 40, 40);
-    } else memcpy(g.block, data + 32, len - 32);
-    free(data);
-    if (g.selected < MOSS || g.selected >= (legacy ? BLOOM : MATERIALS) ||
-        !(g.x >= RADIUS && g.x <= (legacy ? 40 : NX) - RADIUS && g.y >= RADIUS && g.y <= (legacy ? 24 : NY) - RADIUS &&
-          g.z >= RADIUS && g.z <= (legacy ? 40 : NZ) - RADIUS && g.yaw >= -PI && g.yaw <= PI && g.pitch >= -1.2f && g.pitch <= 1.2f)) return 0;
+    if (data && len == sizeof g) memcpy(&g, data, sizeof g);
+    if (data) free(data);
+    if (!data || len != sizeof g || g.magic != MAGIC || g.version != SAVE_VERSION) return 0;
+    if (g.selected < MOSS || g.selected >= MATERIALS ||
+        !(g.x >= RADIUS && g.x <= NX - RADIUS && g.y >= RADIUS && g.y <= NY - RADIUS &&
+          g.z >= RADIUS && g.z <= NZ - RADIUS && g.yaw >= -PI && g.yaw <= PI && g.pitch >= -1.2f && g.pitch <= 1.2f)) return 0;
     for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++)
-        if (g.block[y][z][x] >= (legacy ? BLOOM : STATES) || g.block[y][z][x] == BEDROCK) return 0;
-    if (g.seed > 2147483647u && g.seed != 0xffffffffu) return 0;
-    if (g.survival > 1 || g.tier > 4 || g.health < 1 || g.health > MOST || g.food > MOST || g.animals > ANIMALS) return 0;
+        if (g.block[y][z][x] >= STATES || g.block[y][z][x] == BEDROCK) return 0;
+    if (g.seed > MOST_SEED || g.survival > 1 || g.tier > 4 || g.health < 1 || g.health > MOST || g.food > MOST || g.animals > ANIMALS) return 0;
     for (int i = 0; i < MATERIALS; i++) if (g.bag[i] > BAG_MOST) return 0;
     for (u32 i = 0; i < g.animals; i++)
         if (g.animal[i].kind > 2 || !(g.animal[i].x >= 0 && g.animal[i].x <= NX && g.animal[i].y >= 0 && g.animal[i].y <= NY &&
             g.animal[i].z >= 0 && g.animal[i].z <= NZ && g.animal[i].yaw >= -4 && g.animal[i].yaw <= 4)) return 0;
-    if (legacy) outer_islands();
-    if (old) { g.version = SAVE_VERSION; changed = 1; add_animals(); }
-    water_stale = 1;
-    // The first version let the player fly as a small cube. Lift a loaded eye position
-    // just enough to fit the walking body, without changing any blocks in that garden.
-    float y = g.y;
-    for (int i = 0; i <= 14; i++) {
-        g.y = y + i * 0.1f;
-        if (clear_at(g.x, g.y, g.z)) return 1;
-    }
-    return 0;
+    changed = 0;
+    return 1;
+}
+// The date and time to the minute, in a number that sorts; 0 if the clock can't be read.
+static u32 clock_now(void) {
+    EFI_TIME t;
+    return get_time(&t) ? (((t.Year * 16u + t.Month) * 32 + t.Day) * 32 + t.Hour) * 64 + t.Minute : 0;
 }
 static int save_world(void) {
+    g.saved = clock_now();
+    if (!kind("/home/mine")) {
+        FILE *folder = fopen_("/home/mine", MODE_READ | MODE_WRITE | MODE_CREATE, ATTR_DIR);
+        if (folder) folder->Close(folder);
+    }
     if (!write_file(save_path, &g, sizeof g)) { message("SAVE FAILED - CHECK FREE SPACE OR WRITE PROTECTION"); return 0; }
     changed = 0; message(g.survival ? "WORLD SAVED" : "GARDEN SAVED"); return 1;
 }
@@ -1486,8 +1459,7 @@ static void draw_map(void) {
     scat(position, "   Z "); scat(position, num(n, (int)g.z));
     scat(position, "   HEIGHT "); scat(position, num(n, floori(g.y - EYE_HEIGHT)));
     gfx_text_center(cx, y + 315 * ui, ui, 0xb5d9c9, position);
-    scpy(position, "SEED ");
-    scat(position, g.seed == 0xffffffffu ? "ORIGINAL GARDEN" : num(n, (int)g.seed));
+    scpy(position, "SEED "); scat(position, num(n, (int)g.seed));
     gfx_text_center(cx, y + 328 * ui, ui, 0xb5d9c9, position);
     gfx_text_center(cx, y + 341 * ui, ui, 0xffdf9e, "V OR ESC CLOSES - YOUR GARDEN IS PAUSED");
 }
@@ -1584,7 +1556,7 @@ static void draw(void) {
             "N           skip to night, or to morning",
             "Z           toggle a closer 2x view",
             "M           sound off / on", "F5          save your garden",
-            "Q / ESC     save and return to the shell"
+            "Q / ESC     save and return to the title"
         };
         for (int i = 0; i < 19; i++) gfx_text(x + 14 * ui, y + (75 + i * 11) * ui, ui, i < 2 ? 0xadd0c3 : 0xf2e9d5, lines[i]);
         gfx_text_center(cx, y + 295 * ui, ui, 0xffdf9e, "ENTER TO PLAY    F1 SHOWS THESE CONTROLS");
@@ -1669,37 +1641,209 @@ static void move_player(float dt, int jump) {
     if (oldx != g.x || oldy != g.y || oldz != g.z || oldyaw != g.yaw || oldpitch != g.pitch) changed = redraw = 1;
 }
 
-EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
-    if (!prog_init(image, st)) return 1;
-    new_seed = (u32)rnd(2147483647);
-    const char *which = args, *word = "survival";
-    while (*word && *which == *word) { which++; word++; }
-    if (!*word && (!*which || *which == ' ')) {
-        new_survival = 1; scpy(save_path, "/home/.mine-survival");
-        while (*which == ' ') which++;
-    } else which = args;
-    if (*which) {
-        int random = seq(which, "random");
-        if (!random) {
-            new_seed = 0;
-            for (const char *p = which; *p; p++) {
-                if (*p < '0' || *p > '9' || new_seed > (2147483647u - (*p - '0')) / 10) {
-                    print("usage: mine [survival] [seed 0..2147483647 | random]\n"); return 1;
+// --------------------------------------------------------------- title screen
+// Every world is a file named after its mode and seed, so those need no opening to list.
+enum { WORLDS = 1000, LISTED = 6, SEED_DIGITS = 10 };
+static struct { u32 seed, survival, saved; } worlds[WORLDS];
+static int world_count;
+static void world_path(u32 survival, u32 seed) {
+    char n[12];
+    scpy(save_path, survival ? "/home/mine/survival-" : "/home/mine/garden-"); scat(save_path, num(n, (int)seed));
+}
+// Past the word if s starts with it, or 0.
+static const char *after(const char *s, const char *word) {
+    while (*word) if (*s++ != *word++) return 0;
+    return s;
+}
+static int read_seed(const char *s, u32 *seed) {
+    if (!*s) return 0;
+    for (*seed = 0; *s; s++) {
+        if (*s < '0' || *s > '9' || *seed > (MOST_SEED - (u32)(*s - '0')) / 10) return 0;
+        *seed = *seed * 10 + (u32)(*s - '0');
+    }
+    return 1;
+}
+// Fills worlds, the last played first.
+static void find_worlds(void) {
+    static char found[WORLDS][64];
+    world_count = 0;
+    for (int i = list_dir_abs("/home/mine", found, WORLDS); i--;) {
+        const char *number = after(found[i], "survival-");
+        u32 seed, survival = number != 0, head[9] = {0};    // as far as g.saved
+        if (!number) number = after(found[i], "garden-");
+        if (!number || !read_seed(number, &seed)) continue;
+        world_path(survival, seed);
+        FILE *f = fopen_(save_path, MODE_READ, 0);
+        if (!f) continue;
+        UINTN n = sizeof head;
+        u32 saved = !ERR(f->Read(f, &n, head)) && n == sizeof head && head[0] == MAGIC ? head[8] : 0;
+        f->Close(f);
+        int at = world_count++;
+        for (; at && worlds[at - 1].saved < saved; at--) worlds[at] = worlds[at - 1];
+        worlds[at].seed = seed; worlds[at].survival = survival; worlds[at].saved = saved;
+    }
+}
+static void delete_world(void) {
+    FILE *f = fopen_(save_path, MODE_READ | MODE_WRITE, 0);
+    message(f && !f->Delete(f) ? "WORLD DELETED" : "COULD NOT DELETE THAT WORLD");
+}
+static char *date_text(char *out, u32 t) {
+    static const char *months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+    char n[12];
+    int hour = t >> 6 & 31, minute = t & 63;
+    if (!t) return scpy(out, "NO DATE"), out;
+    scpy(out, num(n, t >> 11 & 31)); scat(out, " "); scat(out, months[((t >> 16 & 15) + 11) % 12]);
+    scat(out, " "); scat(out, num(n, t >> 20));
+    scat(out, hour < 10 ? " 0" : " "); scat(out, num(n, hour)); scat(out, minute < 10 ? ":0" : ":"); scat(out, num(n, minute));
+    return out;
+}
+enum { TITLE, NEW_WORLD, LOAD_WORLD };
+static int screen, pick, confirm;               // the title's page, the row chosen on it, a delete to confirm
+static char typed[SEED_DIGITS + 1];
+static void title_row(int y, int h, int on) {
+    gfx_rect(W / 2 - 153 * ui, y, 306 * ui, h, on ? 0x425b59 : 0x30494f);
+    frame(W / 2 - 153 * ui, y, 306 * ui, h, on ? 0xffdb92 : 0x617a7b);
+}
+static void draw_title(void) {
+    int cx = W / 2, bw = 330 * ui, bh = 296 * ui, x = cx - bw / 2, y = H / 2 - bh / 2, left = cx - 143 * ui;
+    draw_view((Hit){0});
+    gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
+    gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
+    gfx_text_center(cx, y + 13 * ui, 5 * ui, 0xffdfa1, "MINE");
+    static const char *under[] = { "YOUR OWN LITTLE SKY", "NEW WORLD", "LOAD WORLD" };
+    gfx_text_center(cx, y + 56 * ui, ui, 0xb5d9c9, under[screen]);
+    const char *hint;
+    if (screen == TITLE) {
+        static const char *rows[] = { "NEW WORLD", "LOAD WORLD", "QUIT TO THE SHELL" };
+        for (int i = 0; i < 3; i++) {
+            title_row(y + (86 + i * 50) * ui, 40 * ui, i == pick);
+            gfx_text_center(cx, y + (99 + i * 50) * ui, 2 * ui, i == 1 && !world_count ? 0x90aaa8 : 0xfff1d6, rows[i]);
+        }
+        hint = "UP/DOWN CHOOSE    ENTER OPENS    M SOUND";
+    } else if (screen == NEW_WORLD) {
+        static const char *modes[][3] = {
+            { "GARDEN", "EVERY BLOCK, AS MANY AS YOU LIKE.", "BUILD WHATEVER YOU WANT. NOTHING CAN HURT YOU." },
+            { "SURVIVAL", "START WITH NOTHING. MINE, CRAFT AND EAT.", "HEARTS, FOOD AND BETTER PICKAXES. NO MONSTERS." } };
+        for (int i = 0; i < 2; i++) {
+            int top = y + (76 + i * 62) * ui;
+            title_row(top, 54 * ui, i == pick);
+            gfx_text(left, top + 8 * ui, 2 * ui, 0xfff1d6, modes[i][0]);
+            gfx_text(left, top + 28 * ui, ui, 0xb5d9c9, modes[i][1]);
+            gfx_text(left, top + 40 * ui, ui, 0xb5d9c9, modes[i][2]);
+        }
+        int top = y + 204 * ui, at = left + 40 * ui;
+        title_row(top, 38 * ui, 0);
+        gfx_text(left, top + 9 * ui, ui, 0xffdf9e, "SEED");
+        if (typed[0]) { gfx_text(at, top + 9 * ui, ui, 0xfff1d6, typed); at += gfx_text_width(typed, ui); }
+        else gfx_text(at + 8 * ui, top + 9 * ui, ui, 0x90aaa8, "RANDOM");
+        gfx_rect(at + 2 * ui, top + 7 * ui, ui, 11 * ui, 0xffdf9e);
+        gfx_text(left, top + 23 * ui, ui, 0xb5d9c9, "TYPE A NUMBER. THE SAME SEED IS THE SAME WORLD.");
+        gfx_text_center(cx, y + 256 * ui, ui, 0xffdf9e, "ENTER MAKES THIS WORLD");
+        hint = "UP/DOWN MODE    0-9 SEED    ESC BACK";
+    } else {
+        int first = pick / LISTED * LISTED;
+        for (int i = first; i < first + LISTED && i < world_count; i++) {
+            int top = y + (76 + (i - first) * 28) * ui;
+            char line[24], n[12];
+            title_row(top, 24 * ui, i == pick);
+            gfx_text(left, top + 9 * ui, ui, 0xffdf9e, worlds[i].survival ? "SURVIVAL" : "GARDEN");
+            scpy(line, "SEED "); scat(line, num(n, (int)worlds[i].seed));
+            gfx_text(left + 62 * ui, top + 9 * ui, ui, 0xfff1d6, line);
+            date_text(line, worlds[i].saved);
+            gfx_text(cx + 143 * ui - gfx_text_width(line, ui), top + 9 * ui, ui, 0xb5d9c9, line);
+        }
+        if (!world_count) gfx_text_center(cx, y + 140 * ui, ui, 0xfff1d6, "NO WORLDS YET. ESC, THEN NEW WORLD, MAKES ONE.");
+        else {
+            char line[32] = "WORLD ", n[12];
+            scat(line, num(n, pick + 1)); scat(line, " OF "); scat(line, num(n, world_count));
+            gfx_text_center(cx, y + 256 * ui, ui, confirm ? 0xffb080 : 0xffdf9e, confirm ? "DELETE THIS WORLD FOR GOOD? Y DELETES, N KEEPS IT" : line);
+        }
+        hint = "UP/DOWN CHOOSE   ENTER PLAYS   X DELETES   ESC BACK";
+    }
+    gfx_text_center(cx, y + 275 * ui, ui, 0xffdf9e, hint);
+    if (notice[0]) {
+        int w = gfx_text_width(notice, ui) + 16 * ui;
+        gfx_rect(cx - w / 2, 16 * ui, w, 17 * ui, 0x243c43);
+        gfx_text_center(cx, 21 * ui, ui, 0xffdf9e, notice);
+    }
+    gfx_show();
+}
+static void open_screen(int to) {
+    screen = to; confirm = 0; typed[0] = 0;
+    find_worlds();
+    pick = to == TITLE && world_count ? 1 : 0;  // with worlds to go back to, Enter leads there
+}
+// A world nobody is in, seen from above, for the title to turn over.
+static void backdrop(void) {
+    make_world(0, (u32)rnd(MOST_SEED));
+    g.y += 6; g.pitch = -0.3f; day = 0.15f; light_stale = 1;
+}
+// 1 once there is a world to play in g, 0 to leave.
+static int title(void) {
+    open_screen(TITLE);
+    u64 last = time_us();
+    for (;;) {
+        u64 now = time_us();
+        float dt = (now - last) / 1000000.0f;
+        last = now;
+        g.yaw += (dt > 0.15f ? 0.15f : dt) * 0.06f;
+        if (g.yaw > PI) g.yaw -= 2 * PI;
+        int k;
+        while ((k = pollkey()) >= 0) {
+            if (k >= 'A' && k <= 'Z') k += 'a' - 'A';
+            int enter = k == '\r' || k == '\n' || k == ' ', rows = screen == TITLE ? 3 : screen == NEW_WORLD ? 2 : world_count;
+            if (confirm) {
+                confirm = 0;
+                if (k == 'y') { delete_world(); open_screen(world_count > 1 ? LOAD_WORLD : TITLE); }
+            }
+            else if (is_mute(k)) message(sound_muted ? "SOUND OFF" : "SOUND ON");
+            else if (k == K_UP && rows) pick = (pick + rows - 1) % rows;
+            else if (k == K_DOWN && rows) pick = (pick + 1) % rows;
+            else if (is_quit(k)) { if (screen == TITLE) return 0; open_screen(TITLE); }
+            else if (screen == TITLE) {
+                if (k == 'n' || (enter && pick == 0)) open_screen(NEW_WORLD);
+                else if (k == 'l' || (enter && pick == 1)) open_screen(LOAD_WORLD);
+                else if (enter) return 0;
+            } else if (screen == NEW_WORLD) {
+                int n = slen(typed);
+                u32 seed;
+                if (k >= '0' && k <= '9' && n < SEED_DIGITS) {
+                    typed[n] = (char)k; typed[n + 1] = 0;
+                    if (!read_seed(typed, &seed)) { typed[n] = 0; message("SEEDS GO UP TO 2147483647"); }
+                } else if (k == '\b' && n) typed[n - 1] = 0;
+                else if (enter) {
+                    int chosen = read_seed(typed, &seed);
+                    do {
+                        if (!chosen) seed = (u32)rnd(MOST_SEED);
+                        world_path((u32)pick, seed);
+                    } while (!chosen && kind(save_path));
+                    if (!kind(save_path)) { make_world((u32)pick, seed); return 1; }
+                    message("YOU HAVE THAT WORLD ALREADY - LOAD WORLD OPENS IT");
                 }
-                new_seed = new_seed * 10 + *p - '0';
+            } else if (world_count) {
+                world_path(worlds[pick].survival, worlds[pick].seed);
+                if (k == 'x' || k == K_DEL) confirm = 1;
+                else if (enter) {
+                    if (load_world()) return 1;
+                    message("CANNOT READ THAT WORLD - IT WAS LEFT UNTOUCHED");
+                    backdrop();
+                }
             }
         }
-        do {
-            char n[12]; scpy(save_path, new_survival ? "/home/.mine-survival-" : "/home/.mine-"); scat(save_path, num(n, (int)new_seed));
-            if (!random || !kind(save_path)) break;
-            new_seed = (u32)rnd(2147483647);
-        } while (1);
+        if (notice[0] && now >= notice_until) notice[0] = 0;
+        draw_title();
+        wait_frame(30);
     }
-    if (!load_world()) { print("mine: cannot read this garden; %s was left untouched\n", save_path); return 1; }
-    if (!(pic = gfx_start(&W, &H))) { print("mine: this screen has no pixel graphics\n"); return 1; }
-    ui = H >= 700 && W >= 1100 ? 2 : 1;
+}
+
+// Plays the world in g until it is left.
+static void play(void) {
+    help = 1; menu = zoom = 0; day = 0.15f; velocity_y = walk_phase = 0; swing_time = -1; notice[0] = 0;
+    strikes = struck.type = 0; hunger = healing = hurt_time = sprouting = 0;
+    memset(mood, 0, sizeof mood);
+    light_stale = water_stale = redraw = 1;
     u64 last = time_us();
-    int saved = 0, done = 0;
+    int done = 0;
     while (!done) {
         u64 now = time_us();
         float dt = (now - last) / 1000000.0f;
@@ -1733,8 +1877,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
                 continue;
             }
             if (is_quit(k)) {
-                saved = save_world();
-                if (saved || !ask("SAVE FAILED", 0xffb080, "SPACE: KEEP BUILDING    Q: LEAVE WITHOUT SAVING")) done = 1;
+                if (save_world() || !ask("SAVE FAILED", 0xffb080, "SPACE: KEEP PLAYING    Q: LEAVE WITHOUT SAVING")) done = 1;
                 redraw = 1; break;
             }
             if (k == K_F1) { help = !help; redraw = 1; }
@@ -1788,7 +1931,14 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         if (redraw) { draw(); redraw = 0; }
         wait_frame(30);
     }
+}
+
+EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
+    if (!prog_init(image, st)) return 1;
+    if (!(pic = gfx_start(&W, &H))) { print("mine: this screen has no pixel graphics\n"); return 1; }
+    ui = H >= 700 && W >= 1100 ? 2 : 1;
+    backdrop();
+    while (title()) play();
     sound_stop(); gfx_end();
-    print(saved ? "mine: garden saved to %s\n" : "mine: left without saving\n", save_path);
     return 0;
 }

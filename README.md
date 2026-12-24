@@ -105,7 +105,7 @@ booting and the low-level pieces.
 | [`gems`](man/gems.txt) | Swap neighbouring gems to line up three of a kind; cascades, bomb and rainbow gems, relax or timed. |
 | [`lander`](man/lander.txt) | Manage throttle, angle, and fuel for a gentle landing. |
 | [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
-| [`mine`](man/mine.txt) | Explore seeded sky islands, caves and ore veins in a 96×40×96 world with waterfalls, friendly animals, day and night, lantern light, a map and 2x zoom. Build freely with 40 materials, including doors, ladders, fences and running water, or play `mine survival`: mine and craft everything yourself, with better pickaxes, hearts and food, and no monsters. Lantern links travel between outposts. Saves each world separately. |
+| [`mine`](man/mine.txt) | Explore seeded sky islands, caves and ore veins in a 96×40×96 world with waterfalls, friendly animals, day and night, lantern light, a map and 2x zoom. Build freely with 40 materials, including doors, ladders, fences and running water, or choose survival: mine and craft everything yourself, with better pickaxes, hearts and food, and no monsters. Lantern links travel between outposts. New and Load menus keep as many worlds as you like. |
 | [`marbles`](man/marbles.txt) | Shoot marbles into a chain rolling down a spiral; three of a colour vanish, and gaps close into chain reactions. |
 | [`pinball`](man/pinball.txt) | Flippers, bumpers, drop targets, a saucer, and multiball. |
 | [`gbc`](man/gbc.txt) | A Game Boy and Game Boy Color for the games you own: put `.gb`/`.gbc` files in `/home/roms`. Battery saves, save states, speed from 0.5x to MAX. |

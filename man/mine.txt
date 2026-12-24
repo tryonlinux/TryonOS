@@ -1,47 +1,43 @@
 MINE - your own little sky
 
   mine
-  mine random
-  mine 12345
-  mine survival
-  mine survival random
-  mine survival 12345
 
 A small original first-person block-building sandbox. Explore eleven
 floating garden islands, carve away their stone, plant flowers and build
-bridges, towers or a home among the trees. The lantern-topped cairns are
+bridges, towers or a home among the trees. The lantern-topped pillars are
 just a starting point: everything can be reshaped.
 
-New gardens use random seeds for island positions, sizes and heights,
-trees and plants. The same seed recreates the same starting garden.
-Run "mine random" for a separate new random world, or "mine 12345" to
-create or reopen that numbered world's own save. Seeds are whole numbers
-from 0 to 2147483647. Press V to see the seed on the map; write it down to
-return with "mine NUMBER". Each numbered world saves in /home/.mine-NUMBER.
-These commands never replace your original garden. Plain "mine" still
-opens /home/.cairn, making a random garden there only if it does not exist.
-Reopening a seed loads your edits rather than generating over them.
-Gardens made before seeds show "SEED ORIGINAL GARDEN" on the map and keep
-their existing terrain. Seeds reproduce terrain in this generator version;
-your saved blocks remain authoritative if the generator changes later.
+THE TITLE SCREEN
+Up/Down choose and Enter opens; Esc goes back. N and L are shortcuts.
+  New World    Up/Down pick the mode: a garden, where every block is
+               unlimited, or survival, where you start with nothing. Type a
+               number for the seed, or leave it empty for a random one.
+               Enter makes the world.
+  Load World   Your worlds, the last played first, each with its mode, seed
+               and when it was saved. Enter plays one. X or Del deletes one,
+               after asking.
+  Quit         Back to the shell. Q does the same.
+Leaving a world saves it and brings you back here.
 
-New worlds have caves inside every island big enough to hold one. Look for
+A seed decides island positions, sizes and heights, trees and plants, so the
+same seed makes the same starting world. Seeds are whole numbers from 0 to
+2147483647. The map (V) shows the seed of the world you are in. You can have
+one garden and one survival world for each seed; making it again never
+replaces the one you have.
+
+Worlds have caves inside every island big enough to hold one. Look for
 an opening in the grass: a passage winds down to a chamber lined with
 crystal. Copper, iron and crystal ore run through the stone, and glowcap
 mushrooms light the dark. The first island's opening is close to where you
-start. Dropping in never hurts, but bring blocks to climb out. Gardens made
-before caves keep their terrain; run "mine random" to go exploring.
+start. Bring blocks to climb out.
 
-New worlds also have ponds, streams that fall off the island edges, and
-snow on the highest island.
+There are also ponds, streams that fall off the island edges, and snow on
+the highest island.
 
 SURVIVAL
-"mine survival" is a separate world where you start with an empty bag. It
-saves in /home/.mine-survival; add a seed or "random" for more worlds, in
-/home/.mine-survival-NUMBER. Your gardens keep their unlimited blocks.
-Mined blocks go into your bag and placing takes them out. Harder blocks need
-several strikes: cracks show how far you have got. Better pickaxes need
-fewer strikes and open up better ores:
+You start with an empty bag. Mined blocks go into it and placing takes them
+out. Harder blocks need several strikes: cracks show how far you have got.
+Better pickaxes need fewer strikes and open up better ores:
   stone pickaxe    3 stone + 2 timber     mines copper ore
   copper pickaxe   3 copper + 2 timber    mines iron ore
   iron pickaxe     3 iron + 2 timber      mines crystal ore
@@ -78,7 +74,7 @@ then a tree, grow back on open moss away from you.
   M               mute / unmute sound
   F1              show or hide the controls (pauses movement)
   F5              save now
-  Q / Esc         save and quit
+  Q / Esc         save and return to the title
 
 Hold the movement keys to walk; let go to stop. Gravity brings you down
 when you walk off a ledge, and Space jumps a little over one block high.
@@ -91,18 +87,16 @@ Release Ctrl to drop down. Sneaking takes priority over sprinting; it
 does not cancel a jump, stop a fall already underway, or replace a floor
 you mine away. Your standing height stays the same.
 Falling off an island lands you on the bedrock floor below. You can walk
-there and build steps back up, or in new worlds find a lantern link on the
+there and build steps back up, or find a lantern link on the
 floor and press T until it brings you to an island. In a garden falling
 does no harm, there is no hunger, and materials are unlimited. Blocks
 within seven paces can be changed; the aimed-at block has a light border.
 You cannot walk through blocks or place one around yourself. The world is
-96 x 40 x 96 blocks, including the empty sky around the islands: over
-nine times the original building volume. Bridge out to eight new islands.
+96 x 40 x 96 blocks, including the empty sky around the islands.
 An unmineable bedrock floor closes the bottom, and bedrock walls close all
 four sides up to the world's height limit. You cannot walk through them,
 mine them or copy bedrock into your building materials. Ordinary blocks
-can be placed against them. This permanent shell sits just outside the
-96 x 40 x 96 building grid, so it never replaces old edge or bottom builds.
+can be placed against them.
 
 Daylight fades under roofs, trees and islands, and caves are dark. Lanterns
 light about thirteen blocks around them and glowcaps about eight; walls and
@@ -150,7 +144,7 @@ Three kinds of animals live on the moss: woollies, hoplings and mossbacks.
 Hold any plant and they come to you. F strokes one, and in survival a woolly
 gives 2 wool each time its coat has grown back. Nothing can hurt them. They
 keep off ledges and out of water, and a fence keeps them in. Where they are
-is saved with your world. Gardens from before animals gain some.
+is saved with your world.
 
 Press V to see your garden from above. North is at the top, east is right,
 and the gold arrow marks your position and facing direction. Each square
@@ -230,20 +224,11 @@ M turns sound off or on for this session. Sound uses the OS audio service
 where available, otherwise the PC speaker. A remote VNC screen alone does
 not carry audio; the emulator's frontend needs an audio connection too.
 
-Your garden, view and selected material are kept in /home/.cairn, loaded
-the next time you play. This historical save name also loads gardens from
-the first version, Cairn; your view may lift slightly to fit the walking
-player. Older 40 x 24 x 40 gardens expand without replacing any old cell,
-including empty sky. New islands appear outside that original footprint.
-Loading alone does not rewrite your file; the expanded world is written
-when you save. Save before switching off. If saving fails, the
-game says so; quitting then asks whether to keep building or leave without
-saving. An unreadable or incompatible save is left untouched. To start
-over, quit, then rename /home/.cairn to keep it or delete it yourself.
-Saves are now version four, which adds the bag, health and animals after
-the blocks. Versions one to three load with every block kept, and without
-inventing a seed. Older game binaries cannot load version-four saves; keep
-a backup before switching back to an older binary.
+Worlds are kept in /home/mine, one file each, such as garden-12345 or
+survival-12345. Copy a file to back that world up. Save before switching
+off. If saving fails, the game says so; leaving then asks whether to keep
+playing or leave without saving. A file the game cannot read is left
+untouched.
 
 Pixel graphics are required. The world renders at half the screen's width
 and height, up to 512 x 320, then scales to fit; the interface stays sharp.
