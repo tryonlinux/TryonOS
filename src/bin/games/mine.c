@@ -2,15 +2,20 @@
 // Explore, combine materials, and build something of your own. No borrowed assets.
 #include "game.h"
 
-ABOUT("[seed | random]", "a first-person sky garden: walk, jump and build (F1 controls, saves on quit)")
+ABOUT("[survival] [seed | random]", "a first-person sky garden: walk, jump and build (F1 controls, saves on quit)")
 
-enum { NX = 96, NY = 40, NZ = 96, SAVE_VERSION = 3 };
+enum { NX = 96, NY = 40, NZ = 96, SAVE_VERSION = 4, ANIMALS = 16, MOST = 10, BAG_MOST = 999 };
 // Existing material numbers stay fixed: saved worlds store these byte values directly.
 enum { AIR, MOSS, STONE, TIMBER, CLAY, LAMP, EARTH, LEAVES, SAND, SNOW, BRICK,
        SLATE, MARBLE, COBBLE, BASALT, SANDSTONE, COPPER, IRON, BRASS, CRYSTAL,
        BLUE_TILE, WHITE_TILE, RED_TILE, PLASTER, CORK, CARVED,
        BLOOM, GRASS, MUSHROOM, FERN, SLAB,
-       COPPER_ORE, IRON_ORE, CRYSTAL_ORE, GLOWCAP, GLASS, MATERIALS, BEDROCK = MATERIALS };
+       COPPER_ORE, IRON_ORE, CRYSTAL_ORE, GLOWCAP, GLASS,
+       DOOR, LADDER, FENCE, WATER, WOOL, MATERIALS, BEDROCK = MATERIALS,
+       // Forms the pieces above take in the world, never chosen directly. A door lies along
+       // the low z or low x side of its cell, and opening it swaps the two. A ladder hangs
+       // on the block at low z, high z, low x or high x. Water runs 4 cells out, then falls.
+       DOOR_SIDE, LADDER_S, LADDER_W, LADDER_E, FLOW1, FLOW2, FLOW3, FLOW4, FALL, STATES };
 #define PI 3.14159265f
 #define SAVE_PATH "/home/.cairn"
 #define REACH 7.0f
@@ -25,9 +30,15 @@ static struct {
     u32 selected;
     u8 block[NY][NZ][NX];
     u32 seed;
+    // Version 4 adds the rest. A garden ignores the bag, pickaxe, health and food.
+    u32 survival, tier, health, food;
+    u16 bag[64];
+    struct { float x, y, z, yaw; u32 kind; } animal[ANIMALS];   // y is at the feet
+    u32 animals;
 } g;
+enum { GRID_END = 32 + NX * NY * NZ };
 static char save_path[48] = SAVE_PATH;
-static u32 new_seed;
+static u32 new_seed, new_survival;
 typedef struct { int x, y, z, nx, ny, nz, type; float t; } Hit;
 static int W, H, ui, help = 1, changed, redraw = 1;
 static u32 *pic;
@@ -47,29 +58,49 @@ static const short place_sound[] = { 390, 30, 520, 40, 0, 0 };
 static const short craft_sound[] = { 523, 65, 659, 65, 784, 100, 0, 0 };
 static const short jump_sound[] = { 280, 35, 420, 45, 0, 0 };
 static const short travel_sound[] = { 440, 65, 660, 65, 880, 140, 0, 0 };
-static const struct { int a, b, result; } recipes[] = {
-    { TIMBER, STONE, CARVED }, { CLAY, SAND, BRICK }, { COPPER, CRYSTAL, LAMP },
-    { SAND, SNOW, WHITE_TILE }, { STONE, LEAVES, MOSS },
-    { STONE, SAND, SANDSTONE }, { COPPER, IRON, BRASS }, { SNOW, CLAY, PLASTER },
-    { TIMBER, LEAVES, CORK }, { CRYSTAL, CLAY, RED_TILE },
-    { COPPER_ORE, TIMBER, COPPER }, { IRON_ORE, TIMBER, IRON }, { CRYSTAL_ORE, STONE, CRYSTAL },
-    { SAND, TIMBER, GLASS }, { MUSHROOM, CRYSTAL, GLOWCAP }
+static const short door_sound[] = { 210, 40, 160, 50, 0, 0 };
+static const short splash_sound[] = { 620, 25, 480, 30, 700, 25, 390, 40, 0, 0 };
+static const short eat_sound[] = { 300, 40, 260, 30, 340, 40, 280, 30, 420, 60, 0, 0 };
+static const short hurt_sound[] = { 240, 70, 150, 110, 0, 0 };
+static const short calls[3][8] = {
+    { 330, 90, 290, 120, 0, 0 }, { 1180, 35, 1480, 45, 1320, 35, 0, 0 }, { 180, 110, 220, 90, 0, 0 }
 };
-enum { RECIPES = sizeof recipes / sizeof recipes[0] };
+// In a garden, two touching blocks make one. In survival, the amounts come out of the bag.
+// The last page is only for survival: pickaxes, by tier, and a stew that is eaten at once.
+enum { PICKAXE = 100, STEW = 110 };
+static const struct { int a, na, b, nb, result, n; } recipes[] = {
+    { TIMBER,1, STONE,1, CARVED,2 }, { CLAY,1, SAND,1, BRICK,2 }, { COPPER,1, CRYSTAL,1, LAMP,4 },
+    { SAND,1, SNOW,1, WHITE_TILE,2 }, { STONE,1, LEAVES,1, MOSS,1 },
+    { STONE,1, SAND,1, SANDSTONE,2 }, { COPPER,1, IRON,1, BRASS,2 }, { SNOW,1, CLAY,1, PLASTER,2 },
+    { TIMBER,1, LEAVES,1, CORK,2 }, { CRYSTAL,1, CLAY,1, RED_TILE,4 },
+    { COPPER_ORE,1, TIMBER,1, COPPER,2 }, { IRON_ORE,1, TIMBER,1, IRON,2 }, { CRYSTAL_ORE,1, STONE,1, CRYSTAL,1 },
+    { SAND,1, TIMBER,1, GLASS,2 }, { MUSHROOM,1, CRYSTAL,1, GLOWCAP,2 },
+    { STONE,1, STONE,1, SLAB,4 }, { STONE,1, EARTH,1, COBBLE,2 }, { STONE,1, CLAY,1, SLATE,2 },
+    { STONE,1, SNOW,1, MARBLE,2 }, { SLATE,1, STONE,1, BASALT,2 },
+    { TIMBER,1, CARVED,1, DOOR,1 }, { TIMBER,1, GRASS,1, LADDER,4 }, { TIMBER,1, TIMBER,1, FENCE,4 },
+    { WATER,1, EARTH,1, CLAY,4 }, { COPPER,1, CLAY,1, BLUE_TILE,4 },
+    { STONE,3, TIMBER,2, PICKAXE + 1,1 }, { COPPER,3, TIMBER,2, PICKAXE + 2,1 },
+    { IRON,3, TIMBER,2, PICKAXE + 3,1 }, { CRYSTAL,3, TIMBER,2, PICKAXE + 4,1 },
+    { MUSHROOM,1, BLOOM,1, STEW,1 }
+};
+enum { ALL_RECIPES = sizeof recipes / sizeof recipes[0], GARDEN_RECIPES = ALL_RECIPES - 5 };
+static const char *pickaxes[] = { "WOODEN PICKAXE", "STONE PICKAXE", "COPPER PICKAXE", "IRON PICKAXE", "CRYSTAL PICKAXE" };
 static const u32 colors[MATERIALS + 1] = {
     0, 0x83b96a, 0xa5b3b8, 0xc69c68, 0xd8846c, 0xffd585, 0x93745d, 0x4e9880,
     0xe5cf8d, 0xf1f7fa, 0xba6555, 0x697a96, 0xe0d9d1, 0x929c8a, 0x515969,
     0xd5b17c, 0xc88158, 0xc2ccd0, 0xd8b555, 0xa19ee6, 0x598fbf, 0xe7ece1,
     0xbe786c, 0xf0d9b6, 0xb99968, 0x9c714e,
     0xf6bc65, 0x78b66d, 0xd88c78, 0x5da78c, 0xa5b3b8,
-    0xbb8c72, 0xc9b9a0, 0x9a93d0, 0x7fe0d0, 0xcfe9ee, 0x56616b
+    0xbb8c72, 0xc9b9a0, 0x9a93d0, 0x7fe0d0, 0xcfe9ee,
+    0xa87850, 0xc29a62, 0xb58c5c, 0x4a9cc4, 0xf3ece0, 0x56616b
 };
 static const char *names[MATERIALS + 1] = {
     "AIR", "MOSS", "STONE", "TIMBER", "CLAY", "LANTERN", "EARTH", "LEAVES",
     "SAND", "SNOW", "BRICK", "SLATE", "MARBLE", "COBBLE", "BASALT", "SANDSTONE",
     "COPPER", "IRON", "BRASS", "CRYSTAL", "BLUE TILE", "WHITE TILE", "RED TILE",
     "PLASTER", "CORK", "CARVED WOOD", "SUNBLOOM", "GRASS TUFT", "MUSHROOM", "FERN", "STONE SLAB",
-    "COPPER ORE", "IRON ORE", "CRYSTAL ORE", "GLOWCAP", "GLASS", "BEDROCK"
+    "COPPER ORE", "IRON ORE", "CRYSTAL ORE", "GLOWCAP", "GLASS",
+    "DOOR", "LADDER", "FENCE", "WATER", "WOOL", "BEDROCK"
 };
 
 static int inside(int x, int y, int z) { return x >= 0 && x < NX && y >= 0 && y < NY && z >= 0 && z < NZ; }
@@ -81,6 +112,13 @@ static int block_at(int x, int y, int z) {
 }
 static void set_block(int x, int y, int z, int type) { if (inside(x, y, z)) g.block[y][z][x] = (u8)type; }
 static int plant(int type) { return (type >= BLOOM && type <= FERN) || type == GLOWCAP; }
+static int water(int type) { return type == WATER || (type >= FLOW1 && type <= FALL); }
+static int door(int type) { return type == DOOR || type == DOOR_SIDE; }
+static int ladder(int type) { return type == LADDER || (type >= LADDER_S && type <= LADDER_E); }
+static int thin(int type) { return type == FENCE || door(type) || ladder(type); }
+static int full(int type) { return type && !plant(type) && !water(type) && !thin(type) && type != SLAB; }
+// The material a block is made of, whichever form it has in the world.
+static int item(int type) { return water(type) ? WATER : door(type) ? DOOR : ladder(type) ? LADDER : type; }
 static int floori(float x) { int i = (int)x; return x < i ? i - 1 : i; }
 static float absf(float x) { return x < 0 ? -x : x; }
 static u32 blend(u32 a, u32 b, int t) {
@@ -92,25 +130,104 @@ static u32 blend(u32 a, u32 b, int t) {
 static void message(const char *s) {
     scpy(notice, s); notice_until = time_us() + 3000000; redraw = 1;
 }
-static int clear_at(float x, float y, float z) {
-    if (x < RADIUS || x > NX - RADIUS || y < EYE_HEIGHT || y > NY - RADIUS || z < RADIUS || z > NZ - RADIUS) return 0;
-    for (int by = floori(y - EYE_HEIGHT); by <= floori(y + RADIUS); by++)
-        for (int dz = -1; dz <= 1; dz += 2)
-            for (int dx = -1; dx <= 1; dx += 2)
-                {
-                    int type = block_at(floori(x + dx * RADIUS), by, floori(z + dz * RADIUS));
-                    if (type && !plant(type) && y - EYE_HEIGHT < by + (type == SLAB ? 0.5f : 1)) return 0;
-                }
+typedef struct { float a[3], b[3]; } Box;    // two corners, within a cell or an animal
+// The boxes a block fills. To a walker a fence has solid sides and is too tall to jump.
+static int boxes(int type, int x, int y, int z, int walker, Box *box) {
+    static const int dirs[4][2] = { {1,0}, {-1,0}, {0,1}, {0,-1} };
+    Box whole = { {0, 0, 0}, {1, 1, 1} };
+    int n = 1;
+    if (type == SLAB) whole.b[1] = 0.5f;
+    else if (type == DOOR) whole.b[2] = 0.1875f;
+    else if (type == DOOR_SIDE) whole.b[0] = 0.1875f;
+    else if (type == LADDER) whole.b[2] = 0.125f;
+    else if (type == LADDER_S) whole.a[2] = 0.875f;
+    else if (type == LADDER_W) whole.b[0] = 0.125f;
+    else if (type == LADDER_E) whole.a[0] = 0.875f;
+    else if (water(type) && !water(block_at(x, y + 1, z)))
+        whole.b[1] = type >= FLOW1 && type <= FLOW4 ? (type - FLOW1 + 1) * 0.1875f : 0.875f;
+    else if (type == FENCE) {
+        whole.a[0] = whole.a[2] = 0.375f; whole.b[0] = whole.b[2] = 0.625f;
+        if (walker) whole.b[1] = 1.5f;
+        for (int d = 0; d < 4; d++) {
+            int next = block_at(x + dirs[d][0], y, z + dirs[d][1]);
+            if (next != FENCE && !door(next) && !full(next)) continue;
+            Box rail = { {0.4375f, 0, 0.4375f}, {0.5625f, 1.5f, 0.5625f} };
+            int axis = dirs[d][0] ? 0 : 2;
+            if (dirs[d][0] + dirs[d][1] > 0) { rail.a[axis] = 0.625f; rail.b[axis] = 1; }
+            else { rail.a[axis] = 0; rail.b[axis] = 0.375f; }
+            for (int i = 0; i < (walker ? 1 : 2); i++) {
+                if (!walker) { rail.a[1] = i ? 0.75f : 0.3125f; rail.b[1] = rail.a[1] + 0.1875f; }
+                box[n++] = rail;
+            }
+        }
+    }
+    box[0] = whole;
+    return n;
+}
+// Whether a body this wide and tall fits, standing at y.
+static int body_fits(float x, float y, float z, float radius, float height) {
+    if (x < radius || x > NX - radius || y < 0 || y + height > NY || z < radius || z > NZ - radius) return 0;
+    int feet = floori(y);
+    for (int by = feet - 1; by <= floori(y + height); by++)
+        for (int bz = floori(z - radius); bz <= floori(z + radius); bz++)
+            for (int bx = floori(x - radius); bx <= floori(x + radius); bx++) {
+                int type = block_at(bx, by, bz);
+                if (!type || plant(type) || water(type) || ladder(type) || (by < feet && type != FENCE)) continue;
+                Box box[9];
+                for (int n = boxes(type, bx, by, bz, 1, box); n--;)
+                    if (x + radius > bx + box[n].a[0] && x - radius < bx + box[n].b[0] &&
+                        y + height > by + box[n].a[1] && y < by + box[n].b[1] &&
+                        z + radius > bz + box[n].a[2] && z - radius < bz + box[n].b[2]) return 0;
+            }
     return 1;
+}
+static int clear_at(float x, float y, float z) { return body_fits(x, y - EYE_HEIGHT, z, RADIUS, EYE_HEIGHT + RADIUS); }
+
+// --------------------------------------------------------------- running water
+static u32 queue[NX * NY * NZ];
+static int water_stale;
+static int strength(int type) { return type >= FLOW1 && type <= FLOW4 ? type - FLOW1 + 1 : water(type) ? 5 : 0; }
+// What an open cell should hold, given the water around it. Water under water falls;
+// otherwise it runs out sideways from any water that rests on something.
+static int flow_into(int x, int y, int z) {
+    static const int dirs[4][2] = { {1,0}, {-1,0}, {0,1}, {0,-1} };
+    if (water(block_at(x, y + 1, z))) return FALL;
+    int best = 0;
+    for (int d = 0; d < 4; d++) {
+        int nx = x + dirs[d][0], nz = z + dirs[d][1], type = block_at(nx, y, nz), under = block_at(nx, y - 1, nz);
+        if (water(type) && (type == WATER || (under && !water(under))) && strength(type) - 1 > best) best = strength(type) - 1;
+    }
+    return best ? FLOW1 + best - 1 : AIR;
+}
+// One step everywhere at once. Only springs are placed by hand; the rest follows them and dries up without them.
+static int flow(void) {
+    static const int dirs[6][3] = { {0,0,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,-1,0} };
+    int n = 0;
+    for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) {
+        if (!water(g.block[y][z][x])) continue;
+        for (int d = 0; d < 6; d++) {
+            int cx = x + dirs[d][0], cy = y + dirs[d][1], cz = z + dirs[d][2];
+            if (!inside(cx, cy, cz)) continue;
+            int now = g.block[cy][cz][cx];
+            if (now && (now < FLOW1 || now > FALL)) continue;
+            int next = flow_into(cx, cy, cz);
+            if (next != now && n < NX * NY * NZ) queue[n++] = (u32)((cy * NZ + cz) * NX + cx) * 64 + next;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        int at = (int)(queue[i] / 64);
+        g.block[at / (NX * NZ)][at / NX % NZ][at % NX] = queue[i] % 64;
+    }
+    water_stale = n > 0;
+    return n;
 }
 
 // --------------------------------------------------------------- light
 // Daylight in the high four bits, lantern light in the low four, both 0..15. Worked out
 // from the blocks whenever they change and never saved. Each spread visits a cell once.
 static u8 light[NY][NZ][NX];
-static u32 queue[NX * NY * NZ];
 static int queued, light_stale = 1;
-static int lets_light(int type) { return !type || plant(type) || type == GLASS || type == SLAB || type == LEAVES; }
+static int lets_light(int type) { return !full(type) || type == GLASS || type == LEAVES; }
 static void light_from(int x, int y, int z) { queue[queued++] = (u32)((y * NZ + z) * NX + x); }
 static void spread(int shift) {
     static const int dirs[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
@@ -138,7 +255,7 @@ static void relight(void) {
         int y = NY;
         while (y > 0) {
             int type = g.block[y - 1][z][x];
-            if (type && !plant(type) && type != GLASS && type != SLAB) break;
+            if (full(type) && type != GLASS) break;
             light[--y][z][x] = 15 << 4;
             if (type == SLAB) break;
         }
@@ -167,7 +284,7 @@ static void relight(void) {
 }
 // The light falling on a face is the light in the cell it looks into.
 static int light_on(Hit h) {
-    if (!plant(h.type) && !(h.type == SLAB && h.ny > 0)) { h.x += h.nx; h.y += h.ny; h.z += h.nz; }
+    if (full(h.type) || (h.type == SLAB && h.ny <= 0)) { h.x += h.nx; h.y += h.ny; h.z += h.nz; }
     return inside(h.x, h.y, h.z) ? light[h.y][h.z][h.x] : 15 << 4;
 }
 static float sun_angle(void) { return day < DUSK ? day / DUSK * PI : PI + (day - DUSK) / (1 - DUSK) * PI; }
@@ -272,9 +389,53 @@ static void ores(void) {
         }
     }
 }
+// A pond sunk into level ground, with a sand and clay bed. With a stream, water runs
+// on from it to the edge of the island and over.
+static int pond(float cx, float cz, float r, float out, int stream) {
+    int low = NY, high = 0;
+    for (int z = floori(cz - r - 1); z <= floori(cz + r + 1); z++) for (int x = floori(cx - r - 1); x <= floori(cx + r + 1); x++) {
+        int y = top_at(x, z);
+        if (y < 0 || block_at(x, y, z) != MOSS) return 0;
+        if (y < low) low = y;
+        if (y > high) high = y;
+    }
+    if (high - low > 1) return 0;
+    for (int z = floori(cz - r - 1); z <= floori(cz + r + 1); z++) for (int x = floori(cx - r - 1); x <= floori(cx + r + 1); x++) {
+        float dx = x + 0.5f - cx, dz = z + 0.5f - cz, d = dx * dx + dz * dz;
+        int y = top_at(x, z);
+        if (d < r * r) {
+            if (y > low) set_block(x, y, z, AIR);
+            set_block(x, low, z, WATER); set_block(x, low - 1, z, rnd(3) ? SAND : CLAY);
+            if (!block_at(x, low - 2, z)) set_block(x, low - 2, z, STONE);
+        } else if (d < (r + 1) * (r + 1)) set_block(x, y, z, rnd(3) ? SAND : CLAY);
+    }
+    for (int i = 0; stream && i < 60; i++) {
+        int x = floori(cx + (float)m_cos(out) * i * 0.5f), z = floori(cz + (float)m_sin(out) * i * 0.5f), y = top_at(x, z);
+        if (y < 0) break;
+        if (block_at(x, y, z) != WATER) set_block(x, y, z, WATER);
+    }
+    return 1;
+}
+// Animals start on open moss, a few near you and the rest anywhere. This has its own
+// random numbers, so that a garden from before animals gets the same ones each time.
+static void add_animals(void) {
+    u32 n = g.seed * 2654435761u + 77;
+    for (int i = 0; i < 4000 && g.animals < ANIMALS; i++) {
+        n = n * 1664525u + 1013904223u;
+        int near = g.animals < 5 && i < 1000;
+        int x = (int)(n >> 8) % NX, z = (int)(n >> 16) % NZ;
+        if (near) { x = (int)g.x - 12 + (int)(n >> 8) % 25; z = (int)g.z - 12 + (int)(n >> 17) % 25; }
+        int y = ground_at(x, z), dx = x - (int)g.x, dz = z - (int)g.z;
+        if (y < 1 || block_at(x, y - 1, z) != MOSS || dx * dx + dz * dz < 9 || !body_fits(x + 0.5f, y, z + 0.5f, 0.3f, 0.8f)) continue;
+        u32 a = g.animals++;
+        g.animal[a].x = x + 0.5f; g.animal[a].y = y; g.animal[a].z = z + 0.5f;
+        g.animal[a].yaw = (float)(a % 6) - 3; g.animal[a].kind = a % 3;
+    }
+}
 static void make_world(u32 seed) {
     memset(&g, 0, sizeof g);
     g.magic = 0x4e524143; g.version = SAVE_VERSION;
+    g.survival = new_survival; g.health = g.food = MOST;
     g.seed = seed; seed_ = (u64)seed + 1;
     struct { int x, z, radius, level; } land[11];
     land[0].x = 20; land[0].z = 17; land[0].radius = 11 + rnd(4); land[0].level = 13 + rnd(4);
@@ -294,6 +455,12 @@ static void make_world(u32 seed) {
     // The first island's cave opens in view of the spawn; the others have to be found.
     for (int i = 0; i < 11; i++) if (land[i].radius >= 9)
         cave(land[i].x, land[i].z, land[i].radius, land[i].level, i ? rnd(628) * 0.01f : 2.36f);
+    // A still pond near the start, and streams falling from the bigger islands.
+    for (int i = 0; i < 11; i++) for (int tries = 0; land[i].radius >= 9 && tries < 40; tries++) {
+        float angle = i ? rnd(628) * 0.01f : (rnd(240) - 100) * 0.01f, away = land[i].radius * (0.3f + rnd(40) * 0.01f);
+        if (pond(land[i].x + 0.5f + (float)m_cos(angle) * away, land[i].z + 0.5f + (float)m_sin(angle) * away,
+                 tries < 20 && i ? 2.6f : 1.8f, angle, i > 0)) break;
+    }
     for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) {
         int top = top_at(x, z);
         for (int y = 1; y < top - 1; y++) {
@@ -328,8 +495,23 @@ static void make_world(u32 seed) {
         set_block(x, y + i + 1, z, LAMP);
     }
     for (int i = 0; i < 4; i++) set_block(16 - i * 2, land[0].level, 26 + i, STONE);
+    // Timber is the first thing survival needs, so the first island always has some trees.
+    for (int i = 0, trees = 0; i < 200 && trees < 3; i++) {
+        int x = land[0].x - 8 + rnd(17), z = land[0].z - 3 + rnd(12), y = top_at(x, z);
+        if (y < 0 || block_at(x, y, z) != MOSS || (absf(x - 15) <= 3 && absf(z - 13) <= 3) || (x >= 17 && x <= 27 && z <= 22)) continue;
+        tree(x, z); trees++;
+    }
+    // The highest island is cold enough for snow.
+    int high = 3;
+    for (int i = 4; i < 11; i++) if (land[i].level > land[high].level) high = i;
+    for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) for (int y = land[high].level; y < NY; y++) {
+        int dx = x - land[high].x, dz = z - land[high].z;
+        if (dx * dx + dz * dz < land[high].radius * land[high].radius && block_at(x, y, z) == MOSS) set_block(x, y, z, SNOW);
+    }
+    for (int i = 0; i < 200 && flow(); i++);
     g.x = 20.5f; g.y = top_at(20, 10) + 1 + EYE_HEIGHT + 0.001f;
     g.z = 10.5f; g.pitch = -0.42f; g.selected = TIMBER;
+    add_animals();
     changed = 1;
 }
 // Refuse unreadable or incompatible saves instead of silently replacing someone's garden.
@@ -337,26 +519,32 @@ static int load_world(void) {
     if (!kind(save_path)) { make_world(new_seed); return 1; }
     UINTN len = 0;
     char *data = read_file(save_path, &len);
-    if (!data || (len != sizeof g && len != sizeof g - 4 && len != 32 + 24 * 40 * 40)) { if (data) free(data); return 0; }
+    if (!data || len < 32) { if (data) free(data); return 0; }
     memset(&g, 0, sizeof g); memcpy(&g, data, 32);
-    int legacy = g.version == 1 && len == 32 + 24 * 40 * 40;
-    int expanded = g.version == 2 && len == sizeof g - 4;
-    if (g.magic != 0x4e524143 || (!legacy && !expanded && !(g.version == SAVE_VERSION && len == sizeof g))) { free(data); return 0; }
-    g.seed = 0xffffffffu; // Older hand-built gardens have no generation seed.
-    if (!legacy && !expanded) memcpy(&g.seed, data + 32 + sizeof g.block, 4);
+    int legacy = g.version == 1, old = g.version < SAVE_VERSION;
+    static const u32 sizes[] = { 0, 32 + 24 * 40 * 40, GRID_END, GRID_END + 4, sizeof g };
+    if (g.magic != 0x4e524143 || g.version < 1 || g.version > SAVE_VERSION || len != sizes[g.version]) { free(data); return 0; }
+    g.seed = 0xffffffffu; // The oldest hand-built gardens have no generation seed.
+    g.health = g.food = MOST;
     if (legacy) {
         for (int y = 0; y < 24; y++) for (int z = 0; z < 40; z++)
             memcpy(g.block[y][z], data + 32 + (y * 40 + z) * 40, 40);
-    } else memcpy(g.block, data + 32, sizeof g.block);
+    } else memcpy(g.block, data + 32, len - 32);
     free(data);
     if (g.selected < MOSS || g.selected >= (legacy ? BLOOM : MATERIALS) ||
         !(g.x >= RADIUS && g.x <= (legacy ? 40 : NX) - RADIUS && g.y >= RADIUS && g.y <= (legacy ? 24 : NY) - RADIUS &&
           g.z >= RADIUS && g.z <= (legacy ? 40 : NZ) - RADIUS && g.yaw >= -PI && g.yaw <= PI && g.pitch >= -1.2f && g.pitch <= 1.2f)) return 0;
     for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++)
-        if (g.block[y][z][x] >= (legacy ? BLOOM : MATERIALS)) return 0;
+        if (g.block[y][z][x] >= (legacy ? BLOOM : STATES) || g.block[y][z][x] == BEDROCK) return 0;
     if (g.seed > 2147483647u && g.seed != 0xffffffffu) return 0;
+    if (g.survival > 1 || g.tier > 4 || g.health < 1 || g.health > MOST || g.food > MOST || g.animals > ANIMALS) return 0;
+    for (int i = 0; i < MATERIALS; i++) if (g.bag[i] > BAG_MOST) return 0;
+    for (u32 i = 0; i < g.animals; i++)
+        if (g.animal[i].kind > 2 || !(g.animal[i].x >= 0 && g.animal[i].x <= NX && g.animal[i].y >= 0 && g.animal[i].y <= NY &&
+            g.animal[i].z >= 0 && g.animal[i].z <= NZ && g.animal[i].yaw >= -4 && g.animal[i].yaw <= 4)) return 0;
     if (legacy) outer_islands();
-    if (legacy || expanded) { g.version = SAVE_VERSION; changed = 1; }
+    if (old) { g.version = SAVE_VERSION; changed = 1; add_animals(); }
+    water_stale = 1;
     // The first version let the player fly as a small cube. Lift a loaded eye position
     // just enough to fit the walking body, without changing any blocks in that garden.
     float y = g.y;
@@ -368,7 +556,7 @@ static int load_world(void) {
 }
 static int save_world(void) {
     if (!write_file(save_path, &g, sizeof g)) { message("SAVE FAILED - CHECK FREE SPACE OR WRITE PROTECTION"); return 0; }
-    changed = 0; message("GARDEN SAVED"); return 1;
+    changed = 0; message(g.survival ? "WORLD SAVED" : "GARDEN SAVED"); return 1;
 }
 
 // --------------------------------------------------------------- voxel ray casting
@@ -406,10 +594,31 @@ static int glass_pixel(Hit h, float dx, float dy, float dz) {
     int u = (int)((a - floori(a)) * 16), v = (int)((b - floori(b)) * 16);
     return u == 0 || u == 15 || v == 0 || v == 15 || (u - v == 4 && v > 5 && v < 10) || (u - v == 6 && v > 5 && v < 8);
 }
+// Where a ray from p first enters a box, or 0 before it if p is inside; -1 for a miss.
+// It takes 1 / the ray's direction, so that many boxes share the slow divisions.
+static float over(float d) { return absf(d) > 0.000001f ? 1 / d : 1e20f; }
+static float into_box(const float *p, const float *inv, const Box *box, int *axis) {
+    float from = -1e20f, to = 1e20f;
+    for (int i = 0; i < 3; i++) {
+        float t0 = (box->a[i] - p[i]) * inv[i], t1 = (box->b[i] - p[i]) * inv[i];
+        if (t0 > t1) { float t = t0; t0 = t1; t1 = t; }
+        if (t0 > from) { from = t0; *axis = i; }
+        if (t1 < to) to = t1;
+        if (from > to || to < 0) return -1;
+    }
+    return from < 0 ? 0 : from;
+}
+// The holes between a ladder's rungs.
+static int ladder_gap(int u, int v) { return u < 2 || u > 13 || (u > 3 && u < 12 && v % 4 != 1 && v % 4 != 2); }
+// How far off the last sight ray met water (1e20: none), and whether at its surface.
+static float wet;
+static int wet_top;
 // Visit grid cells in ray order. The entry normal also gives the empty cell for placing.
-// Sight passes through glass panes; aiming (through = 0) stops at them.
+// Sight (through = 1) passes glass panes and water, noting the water. Aiming stops at
+// glass, and at a spring only while water is the chosen material.
 static Hit cast(float dx, float dy, float dz, float limit, int through) {
     int before = AIR;
+    wet = 1e20f;
     int x = (int)g.x, y = (int)g.y, z = (int)g.z;
     int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1, sz = dz < 0 ? -1 : 1;
     float ax = absf(dx) > 0.000001f ? 1 / absf(dx) : 1e20f;
@@ -451,6 +660,31 @@ static Hit cast(float dx, float dy, float dz, float limit, int through) {
                     h.t = t; h.nx = h.nz = 0; h.ny = 1; return h;
                 }
             }
+        } else if (water(h.type)) {
+            if (!through) { if (h.type == WATER && g.selected == WATER) return h; }
+            else if (wet > 1e19f) {
+                float p[3] = { g.x - x, g.y - y, g.z - z }, inv[3] = { sx * ax, sy * ay, sz * az };
+                Box box[9];
+                int axis = 0;
+                boxes(h.type, x, y, z, 0, box);
+                float t = into_box(p, inv, box, &axis);
+                if (t >= 0) { wet = t; wet_top = axis == 1 && t > 0; }
+            }
+        } else if (thin(h.type)) {
+            float p[3] = { g.x - x, g.y - y, g.z - z }, d[3] = { dx, dy, dz }, inv[3] = { sx * ax, sy * ay, sz * az };
+            Box box[9];
+            Hit best = h; best.t = 1e20f;
+            for (int n = boxes(h.type, x, y, z, 0, box); n--;) {
+                int axis = 0;
+                float t = into_box(p, inv, &box[n], &axis);
+                if (t <= 0 || t >= best.t || t > limit) continue;
+                int across = h.type == LADDER || h.type == LADDER_S ? 0 : 2;
+                if (ladder(h.type) && axis == 2 - across &&
+                    ladder_gap((int)((p[across] + d[across] * t) * 16), (int)((p[1] + dy * t) * 16))) continue;
+                best.t = t;
+                best.nx = axis == 0 ? -sx : 0; best.ny = axis == 1 ? -sy : 0; best.nz = axis == 2 ? -sz : 0;
+            }
+            if (best.t <= limit) return best;
         } else if (h.type == GLASS && through) {
             if (before != GLASS && glass_pixel(h, dx, dy, dz)) return h;
         } else if (h.type) return h;
@@ -480,7 +714,7 @@ static void travel(void) {
         found = 1;
         for (int side = 0; side < 4; side++) for (int floor = y; floor >= y - 3; floor--) {
             int px = x + sides[side][0], pz = z + sides[side][1], type = block_at(px, floor, pz);
-            if (!type || plant(type)) continue;
+            if (!full(type) && type != SLAB) continue;
             float eye = floor + (type == SLAB ? 0.5f : 1) + EYE_HEIGHT + 0.001f;
             if (!clear_at(px + 0.5f, eye, pz + 0.5f)) continue;
             g.x = px + 0.5f; g.y = eye; g.z = pz + 0.5f;
@@ -493,25 +727,230 @@ static void travel(void) {
     }
     message(found ? "OTHER LINKS NEED A CLEAR SOLID LANDING BESIDE THEM" : "BUILD A SECOND LANTERN ON COPPER TO LINK YOUR OUTPOSTS");
 }
-static void edit(int place) {
-    if (!place) { swing_time = 0; chips = 0; redraw = 1; }
-    Hit h = aim();
+static void gain(int type, int n) {
+    if (!g.survival) return;
+    g.bag[type] = (u16)(g.bag[type] + n > BAG_MOST ? BAG_MOST : g.bag[type] + n);
+    if (!g.bag[g.selected]) g.selected = type;
+}
+// In survival a block takes several strikes, fewer with each better pickaxe.
+static Hit struck;
+static int strikes;
+static int strikes_for(int type) {
+    int hard = type == MOSS || type == EARTH || type == SAND || type == SNOW || type == LEAVES || type == WOOL || plant(type) ? 1 :
+               type == TIMBER || type == CORK || type == CARVED || type == PLASTER || type == GLASS || type == CLAY || type == LAMP || thin(type) ? 2 :
+               type >= COPPER_ORE && type <= CRYSTAL_ORE ? 5 : 4;
+    hard -= (int)g.tier;
+    return !g.survival || hard < 1 ? 1 : hard;
+}
+// The lower half of the door this cell belongs to; doors may stand on one another.
+static int door_foot(Hit h) {
+    int n = 0;
+    while (door(block_at(h.x, h.y - n - 1, h.z))) n++;
+    return h.y - n % 2;
+}
+static void set_door(int x, int y, int z, int type) {
+    set_block(x, y, z, type);
+    if (door(block_at(x, y + 1, z))) set_block(x, y + 1, z, type);
+}
+static void mine_block(Hit h) {
+    swing_time = 0; chips = 0; redraw = 1;
     if (!h.type) { message("AIM AT A BLOCK WITHIN SEVEN PACES"); return; }
-    if (!place && h.type == BEDROCK) { message("BEDROCK BOUNDARIES CANNOT BE MINED"); sound_play(mine_sound); return; }
-    if (place) {
-        h.x += h.nx; h.y += h.ny; h.z += h.nz;
-        if (!inside(h.x, h.y, h.z)) { message("THAT IS THE EDGE OF YOUR SKY"); return; }
-        if (block_at(h.x, h.y, h.z)) { message("MINE THAT SPACE CLEAR BEFORE PLACING"); return; }
-        if (!plant(g.selected) && g.x + RADIUS > h.x && g.x - RADIUS < h.x + 1 &&
-            g.y + RADIUS > h.y && g.y - EYE_HEIGHT < h.y + (g.selected == SLAB ? 0.5f : 1) &&
-            g.z + RADIUS > h.z && g.z - RADIUS < h.z + 1) { message("STEP BACK A LITTLE BEFORE PLACING"); return; }
-        set_block(h.x, h.y, h.z, g.selected);
-    } else {
-        chips = blend(colors[h.type], NIGHT, dimness(light_on(h), daylight()));
-        set_block(h.x, h.y, h.z, AIR);
+    if (h.type == BEDROCK) { message("BEDROCK BOUNDARIES CANNOT BE MINED"); sound_play(mine_sound); return; }
+    if (g.survival && h.type >= COPPER_ORE && h.type <= CRYSTAL_ORE && (int)g.tier <= h.type - COPPER_ORE) {
+        char line[64];
+        scpy(line, names[h.type]); scat(line, " NEEDS A "); scat(line, pickaxes[h.type - COPPER_ORE + 1]);
+        message(line); sound_play(mine_sound); return;
     }
-    changed = redraw = light_stale = 1;
-    sound_play(place ? place_sound : h.type >= COPPER_ORE && h.type <= CRYSTAL_ORE ? ore_sound : mine_sound);
+    if (light_stale) relight();         // the last strike may have opened this cell since the last frame
+    if (h.type != WATER) chips = blend(colors[item(h.type)], NIGHT, dimness(light_on(h), daylight()));
+    if (h.x != struck.x || h.y != struck.y || h.z != struck.z || h.type != struck.type) { struck = h; strikes = 0; }
+    if (h.type != WATER && ++strikes < strikes_for(h.type)) { sound_play(mine_sound); return; }
+    struck.type = strikes = 0;
+    if (door(h.type)) set_door(h.x, door_foot(h), h.z, AIR);     // whichever half was struck
+    else set_block(h.x, h.y, h.z, AIR);
+    gain(item(h.type), 1);
+    changed = light_stale = water_stale = 1;
+    sound_play(h.type == WATER ? splash_sound : h.type >= COPPER_ORE && h.type <= CRYSTAL_ORE ? ore_sound : mine_sound);
+}
+static int open_cell(int x, int y, int z) { return inside(x, y, z) && (!block_at(x, y, z) || water(block_at(x, y, z))); }
+static void place_block(Hit h) {
+    int type = (int)g.selected, on = h.type;
+    if (!on) { message("AIM AT A BLOCK WITHIN SEVEN PACES"); return; }
+    if (g.survival && !g.bag[type]) { message("NONE LEFT - MINE OR CRAFT SOME MORE"); return; }
+    if (type == LADDER && ladder(on)) {     // carry a ladder on upwards
+        do h.y++; while (block_at(h.x, h.y, h.z) == on);
+        type = on;
+    } else {
+        h.x += h.nx; h.y += h.ny; h.z += h.nz;
+        if (type == LADDER) {
+            if (h.ny || !full(on)) { message("HANG LADDERS ON THE SIDE OF A BLOCK"); return; }
+            type = h.nz > 0 ? LADDER : h.nz < 0 ? LADDER_S : h.nx > 0 ? LADDER_W : LADDER_E;
+        }
+    }
+    if (type == DOOR && absf((float)m_sin(g.yaw)) > 0.7071f) type = DOOR_SIDE;
+    if (!inside(h.x, h.y, h.z)) { message("THAT IS THE EDGE OF YOUR SKY"); return; }
+    if (!open_cell(h.x, h.y, h.z)) { message("MINE THAT SPACE CLEAR BEFORE PLACING"); return; }
+    if (door(type) && !open_cell(h.x, h.y + 1, h.z)) { message("A DOOR NEEDS A SPACE TWO BLOCKS HIGH"); return; }
+    int was = block_at(h.x, h.y, h.z), above = block_at(h.x, h.y + 1, h.z);
+    set_block(h.x, h.y, h.z, type);
+    if (door(type)) set_block(h.x, h.y + 1, h.z, type);
+    if (!clear_at(g.x, g.y, g.z)) {
+        set_block(h.x, h.y, h.z, was);
+        if (door(type)) set_block(h.x, h.y + 1, h.z, above);
+        message("STEP BACK A LITTLE BEFORE PLACING"); return;
+    }
+    if (g.survival) g.bag[g.selected]--;
+    changed = redraw = light_stale = water_stale = 1;
+    sound_play(type == WATER ? splash_sound : place_sound);
+}
+static void edit(int place) { if (place) place_block(aim()); else mine_block(aim()); }
+
+// --------------------------------------------------------------- animals
+// What each is up to; only where they stand is saved.
+static struct { float fall, turn, timer, joy, bare; int walking; } mood[ANIMALS];
+static const char *animal_names[] = { "WOOLLY", "HOPLING", "MOSSBACK" };
+static int animal_fits(float x, float y, float z) { return body_fits(x, y, z, 0.3f, 0.8f); }
+// They like whoever is holding a plant, and otherwise wander, keeping off ledges and out of water.
+static void move_animals(float dt) {
+    int offers = plant(g.selected) && (!g.survival || g.bag[g.selected]);
+    for (u32 i = 0; i < g.animals; i++) {
+        float x = g.animal[i].x, y = g.animal[i].y, z = g.animal[i].z;
+        float px = g.x - x, py = g.y - EYE_HEIGHT - y, pz = g.z - z, far = (float)m_sqrt(px * px + pz * pz);
+        if (far > 40) continue;
+        if (mood[i].joy > 0) mood[i].joy -= dt;
+        if (mood[i].bare > 0) mood[i].bare -= dt;
+        if ((mood[i].timer -= dt) <= 0) {
+            mood[i].timer = 1 + rnd(30) * 0.1f; mood[i].walking = rnd(5) < 2;
+            mood[i].turn = (rnd(628) - 314) * 0.01f;
+            if (far < 8 && rnd(12) == 0) sound_play(calls[g.animal[i].kind]);
+        }
+        int follow = offers && far < 9 && absf(py) < 4, walking = follow ? far > 1.8f : mood[i].walking;
+        if (follow) mood[i].turn = (float)m_atan2(px, pz);
+        float turn = mood[i].turn - g.animal[i].yaw;
+        if (turn > PI) turn -= 2 * PI;
+        if (turn < -PI) turn += 2 * PI;
+        float most = dt * 4;
+        g.animal[i].yaw += turn > most ? most : turn < -most ? -most : turn;
+        if (g.animal[i].yaw > PI) g.animal[i].yaw -= 2 * PI;
+        if (g.animal[i].yaw < -PI) g.animal[i].yaw += 2 * PI;
+        // Building on one lifts it out.
+        if (!animal_fits(x, y, z)) { y = floori(y) + 1; if (y > NY - 1) y = NY - 1; mood[i].fall = 0; }
+        float pace = (g.animal[i].kind == 2 ? 0.6f : 1.2f) * (follow ? 2 : 1);
+        for (float left = dt; left > 0; left -= 0.025f) {
+            float step = left < 0.025f ? left : 0.025f;
+            int grounded = mood[i].fall <= 0 && !animal_fits(x, y - 0.02f, z);
+            if (grounded && mood[i].joy > 0.6f) { mood[i].fall = 4; grounded = 0; }
+            if (walking) {
+                float nx = x + (float)m_sin(g.animal[i].yaw) * pace * step, nz = z + (float)m_cos(g.animal[i].yaw) * pace * step;
+                float tx = x + (float)m_sin(g.animal[i].yaw) * 0.4f, tz = z + (float)m_cos(g.animal[i].yaw) * 0.4f;
+                int ahead = block_at(floori(tx), floori(y), floori(tz)), under = block_at(floori(tx), floori(y - 0.1f), floori(tz));
+                int below = block_at(floori(tx), floori(y - 1.1f), floori(tz));
+                // On the ground a one-block drop is fine; in mid hop, there must still be land below.
+                int safe = !water(ahead) && !water(under) && !water(below) && (!animal_fits(tx, y - 1.1f, tz) ||
+                           (!grounded && (!animal_fits(tx, y - 1.9f, tz) || !animal_fits(tx, y - 2.2f, tz))));
+                if (safe && animal_fits(nx, y, nz)) {
+                    x = nx; z = nz;
+                    if (grounded && g.animal[i].kind == 1) { mood[i].fall = 3; grounded = 0; }
+                } else if (safe && grounded && animal_fits(x, y + 1.05f, z) && animal_fits(tx, y + 1.05f, tz)) {
+                    mood[i].fall = 6.5f; grounded = 0;
+                } else if (grounded && !follow) { walking = mood[i].walking = 0; mood[i].timer = 0.3f; }
+            }
+            if (grounded) { mood[i].fall = 0; continue; }
+            mood[i].fall -= 18 * step;
+            if (mood[i].fall < -12) mood[i].fall = -12;
+            float ny = y + mood[i].fall * step;
+            if (ny < 0) ny = 0;
+            if (animal_fits(x, ny, z)) y = ny;
+            else { if (mood[i].fall < 0 && animal_fits(x, floori(y) + 0.001f, z)) y = floori(y) + 0.001f; mood[i].fall = 0; }
+        }
+        g.animal[i].x = x; g.animal[i].y = y; g.animal[i].z = z;
+    }
+}
+static int aimed_animal(void) {
+    float cp = (float)m_cos(g.pitch), nearest = aim().t;
+    float inv[3] = { over((float)m_sin(g.yaw) * cp), over((float)m_sin(g.pitch)), over((float)m_cos(g.yaw) * cp) };
+    int found = -1;
+    if (nearest > 4) nearest = 4;
+    static const Box body = { {-0.4f, 0, -0.4f}, {0.4f, 0.9f, 0.4f} };
+    for (u32 i = 0; i < g.animals; i++) {
+        float p[3] = { g.x - g.animal[i].x, g.y - g.animal[i].y, g.z - g.animal[i].z };
+        int axis = 0;
+        float t = into_box(p, inv, &body, &axis);
+        if (t >= 0 && t < nearest) { nearest = t; found = (int)i; }
+    }
+    return found;
+}
+
+// --------------------------------------------------------------- hearts and food
+static float hunger, healing, hurt_time, sprouting;
+static int food_in(int type) { return type == MUSHROOM ? 2 : type == GLOWCAP ? 3 : type == BLOOM ? 1 : 0; }
+static void eat(int food) {
+    g.food = g.food + (u32)food > MOST ? MOST : g.food + (u32)food;
+    changed = redraw = 1; sound_play(eat_sound);
+}
+static void hurt(int n) {
+    if (n <= 0) return;
+    hurt_time = 0.4f; changed = redraw = 1; sound_play(hurt_sound);
+    if ((int)g.health > n) { g.health -= (u32)n; return; }
+    // Nothing is lost: you wake at the start with your bag.
+    int x = 20, z = 10, y = ground_at(x, z);
+    g.x = x + 0.5f; g.z = z + 0.5f;
+    for (g.y = y + EYE_HEIGHT + 0.001f; !clear_at(g.x, g.y, g.z) && g.y < NY - 1; g.y += 0.5f);
+    velocity_y = 0; g.health = MOST; if (g.food < 5) g.food = 5;
+    message("YOU WAKE UP BACK WHERE YOU STARTED, BAG AND ALL");
+}
+static void live(float dt) {
+    if (hurt_time > 0) { hurt_time -= dt; redraw = 1; }
+    if ((hunger += dt) > 50) {
+        hunger = 0;
+        if (g.food) { g.food--; changed = redraw = 1; }
+        if (g.food == 2) message("YOU ARE GETTING HUNGRY - F EATS MUSHROOMS AND BLOOMS");
+    }
+    if ((healing += dt) > 6) {
+        healing = 0;
+        if (g.food >= 4 && g.health < MOST) { g.health++; changed = redraw = 1; }
+        if (!g.food && g.health > 1) { g.health--; hurt_time = 0.4f; changed = redraw = 1; }   // hunger alone never kills
+    }
+    // Plants, and now and then a tree, grow back on open moss out of your way.
+    if ((sprouting += dt) > 12) {
+        sprouting = 0;
+        for (int tries = 0; tries < 60; tries++) {
+            int x = 3 + rnd(NX - 6), z = 3 + rnd(NZ - 6), y = top_at(x, z), room = 1;
+            float dx = x - g.x, dz = z - g.z;
+            if (y < 0 || y > NY - 8 || block_at(x, y, z) != MOSS || dx * dx + dz * dz < 36) continue;
+            for (int by = y + 1; by <= y + 6; by++) for (int bz = z - 3; bz <= z + 3; bz++) for (int bx = x - 3; bx <= x + 3; bx++)
+                if (full(block_at(bx, by, bz))) room = 0;
+            if (room && rnd(4) == 0) { tree(x, z); light_stale = 1; }
+            else set_block(x, y + 1, z, BLOOM + rnd(4));
+            changed = redraw = 1; break;
+        }
+    }
+}
+// F: stroke an animal, open or shut a door, or eat.
+static void use(void) {
+    int i = aimed_animal();
+    if (i >= 0) {
+        mood[i].joy = 1; redraw = 1;
+        if (g.animal[i].kind == 0 && mood[i].bare <= 0) {
+            mood[i].bare = 90; gain(WOOL, 2); changed = 1;
+            message(g.survival ? "THE WOOLLY GAVE YOU 2 WOOL" : "THE WOOLLY LOVED THAT");
+        } else message(g.animal[i].kind == 2 ? "THE MOSSBACK BLINKS SLOWLY AT YOU" : "THAT MADE A FRIEND");
+        sound_play(calls[g.animal[i].kind]); return;
+    }
+    Hit h = aim();
+    if (door(h.type)) {
+        int y = door_foot(h);
+        set_door(h.x, y, h.z, h.type == DOOR ? DOOR_SIDE : DOOR);
+        if (!clear_at(g.x, g.y, g.z)) {
+            set_door(h.x, y, h.z, h.type);
+            message("YOU ARE STANDING IN THE DOORWAY"); return;
+        }
+        changed = redraw = 1; sound_play(door_sound); return;
+    }
+    if (!g.survival) { message("F OPENS DOORS AND STROKES ANIMALS"); return; }
+    if (!food_in((int)g.selected) || !g.bag[g.selected]) { message("CHOOSE A MUSHROOM, GLOWCAP OR SUNBLOOM TO EAT"); return; }
+    if (g.food >= MOST) { message("YOU ARE MOST"); return; }
+    g.bag[g.selected]--; eat(food_in((int)g.selected));
 }
 // Craft from two face-touching blocks, in either ingredient order. The aimed-at
 // block becomes the result; only its one matching neighbour is consumed.
@@ -527,13 +966,36 @@ static Hit ingredient(Hit h, int recipe) {
     }
     return other;
 }
+static int recipe_count(void) { return g.survival ? ALL_RECIPES : GARDEN_RECIPES; }
+static int can_craft(int recipe, Hit target) {
+    if (!g.survival) return ingredient(target, recipe).type != AIR;
+    int a = recipes[recipe].a, b = recipes[recipe].b, pickaxe = recipes[recipe].result - PICKAXE;
+    if (pickaxe >= 1 && pickaxe <= 4 && (int)g.tier >= pickaxe) return 0;
+    if (a == b) return g.bag[a] >= recipes[recipe].na + recipes[recipe].nb;
+    return g.bag[a] >= recipes[recipe].na && g.bag[b] >= recipes[recipe].nb;
+}
 static void craft(int recipe) {
+    if (g.survival) {
+        int result = recipes[recipe].result;
+        if (!can_craft(recipe, struck)) {
+            message(result > PICKAXE && result < STEW && (int)g.tier >= result - PICKAXE ? "YOU ALREADY HAVE A PICKAXE AS GOOD" : "YOUR BAG DOES NOT HOLD ENOUGH FOR THAT"); return;
+        }
+        if (result == STEW && g.food >= MOST) { message("YOU ARE MOST"); return; }
+        g.bag[recipes[recipe].a] -= recipes[recipe].na; g.bag[recipes[recipe].b] -= recipes[recipe].nb;
+        changed = redraw = 1;
+        if (result == STEW) { eat(6); message("A GOOD HOT STEW"); return; }
+        if (result > PICKAXE) { g.tier = (u32)(result - PICKAXE); message("A BETTER PICKAXE - FEWER STRIKES, HARDER ORES"); }
+        else { gain(result, recipes[recipe].n); g.selected = (u32)result; message("CRAFTED - IT IS IN YOUR BAG"); }
+        sound_play(craft_sound); return;
+    }
     Hit h = aim(), other = ingredient(h, recipe);
     if (!other.type) { message("RECIPE NEEDS TWO MATCHING BLOCKS TOUCHING FACES"); return; }
     set_block(other.x, other.y, other.z, AIR);
-    set_block(h.x, h.y, h.z, recipes[recipe].result);
+    // Doors and ladders need placing against something, so those are only put in your hand.
+    int made = recipes[recipe].result;
+    set_block(h.x, h.y, h.z, made == DOOR || made == LADDER ? AIR : made);
     g.selected = recipes[recipe].result;
-    changed = redraw = light_stale = 1; menu = 0;
+    changed = redraw = light_stale = water_stale = 1; menu = 0;
     message("CRAFTED - RESULT IS ALSO SELECTED FOR BUILDING");
     sound_play(craft_sound);
 }
@@ -541,7 +1003,7 @@ static void craft(int recipe) {
 // Corners gather shade: darker towards any edge of a face that meets another block.
 static int solid_at(int x, int y, int z) {
     int type = block_at(x, y, z);
-    return type && !plant(type) && type != GLASS && type != LAMP && type != SLAB;
+    return full(type) && type != GLASS && type != LAMP;
 }
 static int corner_shade(Hit h, int u, int v) {
     int du = u < 5 ? -1 : u > 10, dv = v < 5 ? -1 : v > 10;
@@ -565,7 +1027,7 @@ static u32 texture(Hit h, float dx, float dy, float dz, int selected, int dim) {
     }
     u32 noise = (u32)(h.x * 137 + h.y * 71 + h.z * 199 + u * 17 + v * 43);
     noise ^= noise << 7; noise ^= noise >> 9;
-    u32 c = colors[h.type];
+    u32 c = colors[item(h.type)];
     if (h.type == MOSS && h.ny <= 0) c = v >= 13 && h.ny == 0 ? colors[MOSS] : colors[EARTH];
     int dark = (int)(noise % 24);
     if (h.type == BEDROCK) dark += ((u / 3 + v / 4 + h.x + h.z) & 1) ? 70 : 25;
@@ -605,11 +1067,24 @@ static u32 texture(Hit h, float dx, float dy, float dz, int selected, int dim) {
     if (h.type == PLASTER || h.type == GLASS) dark = noise % 6;
     if (h.type == CORK && noise % 7 == 0) dark += 65;
     if (h.type == CARVED && ((int)absf(u - 7) + (int)absf(v - 7)) % 6 == 0) dark += 70;
+    if (door(h.type)) {      // boards, a sunk panel, and a brass handle on the lower half
+        if (u % 5 == 0) dark += 35;
+        if ((u == 2 || u == 13) && v > 2 && v < 13) dark += 60;
+        if ((v == 3 || v == 12) && u > 2 && u < 13) dark += 60;
+        if ((u == 12 || u == 11) && (v == 14 || v == 15) && door_foot(h) == h.y) { c = 0xffdf8a; dark = 0; }
+    }
+    if ((h.type == FENCE || ladder(h.type)) && noise % 4 == 0) dark += 25;
+    if (h.type == WOOL) dark = (u * 5 + v * 3 + (u ^ v)) % 7 * 7;
     if (h.type == LAMP) {
         c = (u < 2 || u > 13 || v < 2 || v > 13) ? 0x9e704c : 0xffe2a0;
         dark = (u == 7 || u == 8 || v == 7 || v == 8) ? 0 : 12;
     } else dark += h.ny > 0 ? 0 : h.nx ? 40 : 65;
-    if (h.type != LAMP && h.type != GLASS && !(h.type == SLAB && h.ny > 0)) dark += corner_shade(h, u, v);
+    if (h.type != LAMP && h.type != GLASS && !thin(h.type) && !(h.type == SLAB && h.ny > 0)) dark += corner_shade(h, u, v);
+    // Cracks spread from the middle of a block you are part way through.
+    if (selected && strikes && struck.type == h.type) {
+        int reach = strikes * 9 / strikes_for(h.type) + 1, cu = absf(u - 7.5f), cv = absf(v - 7.5f);
+        if (cu <= reach && cv <= reach && ((u * 3 + v * 5 + (u & v)) % 7 == 0 || cu == (cv * 3 + 1) % 8)) dark += 130;
+    }
     c = blend(c, 0x253741, dark > 255 ? 255 : dark);
     if (h.type != LAMP) c = blend(c, NIGHT, dim);
     if (selected && (u == 0 || u == 15 || v == 0 || v == 15)) c = 0xfff0b8;
@@ -646,10 +1121,89 @@ static void draw_fireflies(float field, float aspect, float sy, float cy, float 
         }
     }
 }
+// The small picture the world is drawn into, how far off each pixel is, and how far its water.
+static u32 view[320][512];
+static float depth[320][512], water_at[320][512];
+static int sees_water, sees_animals;
+#define WATER_COLOR 0x3f93c2
+// Animals are a few boxes, in sixteenths of a block, facing along z.
+typedef struct { signed char a[3], b[3]; u32 color; } Part;
+static const Part animals[3][10] = {
+    { { {-5,4,-6}, {5,12,6}, 0xf3ece0 }, { {-3,7,6}, {3,13,10}, 0xd9b48c }, { {-3,12,5}, {3,14,9}, 0xf3ece0 },
+      { {-5,10,7}, {-3,12,8}, 0xc49a72 }, { {3,10,7}, {5,12,8}, 0xc49a72 },
+      { {-4,0,-5}, {-2,4,-3}, 0xa8845f }, { {2,0,-5}, {4,4,-3}, 0xa8845f },
+      { {-4,0,3}, {-2,4,5}, 0xa8845f }, { {2,0,3}, {4,4,5}, 0xa8845f } },
+    { { {-3,2,-4}, {3,8,3}, 0x8fc6d8 }, { {-3,6,2}, {3,11,7}, 0xa9d8e4 }, { {-2,3,3}, {2,6,4}, 0xf4f0dc },
+      { {-3,11,3}, {-1,15,4}, 0x8fc6d8 }, { {1,11,3}, {3,15,4}, 0x8fc6d8 },
+      { {-4,0,-3}, {-1,2,4}, 0x6ba4ba }, { {1,0,-3}, {4,2,4}, 0x6ba4ba }, { {-1,4,-6}, {1,6,-4}, 0xf4f0dc } },
+    { { {-6,3,-6}, {6,8,6}, 0x6e8f5a }, { {-4,8,-4}, {4,10,4}, 0x83b96a }, { {-2,3,6}, {2,7,10}, 0xc9b27e },
+      { {-1,10,-1}, {0,13,0}, 0x5c9d72 }, { {-2,13,-2}, {1,15,1}, 0xf6bc65 },
+      { {-6,0,-5}, {-3,3,-2}, 0xb39c69 }, { {3,0,-5}, {6,3,-2}, 0xb39c69 },
+      { {-6,0,2}, {-3,3,5}, 0xb39c69 }, { {3,0,2}, {6,3,5}, 0xb39c69 } }
+};
+static u32 in_water(u32 c, float through, int lit_sky, float sun) {
+    u32 tint = blend(WATER_COLOR, NIGHT, dimness(lit_sky, sun));
+    int amount = (int)(95 + through * 26);
+    return blend(c, tint, amount > 200 ? 200 : amount);
+}
+static void draw_animals(int rw, int rh, float field, float aspect, float sy, float cy, float sp, float cp, float sun, u32 haze) {
+    for (u32 i = 0; i < g.animals; i++) {
+        float rx = g.animal[i].x - g.x, ry = g.animal[i].y + 0.45f - g.y, rz = g.animal[i].z - g.z;
+        float ahead = rx * sy * cp + ry * sp + rz * cy * cp;
+        if (ahead < 0.2f || ahead > 38) continue;
+        float mx = rw / 2 * (1 + (rx * cy - rz * sy) / (ahead * field * aspect));
+        float my = rh / 2 * (1 - (ry * cp - rx * sy * sp - rz * cy * sp) / (ahead * field));
+        // Its size on the screen, from its nearest corner; taller when seen from above.
+        float size = rh / 2 / ((ahead > 1 ? ahead - 0.5f : ahead / 2) * field), wide = size * 0.85f + 1, tall = size * (0.6f + absf(sp) * 0.45f) + 1;
+        if (mx + wide < 0 || mx - wide > rw || my + tall < 0 || my - tall > rh) continue;
+        sees_animals = 1;
+        // Turn the ray into the animal's own directions, in sixteenths.
+        float as = (float)m_sin(g.animal[i].yaw), ac = (float)m_cos(g.animal[i].yaw);
+        float p[3] = { (-rx * ac + rz * as) * 16, (g.y - g.animal[i].y) * 16, (-rx * as - rz * ac) * 16 };
+        int kind = g.animal[i].kind, cx = floori(g.animal[i].x), cz = floori(g.animal[i].z), at = floori(g.animal[i].y + 0.1f);
+        int lit = inside(cx, at, cz) ? light[at][cz][cx] : 15 << 4, dim = dimness(lit, sun);
+        // The boxes once for the whole animal, and one around them all to rule most pixels out.
+        Box part_box[10], around = { {-6, 0, -6}, {6, 16, 10} };
+        int parts = 0;
+        for (; parts < 10 && animals[kind][parts].color; parts++)
+            for (int j = 0; j < 3; j++) { part_box[parts].a[j] = animals[kind][parts].a[j]; part_box[parts].b[j] = animals[kind][parts].b[j]; }
+        if (kind == 0 && mood[i].bare > 0)      // freshly brushed
+            for (int j = 0; j < 3; j++) { part_box[0].a[j] += 1.5f; part_box[0].b[j] -= j == 1 ? 2 : 1.5f; }
+        for (int y = my - tall < 0 ? 0 : (int)(my - tall); y < rh && y <= my + tall; y++) {
+            float v = (1 - 2 * (y + 0.5f) / rh) * field;
+            for (int x = mx - wide < 0 ? 0 : (int)(mx - wide); x < rw && x <= mx + wide; x++) {
+                float u = (2 * (x + 0.5f) / rw - 1) * field * aspect;
+                float dx = sy * cp + u * cy - v * sy * sp, dy = sp + v * cp, dz = cy * cp - u * sy - v * cy * sp;
+                float d[3] = { (dx * ac - dz * as) * 16, dy * 16, (dx * as + dz * ac) * 16 }, best = depth[y][x];
+                float inv[3] = { over(d[0]), over(d[1]), over(d[2]) };
+                int side = -1, part = 0, axis = 0;
+                float reach = into_box(p, inv, &around, &axis);
+                if (reach < 0 || reach >= best) continue;
+                for (int k = 0; k < parts; k++) {
+                    float t = into_box(p, inv, &part_box[k], &axis);
+                    if (t > 0 && t < best) { best = t; side = axis; part = k; }
+                }
+                if (side < 0) continue;
+                float hx = p[0] + d[0] * best, hy = p[1] + d[1] * best, hz = p[2] + d[2] * best;
+                u32 c = animals[kind][part].color;
+                int grain = (floori(hx) * 5 + floori(hy) * 3 + floori(hz) * 7) & 3;
+                c = blend(c, 0x253741, grain * 7 + (side == 1 ? d[1] < 0 ? 0 : 90 : side == 0 ? 40 : 55));
+                int head = kind == 2 ? 2 : 1, eye = kind == 0 ? 10 : kind == 1 ? 8 : 5;
+                if (part == head && side == 2 && d[2] < 0 && floori(hy) == eye && absf(hx) > 1 && absf(hx) < 2.2f) c = 0x1d262b;
+                c = blend(c, NIGHT, dim);
+                int fog = (int)(best * 4);
+                c = blend(c, haze, fog * (lit >> 4) / 15);
+                if (water_at[y][x] < best) c = in_water(c, best - water_at[y][x], lit, sun);
+                view[y][x] = c; depth[y][x] = best;
+            }
+        }
+    }
+}
 static void draw_view(Hit target) {
     int rw = W / 2, rh = H / 2;
     if (rw > 512) rw = 512;
     if (rh > 320) rh = 320;
+    sees_water = sees_animals = 0;
     float sy = (float)m_sin(g.yaw), cy = (float)m_cos(g.yaw);
     float sp = (float)m_sin(g.pitch), cp = (float)m_cos(g.pitch);
     float aspect = (float)W / H;
@@ -670,8 +1224,6 @@ static void draw_view(Hit target) {
     }
     for (int y = 0; y < rh; y++) {
         float v = (1 - 2 * (y + 0.5f) / rh) * field;
-        int y0 = y * H / rh, y1 = (y + 1) * H / rh;
-        u32 *row = pic + (u64)y0 * W;
         for (int x = 0; x < rw; x++) {
             float u = (2 * (x + 0.5f) / rw - 1) * field * aspect;
             float dx = sy * cp + u * cy - v * sy * sp;
@@ -682,9 +1234,12 @@ static void draw_view(Hit target) {
             if (sky_t > 255) sky_t = 255;
             u32 sky = skies[sky_t], c = sky;
             Hit h = cast(dx, dy, dz, 40, 1);
+            int lit_sky = 15 << 4;
+            float soak = wet;
+            depth[y][x] = h.type ? h.t : 1e20f;
             if (h.type) {
                 int selected = target.type && h.x == target.x && h.y == target.y && h.z == target.z;
-                int lit = light_on(h);
+                int lit = lit_sky = light_on(h);
                 c = texture(h, dx, dy, dz, selected, dims[lit]);
                 if (warm[lit]) c = blend(c, 0xffb25e, warm[lit]);
                 int fog = (int)(h.t * 4);
@@ -705,11 +1260,35 @@ static void draw_view(Hit target) {
                     if (star >> 16 < 200) c = blend(sky, 0xffffff, (int)((0.4f - sun) * 550));
                 }
             }
-            int x0 = x * W / rw, x1 = (x + 1) * W / rw;
-            for (int k = x0; k < x1; k++) row[k] = c;
+            water_at[y][x] = soak;
+            if (soak < h.t) {
+                sees_water = 1;
+                c = in_water(c, h.t - soak, lit_sky, sun);
+                float wx = (g.x + dx * soak) * 4, wz = (g.z + dz * soak) * 4, drift = day * DAY_SECONDS;
+                u32 shine = blend(0xd8f2ff, NIGHT, dimness(lit_sky, sun));
+                if (wet_top) {      // slow bands of light on the surface
+                    int ripple = floori(wx + (float)m_sin(wz * 0.7f + drift) * 1.5f) + floori(wz * 0.5f);
+                    if (ripple % 5 == 0) c = blend(c, shine, 60);
+                } else if (soak > 0) {      // and streaks running down its sides
+                    int strand = floori(wx * 2) + floori(wz * 2), at = floori((g.y + dy * soak) * 3 + drift * 5 + (strand * 7 & 15));
+                    if ((at * 5 + strand * 3 & 7) < 3) c = blend(c, shine, 50);
+                }
+                int fog = (int)(soak * 4);
+                c = blend(c, sky, fog > 160 ? 160 : fog);
+            }
+            view[y][x] = c;
+        }
+        if (y % 16 == 0) { keys_poll(); sound_tick(); }
+    }
+    draw_animals(rw, rh, field, aspect, sy, cy, sp, cp, sun, skies[150]);
+    for (int y = 0; y < rh; y++) {
+        int y0 = y * H / rh, y1 = (y + 1) * H / rh;
+        u32 *row = pic + (u64)y0 * W;
+        for (int x = 0; x < rw; x++) {
+            int x1 = (x + 1) * W / rw;
+            for (int k = x * W / rw; k < x1; k++) row[k] = view[y][x];
         }
         for (int k = y0 + 1; k < y1; k++) memcpy(pic + (u64)k * W, row, (u64)W * 4);
-        if (y % 16 == 0) { keys_poll(); sound_tick(); }
     }
     if (fireflies()) draw_fireflies(field, aspect, sy, cy, sp, cp);
 }
@@ -719,10 +1298,29 @@ static void frame(int x, int y, int w, int h, u32 c) {
     gfx_rect(x, y, w, ui, c); gfx_rect(x, y + h - ui, w, ui, c);
     gfx_rect(x, y, ui, h, c); gfx_rect(x + w - ui, y, ui, h, c);
 }
+static u32 flat_pixel(int type, int u, int v) {
+    if (plant(type)) return plant_pixel(type, u, v);
+    u32 c = colors[type], dark = blend(c, 0x253741, 90);
+    if (type == LADDER) return ladder_gap(u, v) ? 0 : u < 4 || u > 11 ? dark : c;
+    if (type == FENCE) return u % 10 >= 2 && u % 10 <= 4 ? dark : (v >= 4 && v <= 6) || (v >= 10 && v <= 12) ? c : 0;
+    if (u < 3 || u > 12) return 0;      // a door
+    return u == 3 || u == 12 || v == 0 || v == 15 || v == 7 ? dark : u == 11 && v == 6 ? 0xffdf8a : c;
+}
+static void number(int right, int y, int n, u32 color) {
+    char t[12];
+    gfx_text_shadow(right - gfx_text_width(num(t, n), ui), y, ui, color, t);
+}
 static void cube(int x, int y, int type) {
-    if (plant(type)) {
+    if (type >= PICKAXE) {
+        static const u32 heads[] = { 0xb08a5e, 0x9aa7ab, 0xd58a5c, 0xd9e2e4, 0xb9a8ff };
+        if (type == STEW) { gfx_circle(x, y + 5 * ui, 9 * ui, 0x9c663e); gfx_circle(x, y + 4 * ui, 7 * ui, 0xe0a56a); gfx_circle(x - 2 * ui, y + 3 * ui, 2 * ui, 0xd88c78); return; }
+        for (int i = 0; i < 12; i++) gfx_rect(x - 7 * ui + i * ui, y + 11 * ui - i * ui, 2 * ui, 2 * ui, 0x9c6b42);
+        gfx_rect(x - 3 * ui, y - 3 * ui, 9 * ui, 3 * ui, heads[type - PICKAXE]); gfx_rect(x + 5 * ui, y - 2 * ui, 3 * ui, 9 * ui, heads[type - PICKAXE]);
+        return;
+    }
+    if (plant(type) || thin(type)) {
         for (int v = 0; v < 16; v++) for (int u = 0; u < 16; u++) {
-            u32 c = plant_pixel(type, u, v);
+            u32 c = flat_pixel(type, u, v);
             if (c) gfx_rect(x + (u - 8) * ui, y + (12 - v) * ui, ui, ui, c);
         }
         return;
@@ -781,9 +1379,13 @@ static void draw_tool(void) {
     static const float knuckles[][2] = { {8,1}, {17,-1}, {20,6}, {12,13}, {4,8} };
     tool_shape(shaft, 4, 0x71513a, angle, ox, oy);
     tool_shape(grain, 4, 0xd2ae74, angle, ox, oy);
-    tool_shape(head, 11, 0x566c78, angle, ox, oy);
-    tool_shape(crown, 12, 0xc6d8db, angle, ox, oy);
-    tool_shape(cheek, 9, 0x829ba4, angle, ox, oy);
+    // Steel in a garden; in survival, whatever you have made so far.
+    static const u32 metals[5][3] = { {0x5c432c, 0xb08a5e, 0x86653f}, {0x4d5557, 0xa3adb0, 0x737e82},
+        {0x7a4229, 0xe39a69, 0xb06a43}, {0x566c78, 0xc6d8db, 0x829ba4}, {0x57488f, 0xd6ccff, 0x9382d6} };
+    const u32 *metal = metals[g.survival ? g.tier : 3];
+    tool_shape(head, 11, metal[0], angle, ox, oy);
+    tool_shape(crown, 12, metal[1], angle, ox, oy);
+    tool_shape(cheek, 9, metal[2], angle, ox, oy);
     tool_shape(socket, 4, 0xb17a50, angle, ox, oy);
     tool_shape(socket_light, 4, 0xe2b17a, angle, ox, oy);
     tool_shape(arm, 5, 0x365f60, angle, ox, oy);
@@ -799,15 +1401,19 @@ static void draw_menu(Hit target) {
     gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
     gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
     gfx_text_center(cx, y + 12 * ui, 2 * ui, 0xffdfa1, menu == 1 ? "CHOOSE A BLOCK" : "GARDEN WORKSHOP");
+    char have[48];
+    scpy(have, "YOU HAVE A "); scat(have, pickaxes[g.tier]);
     gfx_text_center(cx, y + 34 * ui, ui, 0xb5d9c9, menu == 1 ?
-        "ARROWS CHOOSE  ENTER TAKES  I OR ESC CLOSES" : "AIM AT AN INGREDIENT WITH ITS PARTNER TOUCHING IT");
+        "ARROWS CHOOSE  ENTER TAKES  I OR ESC CLOSES" : g.survival ? have : "AIM AT AN INGREDIENT WITH ITS PARTNER TOUCHING IT");
     if (menu == 1) {
         for (int i = 0; i < MATERIALS - 1; i++) {
             int bx = x + (12 + i % 5 * 92) * ui, by = y + (53 + i / 5 * 38) * ui;
             gfx_rect(bx, by, 90 * ui, 36 * ui, i == cursor ? 0x425b59 : 0x30494f);
             frame(bx, by, 90 * ui, 36 * ui, i == cursor ? 0xffdb92 : 0x617a7b);
             cube(bx + 45 * ui, by + 7 * ui, i + 1);
-            gfx_text_center(bx + 45 * ui, by + 26 * ui, ui, 0xfff1d6, names[i + 1]);
+            int none = g.survival && !g.bag[i + 1];
+            gfx_text_center(bx + 45 * ui, by + 26 * ui, ui, none ? 0x90aaa8 : 0xfff1d6, names[i + 1]);
+            if (g.survival && !none) number(bx + 86 * ui, by + 4 * ui, g.bag[i + 1], 0xffdf9e);
         }
     } else {
         int first = cursor / 5 * 5;
@@ -817,21 +1423,32 @@ static void draw_menu(Hit target) {
             frame(x + 12 * ui, by, 460 * ui, 35 * ui, i == cursor ? 0xffdb92 : 0x617a7b);
             char n[] = { '1' + slot, 0 };
             gfx_text(x + 19 * ui, by + 14 * ui, ui, 0xffdf9e, n);
-            cube(x + 46 * ui, by + 9 * ui, recipes[i].result);
-            gfx_text(x + 66 * ui, by + 7 * ui, ui, 0xfff1d6, names[recipes[i].result]);
-            char line[48];
-            scpy(line, names[recipes[i].a]); scat(line, " + "); scat(line, names[recipes[i].b]);
+            int made = recipes[i].result, ready = can_craft(i, target);
+            cube(x + 46 * ui, by + 9 * ui, made);
+            char line[96], t[12];
+            scpy(line, made == STEW ? "MUSHROOM STEW - EAT IT NOW" : made > PICKAXE ? pickaxes[made - PICKAXE] : names[made]);
+            if (g.survival && recipes[i].n > 1) { scat(line, " X "); scat(line, num(t, recipes[i].n)); }
+            gfx_text(x + 66 * ui, by + 7 * ui, ui, 0xfff1d6, line);
+            line[0] = 0;
+            for (int k = 0; k < 2; k++) {
+                int from = k ? recipes[i].b : recipes[i].a;
+                if (k) scat(line, " + ");
+                if (g.survival) { scat(line, num(t, k ? recipes[i].nb : recipes[i].na)); scat(line, " "); }
+                scat(line, names[from]);
+                if (g.survival) { scat(line, " (HAVE "); scat(line, num(t, g.bag[from])); scat(line, ")"); }
+            }
             gfx_text(x + 66 * ui, by + 21 * ui, ui, 0xb5d9c9, line);
-            gfx_text(x + 426 * ui, by + 14 * ui, ui, ingredient(target, i).type ? 0xffdf9e : 0x90aaa8,
-                     ingredient(target, i).type ? "READY" : "NEEDS");
+            int owned = g.survival && made > PICKAXE && made < STEW && (int)g.tier >= made - PICKAXE;
+            gfx_text(x + 426 * ui, by + 14 * ui, ui, ready ? 0xffdf9e : 0x90aaa8, ready ? "READY" : owned ? "MADE" : "NEEDS");
         }
-        gfx_text_center(cx, y + 254 * ui, ui, 0xb5d9c9, "COMBINES THE PAIR AT YOUR CROSSHAIR. USES BOTH BLOCKS.");
-        char page[] = "RECIPES 1/3";
-        page[8] += cursor / 5;
+        gfx_text_center(cx, y + 254 * ui, ui, 0xb5d9c9, g.survival ? "USES BLOCKS FROM YOUR BAG. MAKE AS MANY AS YOU LIKE." :
+            "COMBINES THE PAIR AT YOUR CROSSHAIR. USES BOTH BLOCKS.");
+        char page[] = "RECIPES 1/5";
+        page[8] += cursor / 5; page[10] = '0' + recipe_count() / 5;
         gfx_text_center(cx, y + 266 * ui, ui, 0xffdf9e, page);
     }
     gfx_text_center(cx, y + bh - 18 * ui, ui, 0xffdf9e, menu == 1 ?
-        "ALL MATERIALS ARE UNLIMITED" : "UP/DOWN CHOOSE  1-5/ENTER CRAFT  B NEXT FIVE  C/ESC CLOSE");
+        g.survival ? "MINE AND CRAFT TO FILL YOUR BAG" : "ALL MATERIALS ARE UNLIMITED" : "UP/DOWN CHOOSE  1-5/ENTER CRAFT  B NEXT FIVE  C/ESC CLOSE");
 }
 static void draw_map(void) {
     int bw = 324 * ui, bh = 354 * ui, cx = W / 2;
@@ -843,7 +1460,7 @@ static void draw_map(void) {
     gfx_text_center(cx, y + 32 * ui, ui, 0xb5d9c9, "ARROW: YOU  RINGS: LINKS  LIGHTER: HIGHER");
     for (int z = 0; z < NZ; z++) for (int bx = 0; bx < NX; bx++) {
         int height = top_at(bx, z);
-        u32 color = height < 0 ? 0x172b34 : blend(colors[block_at(bx, height, z)], 0x172b34, 100 - height * 2);
+        u32 color = height < 0 ? 0x172b34 : blend(colors[item(block_at(bx, height, z))], 0x172b34, 100 - height * 2);
         int x0 = bx * size / NX, x1 = (bx + 1) * size / NX;
         int y0 = z * size / NZ, y1 = (z + 1) * size / NZ;
         gfx_rect(left + x0, top + y0, x1 - x0, y1 - y0, color);
@@ -874,6 +1491,17 @@ static void draw_map(void) {
     gfx_text_center(cx, y + 328 * ui, ui, 0xb5d9c9, position);
     gfx_text_center(cx, y + 341 * ui, ui, 0xffdf9e, "V OR ESC CLOSES - YOUR GARDEN IS PAUSED");
 }
+// Ten hearts and ten mushrooms; the spent ones go dark.
+static void draw_health(int left, int right, int y) {
+    static const char *shapes[2][6] = { { ".#.#.", "#####", "#####", ".###.", "..#..", "....." },
+                                        { ".###.", "#####", "#####", "..#..", "..#..", "....." } };
+    for (int kind = 0; kind < 2; kind++) for (int i = 0; i < MOST; i++) {
+        u32 c = i >= (int)(kind ? g.food : g.health) ? 0x3d5258 : kind ? 0xe0a56a : 0xe8706a;
+        int x = kind ? right - (i * 7 + 6) * ui : left + i * 7 * ui;
+        for (int v = 0; v < 5; v++) for (int u = 0; u < 5; u++)
+            if (shapes[kind][v][u] == '#') gfx_rect(x + u * ui, y + v * ui, ui, ui, c);
+    }
+}
 static void draw(void) {
     Hit target = aim();
     draw_view(target);
@@ -881,7 +1509,8 @@ static void draw(void) {
     draw_tool();
     gfx_rect(10 * ui, 10 * ui, 112 * ui, 31 * ui, 0x243c43);
     gfx_text(17 * ui, 15 * ui, 2 * ui, 0xffedc0, "MINE");
-    gfx_text(17 * ui, 32 * ui, ui, changed ? 0xe8c68c : 0xafd8c5, changed ? "UNSAVED GARDEN" : "GARDEN SAVED");
+    gfx_text(17 * ui, 32 * ui, ui, changed ? 0xe8c68c : 0xafd8c5, g.survival ? changed ? "UNSAVED WORLD" : "WORLD SAVED" :
+             changed ? "UNSAVED GARDEN" : "GARDEN SAVED");
     gfx_text_shadow(W - 100 * ui, 15 * ui, ui, 0xffffff, "F1 CONTROLS");
     gfx_text_shadow(W - 100 * ui, 28 * ui, ui, 0xffffff, "F5 SAVE  Q QUIT");
     int cx = W / 2, cy = H / 2;
@@ -895,12 +1524,24 @@ static void draw(void) {
     gfx_rect(cx - ui, cy - 5 * ui, 3 * ui, 11 * ui, 0x253741);
     gfx_rect(cx - 4 * ui, cy, 9 * ui, ui, target.type ? 0xffedb0 : 0xffffff);
     gfx_rect(cx, cy - 4 * ui, ui, 9 * ui, target.type ? 0xffedb0 : 0xffffff);
-    if (target.type) gfx_text_center(cx, cy + 13 * ui, ui, 0xfff5db,
-        lantern_link(target.x, target.y, target.z) ? "LANTERN LINK - T TO TRAVEL" : names[target.type]);
+    int animal = aimed_animal();
+    char label[48] = "";
+    if (animal >= 0) { scpy(label, animal_names[g.animal[animal].kind]); scat(label, " - F TO STROKE"); }
+    else if (target.type) scpy(label, lantern_link(target.x, target.y, target.z) ? "LANTERN LINK - T TO TRAVEL" :
+        target.type == WATER ? "WATER - X SCOOPS IT UP" : door(target.type) ? "DOOR - F OPENS AND SHUTS" : names[item(target.type)]);
+    if (label[0]) gfx_text_center(cx, cy + 13 * ui, ui, 0xfff5db, label);
     int sw = 77 * ui, sh = 42 * ui, bx = cx - sw * 5 / 2, by = H - 62 * ui;
     int first = (g.selected - 1) / 5 * 5 + 1;
-    char bank[] = "MATERIALS 1/7   B NEXT FIVE";
-    bank[10] = '1' + (g.selected - 1) / 5;
+    char bank[] = "MATERIALS 1/8   B NEXT FIVE";
+    bank[10] = '1' + (g.selected - 1) / 5; bank[12] = '0' + (MATERIALS - 1) / 5;
+    if (g.survival) {
+        gfx_rect(bx, by - 27 * ui, sw * 5 - 2 * ui, 11 * ui, 0x243c43);
+        draw_health(bx + 6 * ui, bx + sw * 5 - 8 * ui, by - 24 * ui);
+        if (hurt_time > 0) for (int i = 0; i < 4; i++) {
+            gfx_rect(i * 2 * ui, i * 2 * ui, W - i * 4 * ui, 2 * ui, 0xb8423e); gfx_rect(i * 2 * ui, H - (i + 1) * 2 * ui, W - i * 4 * ui, 2 * ui, 0xb8423e);
+            gfx_rect(i * 2 * ui, i * 2 * ui, 2 * ui, H - i * 4 * ui, 0xb8423e); gfx_rect(W - (i + 1) * 2 * ui, i * 2 * ui, 2 * ui, H - i * 4 * ui, 0xb8423e);
+        }
+    }
     gfx_rect(bx, by - 16 * ui, sw * 5 - 2 * ui, 14 * ui, 0x243c43);
     gfx_text_center(cx, by - 13 * ui, ui, 0xffdf9e, bank);
     for (int slot = 0; slot < 5; slot++) {
@@ -910,10 +1551,11 @@ static void draw(void) {
         char n[] = { (char)('1' + slot), 0 };
         gfx_text(x + 4 * ui, by + 4 * ui, ui, 0xe5d8bd, n);
         cube(mid, by + 10 * ui, i);
-        gfx_text_center(mid, by + 32 * ui, ui, 0xfff1d6, names[i]);
+        gfx_text_center(mid, by + 32 * ui, ui, g.survival && !g.bag[i] ? 0x90aaa8 : 0xfff1d6, names[i]);
+        if (g.survival && g.bag[i]) number(x + 71 * ui, by + 4 * ui, g.bag[i], 0xffdf9e);
     }
     gfx_rect(0, H - 14 * ui, W, 14 * ui, 0x243c43);
-    gfx_text_center(cx, H - 10 * ui, ui, 0xd7e1d4, "WASD WALK  SHIFT RUN  CTRL SNEAK  SPACE JUMP  X/E EDIT  I BLOCKS  P MATCH  C CRAFT  V MAP  T LINK");
+    gfx_text_center(cx, H - 10 * ui, ui, 0xd7e1d4, "WASD WALK  SHIFT RUN  CTRL SNEAK  SPACE JUMP  X/E EDIT  F USE  I BLOCKS  C CRAFT  V MAP  T LINK");
     if (menu == 3) draw_map();
     else if (menu) draw_menu(target);
     if (notice[0]) {
@@ -922,18 +1564,21 @@ static void draw(void) {
         gfx_text_center(cx, 21 * ui, ui, 0xffdf9e, notice);
     }
     if (help) {
-        int bw = 300 * ui, bh = 303 * ui, x = cx - bw / 2, y = cy - bh / 2;
+        int bw = 300 * ui, bh = 314 * ui, x = cx - bw / 2, y = cy - bh / 2;
         gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
         gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
         gfx_text_center(cx, y + 13 * ui, 5 * ui, 0xffdfa1, "MINE");
         gfx_text_center(cx, y + 56 * ui, ui, 0xb5d9c9, "YOUR OWN LITTLE SKY");
-        static const char *lines[] = {
-            "A floating garden. An endless bag of blocks.", "No hurry. Make a place you would like to stay.",
+        const char *lines[] = {
+            g.survival ? "Survival. You start with nothing at all." : "A floating garden. An endless bag of blocks.",
+            g.survival ? "Fell a tree, then craft a stone pickaxe." : "No hurry. Make a place you would like to stay.",
             "W A S D     walk, hold SHIFT to sprint", "CTRL        sneak safely along ledges",
             "ARROWS      look around and up or down",
             "SPACE       jump, walk off an edge to drop", "X / E       remove / place the aimed-at block",
+            "F           use doors, stroke animals, eat",
             "B / 1 - 5   next five blocks / choose one", "I           open the full block picker",
-            "P           match the block you aim at", "C           craft with two touching blocks",
+            "P           match the block you aim at",
+            g.survival ? "C           craft from your bag" : "C           craft with two touching blocks",
             "V           map: your garden from above",
             "T           travel: lantern on copper",
             "N           skip to night, or to morning",
@@ -941,12 +1586,17 @@ static void draw(void) {
             "M           sound off / on", "F5          save your garden",
             "Q / ESC     save and return to the shell"
         };
-        for (int i = 0; i < 18; i++) gfx_text(x + 14 * ui, y + (75 + i * 11) * ui, ui, i < 2 ? 0xadd0c3 : 0xf2e9d5, lines[i]);
-        gfx_text_center(cx, y + 284 * ui, ui, 0xffdf9e, "ENTER TO PLAY    F1 SHOWS THESE CONTROLS");
+        for (int i = 0; i < 19; i++) gfx_text(x + 14 * ui, y + (75 + i * 11) * ui, ui, i < 2 ? 0xadd0c3 : 0xf2e9d5, lines[i]);
+        gfx_text_center(cx, y + 295 * ui, ui, 0xffdf9e, "ENTER TO PLAY    F1 SHOWS THESE CONTROLS");
     }
     gfx_show();
 }
 
+static int swimming(void) { return water(block_at(floori(g.x), floori(g.y - EYE_HEIGHT + 0.5f), floori(g.z))); }
+static int on_ladder(void) {
+    return ladder(block_at(floori(g.x), floori(g.y - EYE_HEIGHT + 0.1f), floori(g.z))) ||
+           ladder(block_at(floori(g.x), floori(g.y - 0.5f), floori(g.z)));
+}
 static void move_player(float dt, int jump) {
     float oldx = g.x, oldy = g.y, oldz = g.z, oldyaw = g.yaw, oldpitch = g.pitch;
     g.yaw += game_axis(K_LEFT, K_RIGHT, 0, 0) * dt * 1.7f;
@@ -963,8 +1613,12 @@ static void move_player(float dt, int jump) {
     // Small physics steps keep falls and jumps from tunnelling through blocks on slow frames.
     int steps = (int)(dt / 0.01f) + 1;
     float step = dt / steps;
+    static int was_swimming;
     for (int i = 0; i < steps; i++) {
-        float speed = length > 0 ? step * pace / length : 0;
+        int swim = swimming(), climb = on_ladder(), up = key_held(' '), blocked = 0;
+        if (swim && !was_swimming && velocity_y < -4) sound_play(splash_sound);
+        was_swimming = swim;
+        float speed = length > 0 ? step * (swim ? pace * 0.6f : pace) / length : 0;
         float s = (float)m_sin(g.yaw), c = (float)m_cos(g.yaw);
         float dx = (forward * s + side * c) * speed, dz = (forward * c - side * s) * speed;
         // Guard only grounded steps. Jumping or losing the floor still permits falling.
@@ -978,11 +1632,20 @@ static void move_player(float dt, int jump) {
                 clear_at(g.x, raised, g.z) && clear_at(x, raised, z)) y = raised;
             if (clear_at(x, y, z) && (!guard || !clear_at(x, y - 0.05f, z))) {
                 g.x = x; g.y = y; g.z = z;
-            }
+            } else blocked = 1;
+        }
+        // Space, or walking into it, climbs a ladder; Ctrl holds on; otherwise you slide down.
+        // In water Space swims up, and out over a bank you are pushing against.
+        float pull = 18;
+        if (climb) { velocity_y = up || (blocked && forward > 0) ? 3 : sneak ? 0 : -2.5f; pull = 0; }
+        else if (swim) {
+            if (up && blocked) velocity_y = 5.5f;
+            else velocity_y += ((up ? 3 : -1.5f) - velocity_y) * (step * 8 > 1 ? 1 : step * 8);
+            pull = 0;
         }
         if (velocity_y <= 0 && !clear_at(g.x, g.y - 0.001f, g.z)) velocity_y = 0;
         else {
-            velocity_y -= 18 * step;
+            velocity_y -= pull * step;
             if (velocity_y < -18) velocity_y = -18;
             float dy = velocity_y * step;
             if (clear_at(g.x, g.y + dy, g.z)) g.y += dy;
@@ -994,7 +1657,10 @@ static void move_player(float dt, int jump) {
                     else hi = mid;
                 }
                 g.y += dy * lo;
+                // Speed tells the height fallen. Up to three blocks does no harm.
+                float fell = velocity_y < 0 ? velocity_y * velocity_y / 36 : 0;
                 velocity_y = 0;
+                if (g.survival && fell > 3.4f) { hurt((int)(fell - 2.4f)); return; }
             }
         }
     }
@@ -1006,19 +1672,25 @@ static void move_player(float dt, int jump) {
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     new_seed = (u32)rnd(2147483647);
-    if (args[0]) {
-        int random = seq(args, "random");
+    const char *which = args, *word = "survival";
+    while (*word && *which == *word) { which++; word++; }
+    if (!*word && (!*which || *which == ' ')) {
+        new_survival = 1; scpy(save_path, "/home/.mine-survival");
+        while (*which == ' ') which++;
+    } else which = args;
+    if (*which) {
+        int random = seq(which, "random");
         if (!random) {
             new_seed = 0;
-            for (const char *p = args; *p; p++) {
+            for (const char *p = which; *p; p++) {
                 if (*p < '0' || *p > '9' || new_seed > (2147483647u - (*p - '0')) / 10) {
-                    print("usage: mine [seed 0..2147483647 | random]\n"); return 1;
+                    print("usage: mine [survival] [seed 0..2147483647 | random]\n"); return 1;
                 }
                 new_seed = new_seed * 10 + *p - '0';
             }
         }
         do {
-            char n[12]; scpy(save_path, "/home/.mine-"); scat(save_path, num(n, (int)new_seed));
+            char n[12]; scpy(save_path, new_survival ? "/home/.mine-survival-" : "/home/.mine-"); scat(save_path, num(n, (int)new_seed));
             if (!random || !kind(save_path)) break;
             new_seed = (u32)rnd(2147483647);
         } while (1);
@@ -1048,9 +1720,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
             }
             if (menu) {
                 if (k == K_ESC || k == (menu == 1 ? 'i' : 'c')) menu = 0;
-                else if (k == K_UP) cursor = (cursor + (menu == 1 ? MATERIALS - 6 : RECIPES - 1)) % (menu == 1 ? MATERIALS - 1 : RECIPES);
-                else if (k == K_DOWN) cursor = (cursor + (menu == 1 ? 5 : 1)) % (menu == 1 ? MATERIALS - 1 : RECIPES);
-                else if (menu == 2 && k == 'b') cursor = (cursor + 5) % RECIPES;
+                else if (k == K_UP) cursor = (cursor + (menu == 1 ? MATERIALS - 6 : recipe_count() - 1)) % (menu == 1 ? MATERIALS - 1 : recipe_count());
+                else if (k == K_DOWN) cursor = (cursor + (menu == 1 ? 5 : 1)) % (menu == 1 ? MATERIALS - 1 : recipe_count());
+                else if (menu == 2 && k == 'b') cursor = (cursor + 5) % recipe_count();
                 else if (menu == 1 && k == K_LEFT) cursor = cursor / 5 * 5 + (cursor % 5 + 4) % 5;
                 else if (menu == 1 && k == K_RIGHT) cursor = cursor / 5 * 5 + (cursor % 5 + 1) % 5;
                 else if (k == '\r' || k == '\n' || k == ' ' || (menu == 2 && k >= '1' && k <= '5')) {
@@ -1075,14 +1747,23 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
                 day = night ? 0.8f : 0.06f;
                 message(night ? "NIGHT FALLS - LANTERNS LIGHT THE WAY" : "GOOD MORNING");
             }
-            else if (k == 'i' || k == 'c') { menu = k == 'i' ? 1 : 2; cursor = menu == 1 ? (int)g.selected - 1 : 0; redraw = 1; jump = 0; }
+            else if (k == 'i' || k == 'c') { menu = k == 'i' ? 1 : 2; cursor = menu == 1 ? (int)g.selected - 1 : g.survival ? GARDEN_RECIPES : 0; redraw = 1; jump = 0; }
             else if (k == 'p') {
                 Hit h = aim();
                 if (h.type == BEDROCK) message("BEDROCK IS THE PERMANENT WORLD BOUNDARY");
-                else if (h.type) { g.selected = h.type; changed = redraw = 1; message("MATCHED THE BLOCK AT YOUR CROSSHAIR"); }
+                else if (h.type) { g.selected = item(h.type); changed = redraw = 1; message("MATCHED THE BLOCK AT YOUR CROSSHAIR"); }
                 else message("AIM AT A BLOCK WITHIN SEVEN PACES");
             }
-            else if (k == 'b') { g.selected = 1 + (g.selected - 1 + 5) % (MATERIALS - 1); changed = redraw = 1; }
+            else if (k == 'b') {
+                // In survival, on to the next row that holds anything.
+                for (int row = 0, any = !g.survival; row < (MATERIALS - 1) / 5; row++) {
+                    g.selected = 1 + (g.selected - 1 + 5) % (MATERIALS - 1);
+                    for (int i = 0; i < 5; i++) any |= g.bag[(g.selected - 1) / 5 * 5 + 1 + i];
+                    if (any) break;
+                }
+                changed = redraw = 1;
+            }
+            else if (k == 'f') use();
             else if (k >= '1' && k <= '5') { g.selected = (g.selected - 1) / 5 * 5 + k - '0'; changed = redraw = 1; }
             else if (k == 'x' || k == 'e') edit(k == 'e');
             else if (k == K_F5) save_world();
@@ -1090,8 +1771,12 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         if (done) break;
         if (!help && !menu) {
             move_player(dt, jump);
-            // The sky moves on even while you stand still, and fireflies ten times a second.
-            int rate = fireflies() ? DAY_SECONDS * 10 : 300, step = (int)(day * rate);
+            if (g.survival) live(dt);
+            if (g.animals) move_animals(dt);
+            static float flowing;
+            if ((flowing += dt) > 0.2f) { flowing = 0; if (water_stale && flow()) changed = redraw = 1; }
+            // The sky moves on even while you stand still; fireflies, animals and ripples, faster.
+            int rate = fireflies() || sees_animals ? DAY_SECONDS * 10 : sees_water ? DAY_SECONDS * 4 : 300, step = (int)(day * rate);
             day += dt / DAY_SECONDS;
             if (day >= 1) day -= 1;
             if (step != (int)(day * rate)) redraw = 1;

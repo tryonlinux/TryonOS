@@ -3,6 +3,9 @@ MINE - your own little sky
   mine
   mine random
   mine 12345
+  mine survival
+  mine survival random
+  mine survival 12345
 
 A small original first-person block-building sandbox. Explore eleven
 floating garden islands, carve away their stone, plant flowers and build
@@ -29,6 +32,30 @@ mushrooms light the dark. The first island's opening is close to where you
 start. Dropping in never hurts, but bring blocks to climb out. Gardens made
 before caves keep their terrain; run "mine random" to go exploring.
 
+New worlds also have ponds, streams that fall off the island edges, and
+snow on the highest island.
+
+SURVIVAL
+"mine survival" is a separate world where you start with an empty bag. It
+saves in /home/.mine-survival; add a seed or "random" for more worlds, in
+/home/.mine-survival-NUMBER. Your gardens keep their unlimited blocks.
+Mined blocks go into your bag and placing takes them out. Harder blocks need
+several strikes: cracks show how far you have got. Better pickaxes need
+fewer strikes and open up better ores:
+  stone pickaxe    3 stone + 2 timber     mines copper ore
+  copper pickaxe   3 copper + 2 timber    mines iron ore
+  iron pickaxe     3 iron + 2 timber      mines crystal ore
+  crystal pickaxe  3 crystal + 2 timber   the fastest
+C crafts straight from the bag, and pickaxes are on the first page it shows.
+One pair often makes several blocks. B skips rows you have nothing in.
+Hearts are on the left above the blocks and food is on the right. Falls of
+more than three blocks hurt, unless you land in water. Food runs down slowly;
+F eats a sunbloom (1), mushroom (2) or glowcap (3) you have selected, and a
+stew from the workshop gives 6. Hearts come back while you are well fed.
+Hunger alone never finishes you off, and there are no monsters. If you do run
+out of hearts you wake where you started, with your bag. Plants, and now and
+then a tree, grow back on open moss away from you.
+
   Enter           leave the opening controls and start playing
   W / S           walk forward / backward
   A / D           walk sideways
@@ -38,9 +65,10 @@ before caves keep their terrain; run "mine random" to go exploring.
   Space           jump (release before jumping again)
   X               remove the block under the crosshair
   E               place a block against the face under the crosshair
+  F               open or shut a door, stroke an animal, eat (survival)
   1 - 5           choose a block from the current row
-  B               show the next five materials (wraps after row 7)
-  I               full 35-material picker: arrows choose, Enter takes
+  B               show the next five materials (wraps after row 8)
+  I               full 40-material picker: arrows choose, Enter takes
   P               select the material under the crosshair
   C               open the garden workshop (crafting recipes)
   V               overhead map; V, Enter or Esc closes it
@@ -64,9 +92,8 @@ does not cancel a jump, stop a fall already underway, or replace a floor
 you mine away. Your standing height stays the same.
 Falling off an island lands you on the bedrock floor below. You can walk
 there and build steps back up, or in new worlds find a lantern link on the
-floor and press T until it brings you to an island; falling does not
-damage you or your garden.
-There is no hunger or combat. Materials are unlimited. Blocks
+floor and press T until it brings you to an island. In a garden falling
+does no harm, there is no hunger, and materials are unlimited. Blocks
 within seven paces can be changed; the aimed-at block has a light border.
 You cannot walk through blocks or place one around yourself. The world is
 96 x 40 x 96 blocks, including the empty sky around the islands: over
@@ -84,7 +111,7 @@ it night, with a sunset, moon and stars. It pauses with the menus. Each
 visit starts in the morning; the time of day is not saved. Nothing
 dangerous comes out at night, only fireflies over open moss.
 
-There are 35 building materials, in seven rows:
+There are 40 building materials, in eight rows:
   1. moss, stone, timber, clay, lantern
   2. earth, leaves, sand, snow, brick
   3. slate, marble, cobble, basalt, sandstone
@@ -92,6 +119,7 @@ There are 35 building materials, in seven rows:
   5. white tile, red tile, plaster, cork, carved wood
   6. sunbloom, grass tuft, mushroom, fern, stone slab
   7. copper ore, iron ore, crystal ore, glowcap, glass
+  8. door, ladder, fence, water, wool
 Press B for the next row, then 1-5 to select within it. The highlighted
 slot stays selected when rows change. Glass is solid but you can see and
 light passes through it; crystal is a solid decorative block. Sand and snow
@@ -105,6 +133,24 @@ automatically climbs each half-block rise when there is headroom. You still
 need Space to jump up a full block. Low roofs stop the climb, and you cannot
 step up while airborne. Walk normally to go down stairs; Ctrl still guards
 unsupported drops, including downward half-steps.
+
+A door fills two cells and faces the way you do. F opens and shuts it.
+Hang a ladder on the side of a block; placing another on it carries it one
+higher. Walk into a ladder or hold Space to climb, Ctrl holds on, and
+otherwise you slide down. Fences join to each other, to doors and to solid
+blocks. They are too tall to jump, for you and for animals.
+
+Water spreads four cells from where you place it, runs off ledges and falls.
+It stops at anything solid, plants included. With water selected, X scoops
+its source back up and the rest dries away; blocks can also be placed into
+water. You sink slowly: hold Space to swim up, and push against a bank with
+Space held to climb out.
+
+Three kinds of animals live on the moss: woollies, hoplings and mossbacks.
+Hold any plant and they come to you. F strokes one, and in survival a woolly
+gives 2 wool each time its coat has grown back. Nothing can hurt them. They
+keep off ledges and out of water, and a fence keeps them in. Where they are
+is saved with your world. Gardens from before animals gain some.
 
 Press V to see your garden from above. North is at the top, east is right,
 and the gold arrow marks your position and facing direction. Each square
@@ -135,7 +181,7 @@ the view only: it does not move you and is not stored in your saved garden.
 
 The picker and workshop pause movement. Esc or the menu's opening key
 closes it without quitting. In the workshop, Up/Down chooses a recipe and
-Enter crafts; B turns between three pages of five recipes. Up/Down also
+Enter crafts; B turns between five pages of five recipes. Up/Down also
 crosses pages and wraps at either end. Keys 1-5 craft the numbered recipe
 on the page you are viewing. Place its two ingredients so they touch faces,
 then aim at either one within seven paces:
@@ -157,16 +203,30 @@ then aim at either one within seven paces:
   crystal ore + stone  -> crystal
   sand + timber        -> glass
   mushroom + crystal   -> glowcap
+  Page 4:
+  stone + stone      -> stone slab
+  stone + earth      -> cobble
+  stone + clay       -> slate
+  stone + snow       -> marble
+  slate + stone      -> basalt
+  Page 5:
+  timber + carved wood -> door
+  timber + grass tuft  -> ladder
+  timber + timber      -> fence
+  water + earth        -> clay
+  copper + clay        -> blue tile
 Crafting replaces the aimed-at block with the result and consumes one
-matching neighbour. It also selects the result for further building.
+matching neighbour. It also selects the result for further building. Doors
+and ladders are only selected, for you to place where you want them.
 Diagonal blocks do not count. A missing ingredient changes nothing.
-Crafting is optional: the same finished blocks are in the unlimited picker.
+In a garden crafting is optional: the picker has the same blocks, unlimited.
 
 Mining, placing, jumping and crafting have distinct short sound cues, and
 striking ore rings.
-Your steel-headed pickaxe has a wooden handle and copper socket. It draws
-back, strikes and returns when you press X, and bobs as you walk.
-M toggles them off or on for this session. Sound uses the OS audio service
+Your pickaxe has a steel head in a garden; in survival it shows the best one
+you have made. It draws back, strikes and returns when you press X, and bobs
+as you walk.
+M turns sound off or on for this session. Sound uses the OS audio service
 where available, otherwise the PC speaker. A remote VNC screen alone does
 not carry audio; the emulator's frontend needs an audio connection too.
 
@@ -180,10 +240,10 @@ when you save. Save before switching off. If saving fails, the
 game says so; quitting then asks whether to keep building or leave without
 saving. An unreadable or incompatible save is left untouched. To start
 over, quit, then rename /home/.cairn to keep it or delete it yourself.
-The version-three save adds the seed without moving any saved blocks.
-Versions one and two load without replacing terrain or inventing a seed.
-Older game binaries cannot load version-three saves; keep a backup before
-switching back to an older binary.
+Saves are now version four, which adds the bag, health and animals after
+the blocks. Versions one to three load with every block kept, and without
+inventing a seed. Older game binaries cannot load version-four saves; keep
+a backup before switching back to an older binary.
 
 Pixel graphics are required. The world renders at half the screen's width
 and height, up to 512 x 320, then scales to fit; the interface stays sharp.

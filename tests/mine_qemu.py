@@ -16,6 +16,16 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NX, NY, NZ = 96, 40, 96
 GRID_END = 32 + NX * NY * NZ
+SAVE_END = GRID_END + 4 + 16 + 128 + 16 * 20 + 4  # seed, survival state, bag, animals, how many
+
+
+def bag(data, material):
+    return struct.unpack_from('<H', data, GRID_END + 20 + material * 2)[0]
+
+
+def state(data):
+    """survival, pickaxe tier, health, food"""
+    return struct.unpack_from('<4I', data, GRID_END + 4)
 
 
 def wait_for(fn, description, timeout=35):
@@ -43,7 +53,8 @@ def main():
     (disk / 'home').mkdir()
     (disk / 'home/.screen').write_text('game=640x480\n')
     for src, dst in [('EFI/BOOT/BOOTX64.EFI', 'EFI/BOOT/BOOTX64.EFI'),
-                     ('bin/games/mine.efi', 'bin/games/mine.efi'), ('bin/date.efi', 'bin/date.efi')]:
+                     ('bin/games/mine.efi', 'bin/games/mine.efi'), ('bin/date.efi', 'bin/date.efi'),
+                     ('bin/cp.efi', 'bin/cp.efi')]:
         shutil.copy(ROOT / 'build' / src, disk / dst)
     saved = disk / 'home/.cairn'
     qmp_path = work / 'qmp.sock'
@@ -115,14 +126,14 @@ def main():
         keys('ret', '5', 'f5')
         before = wait_for(read_save, 'initial garden save')[32:GRID_END]
         # Picker navigation wraps both axes; Escape cancels without quitting or editing.
-        keys('i', 'up', 'up', 'up', 'right', 'left', 'ret', 'f5')
+        keys('i', 'up', 'up', 'up', 'up', 'right', 'left', 'ret', 'f5')
         assert struct.unpack_from('<I', read_save(), 28)[0] == 25, 'picker did not select carved wood'
         picker_before = read_save()
         keys('i', 'down', 'w', 'x', 'e', 'esc', 'f5')
         assert read_save() == picker_before, 'cancelled picker moved, edited or changed selection'
         keys('e', '1', 'p', 'f5')
         assert struct.unpack_from('<I', read_save(), 28)[0] == 25, 'P did not match the placed carved wood'
-        keys('x', 'i', 'down', 'down', 'down', 'spc', 'f5')
+        keys('x', 'i', 'down', 'down', 'down', 'down', 'spc', 'f5')
         assert read_save()[32:GRID_END] == before, 'matching or picker confirmation changed blocks'
         assert struct.unpack_from('<I', read_save(), 28)[0] == 5, 'picker Space confirmation failed'
         map_before = read_save()
@@ -135,7 +146,7 @@ def main():
         for _ in range(2):  # to night, then back to morning
             keys('n', 'f5')
             assert read_save() == map_before, 'changing the time of day changed the saved garden'
-        keys('b', 'b', 'b', 'b', 'b', 'b', 'b', 'f5')
+        keys(*['b'] * 8, 'f5')
         assert struct.unpack_from('<I', read_save(), 28)[0] == 5, 'material rows did not wrap to the original slot'
         for page in range(5):
             for slot in range(1, 6):
@@ -183,11 +194,11 @@ def main():
             time.sleep(1)
             keys('q')
             data = wait_for(lambda: path.exists() and path.read_bytes(), 'seeded garden save')
-            assert len(data) == GRID_END + 4 and struct.unpack_from('<I', data, 4)[0] == 3
+            assert len(data) == SAVE_END and struct.unpack_from('<I', data, 4)[0] == 4
             assert struct.unpack_from('<I', data, GRID_END)[0] == seed, 'seed was not persisted'
             assert read_save() == original, 'trying a seed overwrote the original garden'
-            for material in (31, 32, 33, 34):
-                assert material in data[32:GRID_END], ('new world lacks an ore or cave plant', seed, material)
+            for material in (31, 32, 33, 34, 39):
+                assert material in data[32:GRID_END], ('new world lacks an ore, cave plant or water', seed, material)
             if seed in generated:
                 assert data == generated[seed], 'same seed did not generate the same world'
             generated[seed] = data
@@ -243,8 +254,10 @@ def main():
         time.sleep(2)
         assert read_save() == legacy, 'loading alone rewrote the original save'
         keys('q')
-        data = wait_for(lambda: (s := read_save()) and len(s) == GRID_END + 4 and s, 'expanded save')
-        assert struct.unpack_from('<I', data, 4)[0] == 3
+        data = wait_for(lambda: (s := read_save()) and len(s) == SAVE_END and s, 'expanded save')
+        assert struct.unpack_from('<I', data, 4)[0] == 4
+        assert struct.unpack_from('<I', data, SAVE_END - 4)[0], 'old garden gained no animals'
+        assert state(data)[0] == 0, 'old garden turned into survival'
         assert struct.unpack_from('<I', data, GRID_END)[0] == 0xffffffff, 'old garden gained an invented seed'
         assert data[8:32] == legacy[8:32], 'migration moved the player or changed selection'
         for y in range(24):
@@ -442,14 +455,15 @@ def main():
         time.sleep(1)
         baseline = snapshot()
         assert abs(baseline[1] - 9.4) < .02, ('legacy player did not stand on the ledge', baseline)
+        hold = 1.4  # a shorter one spans so few frames that a slow one upsets the comparison
         held('a', True)
-        time.sleep(.7)
+        time.sleep(hold)
         held('a', False)
         walked = snapshot()
         walk_distance = baseline[0] - walked[0]
         held('shift', True)
         held('d', True)
-        time.sleep(.7)
+        time.sleep(hold)
         held('d', False)
         held('shift', False)
         sprinted = snapshot()
@@ -459,7 +473,7 @@ def main():
         # Right Shift must also work, including uppercase movement input.
         held('shift_r', True)
         held('a', True)
-        time.sleep(.7)
+        time.sleep(hold)
         held('a', False)
         right_sprint = snapshot()
         assert 1.35 < (sprinted[0] - right_sprint[0]) / walk_distance < 2.25, 'Right Shift did not sprint'
@@ -548,10 +562,12 @@ def main():
 
     # Each recipe is exercised through the public controls, with its ingredients in
     # alternating order. A diagonal match and an incorrect recipe must change nothing.
-    for index, (a, b, result) in enumerate([
+    # Of the last two pages: two of the same block, a door (only put in your hand), and the last.
+    for index, (a, b, result) in [*enumerate([
             (3, 2, 25), (4, 8, 10), (16, 19, 5), (8, 9, 21), (2, 7, 1),
             (2, 8, 15), (16, 17, 18), (9, 4, 23), (3, 7, 24), (19, 4, 22),
-            (31, 3, 16), (32, 3, 17), (33, 2, 19), (8, 3, 35), (28, 19, 34)]):
+            (31, 3, 16), (32, 3, 17), (33, 2, 19), (8, 3, 35), (28, 19, 34)]),
+            (15, (2, 2, 30)), (20, (3, 25, 36)), (24, (16, 4, 20))]:
         blocks = bytearray(NY * NZ * NX)
         for z in range(9, 17):
             for x in range(17, 24):
@@ -575,13 +591,13 @@ def main():
                 for _ in range(index):
                     keys('down')
                 keys('ret')
-            elif index == 14:
-                keys('up', 'ret')  # the last recipe is on the third page
+            elif index == 24:
+                keys('up', 'ret')  # the last recipe is on the fifth page
             else:
-                keys(*['b'] * (index // 5 + 3), str(index % 5 + 1))  # once around every page first
+                keys(*['b'] * (index // 5 + 5), str(index % 5 + 1))  # once around every page first
             keys('f5')
             expected = bytearray(blocks)
-            expected[target] = result
+            expected[target] = 0 if result == 36 else result
             expected[partner] = 0
             wait_for(lambda: read_save()[32:GRID_END] == expected, f'crafting recipe {index + 1}')
             assert struct.unpack_from('<I', read_save(), 28)[0] == result, 'crafted result not selected'
@@ -626,6 +642,143 @@ def main():
         keys('q')
 
     boot(zoom_reach)
+
+    # The eighth page: doors, ladders, fences, water and wool, through a block's side.
+    blocks = bytearray(NY * NZ * NX)
+    for z in range(6, 22):
+        for x in range(12, 30):
+            blocks[(6 * NZ + z) * NX + x] = 14
+    wall = (8 * NZ + 14) * NX + 20
+    blocks[wall] = 10
+    cell, above = wall - NX, wall - NX + NZ * NX
+    saved.write_bytes(struct.pack('<II5fI', 0x4e524143, 2, 20.15, 8.401, 10.5, 0, 0, 1) + blocks)
+
+    def pieces(keys, qmp):
+        def becomes(changes, description):
+            expected = bytearray(blocks)
+            for at, material in changes.items():
+                expected[at] = material
+
+            def saved_blocks():
+                keys('f5')
+                return read_save()[32:GRID_END] == expected
+            wait_for(saved_blocks, description)
+
+        keys('m', 'i', 'n', 'e', 'ret')
+        time.sleep(1)
+        keys('ret', *['b'] * 7, 'e')
+        becomes({cell: 36, above: 36}, 'a door fills two cells')
+        keys('f')
+        becomes({cell: 42, above: 42}, 'F opens both halves')
+        keys('f')
+        becomes({cell: 36, above: 36}, 'F shuts both halves')
+        keys('x')
+        becomes({}, 'mining a door takes both halves')
+        keys('2', 'e')
+        becomes({cell: 43}, 'a ladder hangs on the block behind it')
+        keys('x', '5', 'e')
+        becomes({cell: 40}, 'wool')
+        keys('x', '4', 'e')
+        # Placed in mid air it runs one cell, falls to the floor, and spreads from there.
+        floor = cell - NZ * NX + 32
+
+        def spread():
+            keys('f5')
+            data = read_save()
+            return data[cell + 32 - NX] == 49 and data[floor] == 50 and data[floor - 2 * NX] == 49 and data[floor - 5 * NX] == 46
+        wait_for(spread, 'water spreads and falls')
+        keys('x')
+        becomes({}, 'scooping up a spring dries up everything it fed')
+        keys('3', 'e')
+        becomes({cell: 38}, 'a fence')
+        keys('q')
+
+    boot(pieces)
+
+    # Survival: eat, strike stone four times, craft a pickaxe that needs only three.
+    blocks[wall] = 2
+    blocks[wall + NX] = 2
+    carried = [0] * 64
+    carried[2], carried[3], carried[28] = 5, 5, 2
+    saved_as = disk / 'home/.mine-survival'
+
+    def survival_save(pitch):
+        return (struct.pack('<II5fI', 0x4e524143, 4, 20.5, 8.401, 10.5, 0, pitch, 28) + blocks +
+                struct.pack('<5I64H', 5, 1, 0, 10, 5, *carried) +
+                struct.pack('<4fI', 20.5, 7.001, 12.3, 3, 0) + bytes(15 * 20) + struct.pack('<I', 1))
+    saved_as.write_bytes(survival_save(-.46))
+
+    def brushing(keys, qmp):
+        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'ret')
+        time.sleep(1)
+        keys('ret', 'f', 'f', 'q')
+        data = saved_as.read_bytes()
+        assert bag(data, 40) == 2 and bag(data, 28) == 2, 'brushing a woolly twice did not give wool just once'
+
+    boot(brushing)
+    saved_as.write_bytes(survival_save(0))
+
+    def survival(keys, qmp):
+        def now():
+            keys('f5')
+            return saved_as.read_bytes()
+
+        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'ret')
+        time.sleep(1)
+        keys('ret', 'f')
+        data = now()
+        assert state(data)[3] == 7 and bag(data, 28) == 1, ('eating a mushroom', state(data))
+        keys('x', 'x', 'x')
+        data = now()
+        assert data[32:GRID_END] == blocks and bag(data, 2) == 5, 'stone broke too soon with a wooden pickaxe'
+        keys('x')
+        data = now()
+        assert data[32 + wall] == 0 and bag(data, 2) == 6, 'the fourth strike did not put stone in the bag'
+        keys('c', '1', '1', 'esc')
+        data = now()
+        assert state(data)[1] == 1 and bag(data, 2) == 3 and bag(data, 3) == 3, 'pickaxe cost or repeat craft was wrong'
+        keys('x', 'x')
+        assert now()[32 + wall + NX] == 2
+        keys('x')
+        data = now()
+        assert data[32 + wall + NX] == 0 and bag(data, 2) == 4, 'a stone pickaxe did not take three strikes'
+        keys('q')
+        before = saved_as.read_bytes()
+        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'ret')
+        time.sleep(1)
+        keys('q')
+        assert saved_as.read_bytes() == before, 'survival did not reload unchanged'
+        # A numbered survival world is separate, and starts with an empty bag.
+        numbered = disk / 'home/.mine-survival-42'
+        keys('m', 'i', 'n', 'e', 'spc', *'survival', 'spc', '4', '2', 'ret')
+        time.sleep(1)
+        keys('q')
+        data = wait_for(lambda: numbered.exists() and numbered.read_bytes(), 'numbered survival world')
+        assert state(data) == (1, 0, 10, 10) and not any(bag(data, i) for i in range(64)), 'survival started with something'
+        assert data[32:GRID_END] == generated[42][32:GRID_END], 'survival changed the seed\'s terrain'
+
+    boot(survival)
+
+    # A version-three garden keeps its seed and every block, and gains animals.
+    path = disk / 'home/.mine-42'
+    data = generated[42]
+    path.write_bytes(data[:4] + struct.pack('<I', 3) + data[8:GRID_END + 4])
+
+    def version_three(keys, qmp):
+        keys('m', 'i', 'n', 'e', 'spc', '4', '2', 'ret')
+        time.sleep(1)
+        keys('q')
+        # The upgrade grows the file without needing another cluster, and QEMU's host-directory
+        # disk leaves the host's copy at its old length then. A new file made inside the OS
+        # shows what was really saved.
+        upgraded = disk / 'home/upgraded'
+        keys('c', 'p', 'spc', 'dot', *'mine', 'minus', '4', '2', 'spc', *'upgraded', 'ret')
+        data3 = wait_for(lambda: upgraded.exists() and len(upgraded.read_bytes()) == SAVE_END and upgraded.read_bytes(),
+                         'version-three garden')
+        assert data3[8:GRID_END + 4] == data[8:GRID_END + 4] and state(data3)[0] == 0, 'version-three garden changed'
+        assert struct.unpack_from('<I', data3, SAVE_END - 4)[0] == 16, 'version-three garden has no animals'
+
+    boot(version_three)
     saved.write_bytes(b'not a valid garden')
 
     def corrupt(keys, qmp):
@@ -636,7 +789,7 @@ def main():
         assert read_save() == b'not a valid garden', 'unreadable garden was overwritten'
 
     boot(corrupt)
-    print('mine: reproducible/separate/random seeded worlds, invalid seeds, all 35 materials, cutout/slab edits, expanded coordinates, lantern links/safe landings, bedrock floor/four walls, picker/cancel, matching, map, zoom/reach, time of day, caves and ores in new worlds, fifteen recipes, save/load, lossless migration, automatic half steps/headroom/full-height jumps, sprint/sneak, jump/land, ledge drop, keyboard handoff and bad-save protection passed')
+    print('mine: reproducible/separate/random seeded worlds, invalid seeds, all 40 materials, cutout/slab edits, expanded coordinates, lantern links/safe landings, bedrock floor/four walls, picker/cancel, matching, map, zoom/reach, time of day, caves and ores in new worlds, recipes on every garden page, doors, ladders, fences, flowing water, survival mining/food/crafting/animals, save/load, lossless migration, automatic half steps/headroom/full-height jumps, sprint/sneak, jump/land, ledge drop, keyboard handoff and bad-save protection passed')
     print('Disposable disk and firmware log:', work)
 
 

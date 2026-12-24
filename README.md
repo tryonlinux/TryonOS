@@ -105,7 +105,7 @@ booting and the low-level pieces.
 | [`gems`](man/gems.txt) | Swap neighbouring gems to line up three of a kind; cascades, bomb and rainbow gems, relax or timed. |
 | [`lander`](man/lander.txt) | Manage throttle, angle, and fuel for a gentle landing. |
 | [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
-| [`mine`](man/mine.txt) | Explore seeded sky islands, caves and ore veins in a 96×40×96 world with day and night, lantern light, jumping, sprinting, ledge-safe sneaking, a map and 2x zoom. Build with 35 materials, glass, cutout plants, half-height slabs, fifteen crafting recipes and lantern travel links, with an animated pickaxe and sound. Saves your worlds separately. |
+| [`mine`](man/mine.txt) | Explore seeded sky islands, caves and ore veins in a 96×40×96 world with waterfalls, friendly animals, day and night, lantern light, a map and 2x zoom. Build freely with 40 materials, including doors, ladders, fences and running water, or play `mine survival`: mine and craft everything yourself, with better pickaxes, hearts and food, and no monsters. Lantern links travel between outposts. Saves each world separately. |
 | [`marbles`](man/marbles.txt) | Shoot marbles into a chain rolling down a spiral; three of a colour vanish, and gaps close into chain reactions. |
 | [`pinball`](man/pinball.txt) | Flippers, bumpers, drop targets, a saucer, and multiball. |
 | [`gbc`](man/gbc.txt) | A Game Boy and Game Boy Color for the games you own: put `.gb`/`.gbc` files in `/home/roms`. Battery saves, save states, speed from 0.5x to MAX. |
@@ -416,7 +416,7 @@ make crypto-test               # cryptographic checks against reference vectors/
 make gbc-test                  # gbc's emulator against Game Boy test ROMs (make fetch gets them)
 make exfat-test                # exFAT vs disk images macOS writes; fsck_exfat on what TryonOS writes
 python3 tests/keys_qemu.py      # PS/2 and USB events, then restored shell input
-python3 tests/mine_qemu.py      # block edits, save/load, jumping, falling and shell handoff
+python3 tests/mine_qemu.py      # building, crafting, survival, save/load, movement and shell handoff
 
 make keys-graphics-build
 python3 tests/keys_qemu.py auto --game  # movement, a real jump, release, and shell handoff
