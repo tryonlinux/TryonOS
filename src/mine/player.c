@@ -5,10 +5,27 @@ static int on_ladder(void) {
     return ladder(block_at(floori(g.x), floori(g.y - EYE_HEIGHT + 0.1f), floori(g.z))) ||
            ladder(block_at(floori(g.x), floori(g.y - 0.5f), floori(g.z)));
 }
+static MOUSE mouse;             // since the last frame
+// The mouse in a menu: a push moves the choice like an arrow key. The key it stands for, or -1.
+static int mouse_key(void) {
+    static int x, y;
+    const int push = 45;
+    if (mouse.pressed) { x = y = 0; int k = mouse.pressed & 1 ? '\r' : K_ESC; mouse.pressed = 0; return k; }
+    if (mouse.wheel) { int k = mouse.wheel > 0 ? K_DOWN : K_UP; mouse.wheel = 0; return k; }
+    x += mouse.dx; y += mouse.dy; mouse.dx = mouse.dy = 0;
+    int along = absf(x) > absf(y), *way = along ? &x : &y;
+    if (absf(*way) < push) return -1;
+    int k = along ? x > 0 ? K_RIGHT : K_LEFT : y > 0 ? K_DOWN : K_UP;
+    *way += *way > 0 ? -push : push;
+    *(along ? &y : &x) = 0;
+    return k;
+}
 static void move_player(float dt, int jump) {
     float oldx = g.x, oldy = g.y, oldz = g.z, oldyaw = g.yaw, oldpitch = g.pitch;
-    g.yaw += game_axis(K_LEFT, K_RIGHT, 0, 0) * dt * 1.7f;
-    g.pitch += game_axis(K_DOWN, K_UP, 0, 0) * dt * 1.4f;
+    float turn = zoom ? 0.0015f : 0.003f;
+    int across = mouse.dx > 600 ? 600 : mouse.dx < -600 ? -600 : mouse.dx;      // less than half a turn a frame
+    g.yaw += game_axis(K_LEFT, K_RIGHT, 0, 0) * dt * 1.7f + across * turn;
+    g.pitch += game_axis(K_DOWN, K_UP, 0, 0) * dt * 1.4f - mouse.dy * turn;
     if (g.yaw > PI) g.yaw -= 2 * PI;
     if (g.yaw < -PI) g.yaw += 2 * PI;
     if (g.pitch > 1.2f) g.pitch = 1.2f;

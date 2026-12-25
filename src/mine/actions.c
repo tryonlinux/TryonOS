@@ -11,7 +11,7 @@ static void travel(void) {
     // Cycle in saved-grid order. Neither travel nor a blocked destination edits land.
     for (int n = 1; n < NX * NY * NZ; n++) {
         int at = (start + n) % (NX * NY * NZ), x = at % NX, z = at / NX % NZ, y = at / (NX * NZ);
-        if (!lantern_link(x, y, z)) continue;
+        if (g.block[y][z][x] != LAMP || !lantern_link(x, y, z)) continue;
         found = 1;
         for (int side = 0; side < 4; side++) for (int floor = y; floor >= y - 3; floor--) {
             int px = x + sides[side][0], pz = z + sides[side][1], type = block_at(px, floor, pz);
@@ -37,8 +37,8 @@ static void gain(int type, int n) {
 static Hit struck;
 static int strikes;
 static int strikes_for(int type) {
-    int hard = type == MOSS || type == EARTH || type == SAND || type == SNOW || type == LEAVES || type == WOOL || plant(type) ? 1 :
-               type == TIMBER || type == CORK || type == CARVED || type == PLASTER || type == GLASS || type == CLAY || type == LAMP || thin(type) || type == CHEST_OPEN ? 2 :
+    int hard = type == MOSS || type == EARTH || type == SAND || type == SNOW || type == LEAVES || type == WOOL || type == SOIL || plant(type) || cake(type) ? 1 :
+               type == CRATE || type == PUMPKIN || type == CACTUS || bed_part(type) >= 0 || type == TIMBER || type == CORK || type == CARVED || type == PLASTER || type == GLASS || type == CLAY || type == LAMP || thin(type) || type == CHEST_OPEN ? 2 :
                type >= COPPER_ORE && type <= CRYSTAL_ORE ? 5 : 4;
     hard -= (int)g.tier;
     return !g.survival || hard < 1 ? 1 : hard;
@@ -52,6 +52,37 @@ static int door_foot(Hit h) {
 static void set_door(int x, int y, int z, int type) {
     set_block(x, y, z, type);
     if (door(block_at(x, y + 1, z))) set_block(x, y + 1, z, type);
+}
+// The way you face, as a bed's head would lie: 0 to 3 for +z, +x, -z and -x.
+static const int ways[4][2] = { {0,1}, {1,0}, {0,-1}, {-1,0} };
+static int facing(void) {
+    float s = (float)m_sin(g.yaw), c = (float)m_cos(g.yaw);
+    return absf(c) >= absf(s) ? c > 0 ? 0 : 2 : s > 0 ? 1 : 3;
+}
+// The other half of the bed at h, in h; its type is AIR if that half is missing.
+static Hit bed_other(Hit h) {
+    int part = bed_part(h.type), step = part < 4 ? 1 : -1;
+    h.x += ways[part & 3][0] * step; h.z += ways[part & 3][1] * step;
+    h.type = block_at(h.x, h.y, h.z);
+    if (bed_part(h.type) != (part ^ 4)) h.type = AIR;
+    return h;
+}
+// The storage box at h: which of g.crate it is. A new one gets the first that is free; -1 if none is.
+static int crate_at(Hit h) {
+    u32 at = (u32)((h.y * NZ + h.z) * NX + h.x) + 1;
+    int free = -1;
+    for (int i = CRATES; i--;) {
+        if (g.crate[i].at == at) return i;
+        if (!g.crate[i].at) free = i;
+    }
+    if (free >= 0) g.crate[free].at = at;
+    return free;
+}
+// All of one kind from one bag to another, as far as it fits. 1 if none is left behind.
+static int move_all(u16 *from, u16 *to, int type) {
+    int n = from[type] < BAG_MOST - to[type] ? from[type] : BAG_MOST - to[type];
+    from[type] = (u16)(from[type] - n); to[type] = (u16)(to[type] + n);
+    return !from[type];
 }
 static void mine_block(Hit h) {
     swing_time = 0; chips = 0; redraw = 1;
@@ -68,10 +99,27 @@ static void mine_block(Hit h) {
     if (h.x != struck.x || h.y != struck.y || h.z != struck.z || h.type != struck.type) { struck = h; strikes = 0; }
     if (h.type != WATER && ++strikes < strikes_for(h.type)) { sound_play(mine_sound); return; }
     struck.type = strikes = 0;
+    if (g.survival && h.type == CRATE) {    // what is inside comes with it, or it stays
+        int box = crate_at(h), empty = 1;
+        for (int i = 1; box >= 0 && i < MATERIALS; i++) empty &= move_all(g.crate[box].bag, g.bag, i);
+        changed = 1;
+        if (!empty) { message("YOUR BAG CANNOT HOLD ALL THAT IS INSIDE"); return; }
+        if (box >= 0) g.crate[box].at = 0;
+    }
+    if (bed_part(h.type) >= 0) {
+        Hit other = bed_other(h);
+        if (other.type) set_block(other.x, other.y, other.z, AIR);
+    }
     if (door(h.type)) set_door(h.x, door_foot(h), h.z, AIR);     // whichever half was struck
     else set_block(h.x, h.y, h.z, AIR);
-    gain(item(h.type), 1);
-    changed = light_stale = water_stale = 1;
+    if (h.type != CAKE2 && h.type != CAKE3) gain(item(h.type), 1);
+    // Tufts hide seeds now and then, and ripe wheat always gives some back.
+    if (h.type == WHEAT) gain(SEEDS, 1 + rnd(2));
+    else if (h.type == GRASS && rnd(3) == 0) {
+        gain(SEEDS, 1);
+        if (g.bag[SEEDS] == 1) message("YOU FOUND SEEDS - PLANT THEM NEAR WATER");
+    }
+    changed = 1;
     sound_play(h.type == WATER ? splash_sound : h.type >= COPPER_ORE && h.type <= CRYSTAL_ORE ? ore_sound : mine_sound);
 }
 static int open_cell(int x, int y, int z) { return inside(x, y, z) && (!block_at(x, y, z) || water(block_at(x, y, z))); }
@@ -90,19 +138,37 @@ static void place_block(Hit h) {
         }
     }
     if (type == DOOR && absf((float)m_sin(g.yaw)) > 0.7071f) type = DOOR_SIDE;
-    if (!inside(h.x, h.y, h.z)) { message("THAT IS THE EDGE OF YOUR SKY"); return; }
+    if (type == BERRIES && g.survival) type = BUSH;         // a bush has to grow its berries
+    if (!inside(h.x, h.y, h.z)) { message("THAT IS THE EDGE OF YOUR WORLD"); return; }
     if (!open_cell(h.x, h.y, h.z)) { message("MINE THAT SPACE CLEAR BEFORE PLACING"); return; }
-    if (door(type) && !open_cell(h.x, h.y + 1, h.z)) { message("A DOOR NEEDS A SPACE TWO BLOCKS HIGH"); return; }
-    int was = block_at(h.x, h.y, h.z), above = block_at(h.x, h.y + 1, h.z);
+    int under = block_at(h.x, h.y - 1, h.z);
+    if (type == SEEDS && under != MOSS && under != EARTH && under != SOIL) { message("SEEDS GROW ON MOSS OR EARTH"); return; }
+    // Doors and beds have a second half: above, or further the way you face.
+    int second = AIR, x = h.x, y = h.y, z = h.z;
+    if (door(type)) { second = type; y++; }
+    if (type == BED) {
+        int way = facing();
+        type = way ? BED_X + way - 1 : BED; second = HEAD_Z + way;
+        x += ways[way][0]; z += ways[way][1];
+    }
+    if (second && !open_cell(x, y, z)) {
+        message(door(type) ? "A DOOR NEEDS A SPACE TWO BLOCKS HIGH" : "A BED NEEDS A SPACE TWO BLOCKS LONG"); return;
+    }
+    int was = block_at(h.x, h.y, h.z), beyond = block_at(x, y, z);
     set_block(h.x, h.y, h.z, type);
-    if (door(type)) set_block(h.x, h.y + 1, h.z, type);
+    if (second) set_block(x, y, z, second);
     if (!clear_at(g.x, g.y, g.z)) {
+        if (second) set_block(x, y, z, beyond);
         set_block(h.x, h.y, h.z, was);
-        if (door(type)) set_block(h.x, h.y + 1, h.z, above);
         message("STEP BACK A LITTLE BEFORE PLACING"); return;
     }
+    if (g.survival && type == CRATE && crate_at(h) < 0) {
+        set_block(h.x, h.y, h.z, was);
+        message("YOU HAVE 32 STORAGE BOXES ALREADY"); return;
+    }
+    if (type == SEEDS) set_block(h.x, h.y - 1, h.z, SOIL);
     if (g.survival) g.bag[g.selected]--;
-    changed = redraw = light_stale = water_stale = 1;
+    changed = redraw = 1;
     sound_play(type == WATER ? splash_sound : place_sound);
 }
 static void edit(int place) { if (place) place_block(aim()); else mine_block(aim()); }

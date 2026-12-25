@@ -1,6 +1,6 @@
 // blocks.c: the materials, the world and everything about one block, running water and light. Part of src/bin/games/mine.c.
 
-enum { NX = 96, NY = 40, NZ = 96, MAGIC = 0x454e494d /* "MINE" */, SAVE_VERSION = 2, ANIMALS = 16, MOST = 10, MOST_HEARTS = 15, BAG_MOST = 999 };
+enum { NX = 256, NY = 64, NZ = 256, MAGIC = 0x454e494d /* "MINE" */, SAVE_VERSION = 3, ANIMALS = 32, CRATES = 32, MOST = 10, MOST_HEARTS = 15, BAG_MOST = 999 };
 // Existing material numbers stay fixed: saved worlds store these byte values directly.
 enum { AIR, MOSS, STONE, TIMBER, CLAY, LAMP, EARTH, LEAVES, SAND, SNOW, BRICK,
        SLATE, MARBLE, COBBLE, BASALT, SANDSTONE, COPPER, IRON, BRASS, CRYSTAL,
@@ -9,12 +9,19 @@ enum { AIR, MOSS, STONE, TIMBER, CLAY, LAMP, EARTH, LEAVES, SAND, SNOW, BRICK,
        COPPER_ORE, IRON_ORE, CRYSTAL_ORE, GLOWCAP, GLASS,
        DOOR, LADDER, FENCE, WATER, WOOL,
        GOLD, RUBY, JADE, STARSTONE, RAINBOW,        // in survival, only from treasure chests
+       BED, CRATE, SEEDS, WHEAT, PUMPKIN,           // home and farm
+       BREAD, PIE, CAKE, CACTUS, BERRIES,
        MATERIALS, BEDROCK = MATERIALS,
        // Forms the pieces above take in the world, never chosen directly. A door lies along
        // the low z or low x side of its cell, and opening it swaps the two. A ladder hangs
        // on the block at low z, high z, low x or high x. Water runs 4 cells out, then falls.
        DOOR_SIDE, LADDER_S, LADDER_W, LADDER_E, FLOW1, FLOW2, FLOW3, FLOW4, FALL,
-       CHEST, CHEST_OPEN, STATES };
+       CHEST, CHEST_OPEN,
+       // Seeds grow through two stages into wheat, on earth that turns to soil under them. A
+       // cake goes in three helpings, and a picked bush grows its berries back. A bed's foot
+       // is a BED; these are its head and foot by which way the head lies: +z, +x, -z, -x.
+       SPROUT, STALKS, SOIL, CAKE2, CAKE3, BUSH, BED_X, BED_BACK_Z, BED_BACK_X,
+       HEAD_Z, HEAD_X, HEAD_BACK_Z, HEAD_BACK_X, STATES };
 #define PI 3.14159265f
 #define REACH 7.0f
 #define RADIUS 0.22f
@@ -29,26 +36,31 @@ static struct {
     float x, y, z, yaw, pitch;
     u32 selected;
     u32 saved;                                  // when, as packed by clock_now
-    u8 block[NY][NZ][NX];
     u32 seed;
     u32 survival, tier, health, food;           // a garden ignores all of these, and the bag
     u32 hearts, creatures, weapon, coat;        // most health, whether visitors come at night, what you made
     u32 found;                                  // treasure chests opened
+    u32 start[2];                               // the column you begin in
+    u32 home[3];                                // the bed you wake in, or all 0
     u16 bag[64];
     Critter animal[ANIMALS];
     u32 animals;
+    struct { u32 at; u16 bag[64]; } crate[CRATES];  // storage chests: 1 + the cell, or 0, and what is inside
+    u8 block[NY][NZ][NX];                       // last: a save packs it
 } g;
 static char save_path[48];
-typedef struct { int x, y, z, nx, ny, nz, type; float t; } Hit;
+// What a ray met. On the way it may have entered water: how far off (1e20: none), and whether by its surface.
+typedef struct { int x, y, z, nx, ny, nz, type; float t, wet; int wet_top; } Hit;
 static int W, H, ui, help = 1, changed, redraw = 1;
 static u32 *pic;
-static char notice[64];
+static char notice[80];
 static u64 notice_until;
 static float velocity_y;
 static float walk_phase;
 static float swing_time = -1;
 static u32 chips;               // colour of what the last strike broke off, or 0
-static int menu, cursor, zoom;
+static int menu, cursor, zoom;  // menu: 1 blocks, 2 recipes, 3 map, 4 a storage box
+enum { PICK_ROW = 7 };          // blocks across the grid of all of them
 static float day = 0.15f;       // 0 sunrise, DUSK sunset, 1 the next sunrise; each visit starts in the morning
 #define DUSK 0.65f
 #define DAY_SECONDS 720
@@ -65,12 +77,14 @@ static const short hurt_sound[] = { 240, 70, 150, 110, 0, 0 };
 static const short bop_sound[] = { 520, 30, 780, 45, 0, 0 };
 static const short giggle_sound[] = { 880, 45, 1100, 45, 880, 45, 1320, 45, 1760, 90, 0, 0 };
 static const short treasure_sound[] = { 523, 80, 659, 80, 784, 80, 1047, 120, 784, 80, 1047, 220, 0, 0 };
+static const short sleep_sound[] = { 392, 200, 330, 200, 262, 320, 330, 120, 392, 120, 523, 260, 0, 0 };
 static const short calls[6][8] = {
     { 330, 90, 290, 120, 0, 0 }, { 1180, 35, 1480, 45, 1320, 35, 0, 0 }, { 180, 110, 220, 90, 0, 0 },
     { 240, 70, 300, 70, 240, 90, 0, 0 }, { 420, 40, 620, 60, 0, 0 }, { 700, 50, 900, 50, 300, 90, 0, 0 }
 };
 // In a garden, two touching blocks make one. In survival, the amounts come out of the bag.
-// The last two pages are only for survival: pickaxes and weapons, by tier, a coat, and
+// The page before those is for the home and the kitchen. The last two pages are only for
+// survival, and shown first there: pickaxes and weapons, by tier, a coat, and
 // food that is eaten at once.
 enum { PICKAXE = 100, STEW = 110, WEAPON = 120, WAND = 3, COAT = WEAPON + WAND + 1, TART };
 static const struct { int a, na, b, nb, result, n; } recipes[] = {
@@ -84,6 +98,8 @@ static const struct { int a, na, b, nb, result, n; } recipes[] = {
     { STONE,1, SNOW,1, MARBLE,2 }, { SLATE,1, STONE,1, BASALT,2 },
     { TIMBER,1, CARVED,1, DOOR,1 }, { TIMBER,1, GRASS,1, LADDER,4 }, { TIMBER,1, TIMBER,1, FENCE,4 },
     { WATER,1, EARTH,1, CLAY,4 }, { COPPER,1, CLAY,1, BLUE_TILE,4 },
+    { WOOL,3, TIMBER,3, BED,1 }, { TIMBER,4, CARVED,1, CRATE,1 },
+    { WHEAT,2, WHEAT,1, BREAD,1 }, { PUMPKIN,1, WHEAT,1, PIE,1 }, { WHEAT,2, BERRIES,2, CAKE,1 },
     { STONE,3, TIMBER,2, PICKAXE + 1,1 }, { COPPER,3, TIMBER,2, PICKAXE + 2,1 },
     { IRON,3, TIMBER,2, PICKAXE + 3,1 }, { CRYSTAL,3, TIMBER,2, PICKAXE + 4,1 },
     { MUSHROOM,1, BLOOM,1, STEW,1 },
@@ -101,7 +117,9 @@ static const u32 colors[MATERIALS + 1] = {
     0xf6bc65, 0x78b66d, 0xd88c78, 0x5da78c, 0xa5b3b8,
     0xbb8c72, 0xc9b9a0, 0x9a93d0, 0x7fe0d0, 0xcfe9ee,
     0xa87850, 0xc29a62, 0xb58c5c, 0x4a9cc4, 0xf3ece0,
-    0xffcf4a, 0xe8486a, 0x3fc98a, 0xbfe4ff, 0xff9ad5, 0x56616b
+    0xffcf4a, 0xe8486a, 0x3fc98a, 0xbfe4ff, 0xff9ad5,
+    0xd9534f, 0xb07a45, 0xb9c36a, 0xe3bf57, 0xe88a35,
+    0xc98a4b, 0xd9924a, 0xfbeee0, 0x4f9a56, 0xc9405f, 0x56616b
 };
 static const char *names[MATERIALS + 1] = {
     "AIR", "MOSS", "STONE", "TIMBER", "CLAY", "LANTERN", "EARTH", "LEAVES",
@@ -110,7 +128,9 @@ static const char *names[MATERIALS + 1] = {
     "PLASTER", "CORK", "CARVED WOOD", "SUNBLOOM", "GRASS TUFT", "MUSHROOM", "FERN", "STONE SLAB",
     "COPPER ORE", "IRON ORE", "CRYSTAL ORE", "GLOWCAP", "GLASS",
     "DOOR", "LADDER", "FENCE", "WATER", "WOOL",
-    "GOLD", "RUBY", "JADE", "STARSTONE", "RAINBOW", "BEDROCK"
+    "GOLD", "RUBY", "JADE", "STARSTONE", "RAINBOW",
+    "BED", "STORAGE BOX", "SEEDS", "WHEAT", "PUMPKIN",
+    "BREAD", "PUMPKIN PIE", "CAKE", "CACTUS", "BERRIES", "BEDROCK"
 };
 
 static int inside(int x, int y, int z) { return x >= 0 && x < NX && y >= 0 && y < NY && z >= 0 && z < NZ; }
@@ -120,16 +140,46 @@ static int block_at(int x, int y, int z) {
     if (x >= -1 && x <= NX && z >= -1 && z <= NZ && y >= -1 && y < NY) return BEDROCK;
     return AIR;
 }
-static void set_block(int x, int y, int z, int type) { if (inside(x, y, z)) g.block[y][z][x] = (u8)type; }
-static int plant(int type) { return (type >= BLOOM && type <= FERN) || type == GLOWCAP; }
+// How much light has to be worked out again: none, a box of columns around what changed, or all.
+enum { LIT, PATCH, ALL };
+static int light_stale = ALL, patch_x0, patch_x1, patch_z0, patch_z1;
+// Water is only worked out near what changed: a box that grows a cell a step while anything still runs.
+static int water_stale, wet_x0, wet_x1, wet_z0, wet_z1;
+static void disturb(int x, int z) {
+    if (!water_stale) { wet_x0 = wet_x1 = x; wet_z0 = wet_z1 = z; water_stale = 1; }
+    if (x < wet_x0) wet_x0 = x;
+    if (x > wet_x1) wet_x1 = x;
+    if (z < wet_z0) wet_z0 = z;
+    if (z > wet_z1) wet_z1 = z;
+}
+static void set_block(int x, int y, int z, int type) {
+    if (!inside(x, y, z)) return;
+    g.block[y][z][x] = (u8)type;
+    disturb(x, z);
+    if (light_stale == ALL) return;
+    if (light_stale == LIT) { patch_x0 = patch_x1 = x; patch_z0 = patch_z1 = z; light_stale = PATCH; }
+    if (x < patch_x0) patch_x0 = x;
+    if (x > patch_x1) patch_x1 = x;
+    if (z < patch_z0) patch_z0 = z;
+    if (z > patch_z1) patch_z1 = z;
+}
+static int crop(int type) { return type == SEEDS || type == SPROUT || type == STALKS || type == WHEAT; }
+static int plant(int type) {    // drawn as two crossed pictures, and walked through
+    return (type >= BLOOM && type <= FERN) || type == GLOWCAP || crop(type) || type == BREAD || type == PIE || type == BERRIES || type == BUSH;
+}
+static int cake(int type) { return type == CAKE || type == CAKE2 || type == CAKE3; }
+// Which way a bed's head lies, 0 to 3, or -1 if it is no bed. Its head half is 4 to 7.
+static int bed_part(int type) { return type == BED ? 0 : type >= BED_X && type <= HEAD_BACK_X ? type - BED_X + 1 : -1; }
+static int low(int type) { return type == SLAB || cake(type) || bed_part(type) >= 0; }      // something on the floor of its cell
 static int water(int type) { return type == WATER || (type >= FLOW1 && type <= FALL); }
 static int door(int type) { return type == DOOR || type == DOOR_SIDE; }
 static int ladder(int type) { return type == LADDER || (type >= LADDER_S && type <= LADDER_E); }
 static int thin(int type) { return type == FENCE || door(type) || ladder(type); }
 static int glows(int type) { return type == LAMP || type == STARSTONE; }
-static int full(int type) { return type && !plant(type) && !water(type) && !thin(type) && type != SLAB; }
+static int full(int type) { return type && !plant(type) && !water(type) && !thin(type) && !low(type); }
 // The material a block is made of, whichever form it has in the world.
-static int item(int type) { return water(type) ? WATER : door(type) ? DOOR : ladder(type) ? LADDER : type >= CHEST ? TIMBER : type; }
+static int item(int type) { return water(type) ? WATER : door(type) ? DOOR : ladder(type) ? LADDER : type == CHEST || type == CHEST_OPEN ? TIMBER :
+    type == SPROUT || type == STALKS ? SEEDS : type == SOIL ? EARTH : type == BUSH ? BERRIES : cake(type) ? CAKE : bed_part(type) >= 0 ? BED : type; }
 static int floori(float x) { int i = (int)x; return x < i ? i - 1 : i; }
 static float absf(float x) { return x < 0 ? -x : x; }
 static u32 blend(u32 a, u32 b, int t) {
@@ -149,7 +199,11 @@ static int boxes(int type, int x, int y, int z, int walker, Box *box) {
     static const int dirs[4][2] = { {1,0}, {-1,0}, {0,1}, {0,-1} };
     Box whole = { {0, 0, 0}, {1, 1, 1} };
     int n = 1;
-    if (type == SLAB) whole.b[1] = 0.5f;
+    if (type == SLAB || bed_part(type) >= 0) whole.b[1] = 0.5f;
+    else if (cake(type)) {
+        whole.a[0] = 0.0625f + (type == CAKE ? 0 : type == CAKE2 ? 0.1875f : 0.375f);    // the middle stays, to aim at
+        whole.b[0] = whole.b[2] = 0.9375f; whole.a[2] = 0.0625f; whole.b[1] = 0.4375f;
+    }
     else if (type == DOOR) whole.b[2] = 0.1875f;
     else if (type == DOOR_SIDE) whole.b[0] = 0.1875f;
     else if (type == LADDER) whole.b[2] = 0.125f;
@@ -198,7 +252,6 @@ static int clear_at(float x, float y, float z) { return body_fits(x, y - EYE_HEI
 
 // --------------------------------------------------------------- running water
 static u32 queue[NX * NY * NZ];
-static int water_stale;
 static int strength(int type) { return type >= FLOW1 && type <= FLOW4 ? type - FLOW1 + 1 : water(type) ? 5 : 0; }
 // What an open cell should hold, given the water around it. Water under water falls;
 // otherwise it runs out sideways from any water that rests on something.
@@ -215,8 +268,10 @@ static int flow_into(int x, int y, int z) {
 // One step everywhere at once. Only springs are placed by hand; the rest follows them and dries up without them.
 static int flow(void) {
     static const int dirs[6][3] = { {0,0,0}, {1,0,0}, {-1,0,0}, {0,0,1}, {0,0,-1}, {0,-1,0} };
-    int n = 0;
-    for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) {
+    int n = 0, x0 = wet_x0 > 2 ? wet_x0 - 2 : 0, x1 = wet_x1 < NX - 3 ? wet_x1 + 2 : NX - 1;
+    int z0 = wet_z0 > 2 ? wet_z0 - 2 : 0, z1 = wet_z1 < NZ - 3 ? wet_z1 + 2 : NZ - 1;
+    water_stale = 0;
+    for (int y = 0; y < NY; y++) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
         if (!water(g.block[y][z][x])) continue;
         for (int d = 0; d < 6; d++) {
             int cx = x + dirs[d][0], cy = y + dirs[d][1], cz = z + dirs[d][2];
@@ -224,14 +279,14 @@ static int flow(void) {
             int now = g.block[cy][cz][cx];
             if (now && (now < FLOW1 || now > FALL)) continue;
             int next = flow_into(cx, cy, cz);
-            if (next != now && n < NX * NY * NZ) queue[n++] = (u32)((cy * NZ + cz) * NX + cx) * 64 + next;
+            if (next != now && n < NX * NY * NZ) queue[n++] = (u32)((cy * NZ + cz) * NX + cx) * 256 + next;
         }
     }
     for (int i = 0; i < n; i++) {
-        int at = (int)(queue[i] / 64);
-        g.block[at / (NX * NZ)][at / NX % NZ][at % NX] = queue[i] % 64;
+        int at = (int)(queue[i] / 256);
+        g.block[at / (NX * NZ)][at / NX % NZ][at % NX] = (u8)queue[i];
+        disturb(at % NX, at / NX % NZ);
     }
-    water_stale = n > 0;
     return n;
 }
 
@@ -239,9 +294,9 @@ static int flow(void) {
 // Daylight in the high four bits, lantern light in the low four, both 0..15. Worked out
 // from the blocks whenever they change and never saved. Each spread visits a cell once.
 static u8 light[NY][NZ][NX];
-static int queued, light_stale = 1;
+static int queued;
 static int lets_light(int type) { return !full(type) || type == GLASS || type == LEAVES; }
-static void light_from(int x, int y, int z) { queue[queued++] = (u32)((y * NZ + z) * NX + x); }
+static void light_from(int x, int y, int z) { if (queued < NX * NY * NZ) queue[queued++] = (u32)((y * NZ + z) * NX + x); }
 static void spread(int shift) {
     static const int dirs[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
     for (int i = 0; i < queued; i++) {
@@ -261,10 +316,23 @@ static void spread(int shift) {
     }
     queued = 0;
 }
+// The cells just outside a box, whose light shines back into it.
+static void light_edge(int x0, int x1, int z0, int z1) {
+    for (int y = 0; y < NY; y++) {
+        for (int x = x0; x <= x1; x++) { if (z0) light_from(x, y, z0 - 1); if (z1 < NZ - 1) light_from(x, y, z1 + 1); }
+        for (int z = z0; z <= z1; z++) { if (x0) light_from(x0 - 1, y, z); if (x1 < NX - 1) light_from(x1 + 1, y, z); }
+    }
+}
 static void relight(void) {
     static u8 open[NZ][NX];     // the lowest cell in each column that sees the sky (NY: none)
-    memset(light, 0, sizeof light);
-    for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) {
+    // Light carries 15 cells, so further than that from a change it stays as it was.
+    int x0 = 0, x1 = NX - 1, z0 = 0, z1 = NZ - 1;
+    if (light_stale == PATCH) {
+        x0 = patch_x0 > 16 ? patch_x0 - 16 : 0; x1 = patch_x1 < NX - 17 ? patch_x1 + 16 : NX - 1;
+        z0 = patch_z0 > 16 ? patch_z0 - 16 : 0; z1 = patch_z1 < NZ - 17 ? patch_z1 + 16 : NZ - 1;
+    }
+    for (int y = 0; y < NY; y++) for (int z = z0; z <= z1; z++) memset(&light[y][z][x0], 0, (UINTN)(x1 - x0 + 1));
+    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
         int y = NY;
         while (y > 0) {
             int type = g.block[y - 1][z][x];
@@ -275,7 +343,7 @@ static void relight(void) {
         open[z][x] = (u8)y;
     }
     // Only sky cells beside a roofed column, or at the bottom of their own, can light others.
-    for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++) {
+    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
         int to = open[z][x] + 1;
         if (x && open[z][x - 1] > to) to = open[z][x - 1];
         if (x < NX - 1 && open[z][x + 1] > to) to = open[z][x + 1];
@@ -283,17 +351,19 @@ static void relight(void) {
         if (z < NZ - 1 && open[z + 1][x] > to) to = open[z + 1][x];
         for (int y = open[z][x]; y < to && y < NY; y++) light_from(x, y, z);
     }
+    light_edge(x0, x1, z0, z1);
     spread(4);
     for (int source = LAMP; source; source = source == LAMP ? GLOWCAP : 0) {
         int level = source == LAMP ? 14 : 9;
-        for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++)
+        if (source == LAMP) light_edge(x0, x1, z0, z1);
+        for (int y = 0; y < NY; y++) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++)
             if ((source == LAMP ? glows(g.block[y][z][x]) : g.block[y][z][x] == source) && (light[y][z][x] & 15) < level) {
                 light[y][z][x] = (u8)((light[y][z][x] & 0xf0) | level);
                 light_from(x, y, z);
             }
         spread(0);
     }
-    light_stale = 0;
+    light_stale = LIT;
 }
 // The light falling on a face is the light in the cell it looks into.
 static int light_on(Hit h) {

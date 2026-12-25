@@ -1,12 +1,13 @@
-// Mine: a little floating garden to reshape, one block at a time.
+// Mine: a little world to reshape, one block at a time.
 // Explore, combine materials, and build something of your own. No borrowed assets.
 #include "game.h"
 
-ABOUT("", "a first-person sky garden: walk, jump, build or survive (F1 controls, saves on quit)")
+ABOUT("", "a first-person block world: explore, build, farm or survive (F1 controls, saves on quit)")
 
 // One program in parts, in order: each uses the ones above it.
 #include "../../mine/blocks.c"
 #include "../../mine/terrain.c"
+#include "../../mine/saves.c"
 #include "../../mine/ray.c"
 #include "../../mine/actions.c"
 #include "../../mine/creatures.c"
@@ -16,13 +17,55 @@ ABOUT("", "a first-person sky garden: walk, jump, build or survive (F1 controls,
 #include "../../mine/player.c"
 #include "../../mine/title.c"
 
+static void strike(void) {
+    int i = aimed_animal();
+    if (i >= ANIMALS) bop(i);
+    else edit(0);
+}
+// The right button on an animal, a visitor or a block with a use, or with something in hand
+// that is only for eating. 0 if there is nothing to use.
+static int use_aimed(void) {
+    int bite = g.survival && g.bag[g.selected] && (g.selected == BREAD || g.selected == PIE);
+    if (aimed_animal() < 0 && !has_use(aim().type) && !bite) return 0;
+    use();
+    return 1;
+}
+// The wheel goes through the blocks one at a time; in survival, only those you have.
+static void choose(int type) {
+    int step = type > (int)g.selected ? 1 : -1;
+    for (int i = 1; i < MATERIALS; i++, type += step) {
+        type = (type + MATERIALS - 2) % (MATERIALS - 1) + 1;
+        if (!g.survival || g.bag[type]) { g.selected = (u32)type; changed = redraw = 1; return; }
+    }
+}
+// Moves over the grid of blocks, whose last row is a short one.
+static void move_cursor(int across, int down) {
+    enum { ALL_BLOCKS = MATERIALS - 1, ROWS = (ALL_BLOCKS - 1) / PICK_ROW + 1 };
+    int column = cursor % PICK_ROW, row = cursor / PICK_ROW;
+    do {
+        column = (column + across + PICK_ROW) % PICK_ROW; row = (row + down + ROWS) % ROWS;
+        cursor = row * PICK_ROW + column;
+    } while (cursor >= ALL_BLOCKS);
+}
+// Into the open storage box if you have any of the chosen block, or else, or if asked, out of it.
+static void swap_stored(int out) {
+    int type = cursor + 1;
+    u16 *stored = g.crate[box].bag;
+    if (!g.bag[type] || out) {
+        if (!stored[type]) return;
+        move_all(stored, g.bag, type);
+        if (!g.bag[g.selected]) g.selected = (u32)type;
+    } else move_all(g.bag, stored, type);
+    changed = 1; sound_play(place_sound);
+}
 // Plays the world in g until it is left.
 static void play(void) {
-    help = 1; menu = zoom = 0; day = 0.15f; velocity_y = walk_phase = 0; swing_time = -1; notice[0] = 0;
+    help = 1; menu = zoom = 0; day = 0.15f; velocity_y = walk_phase = 0; swing_time = -1;
     strikes = struck.type = 0; hunger = healing = hurt_time = sprouting = arriving = bumped = sparkling = 0;
     night_told = 0; sparks_clear();
     memset(mood, 0, sizeof mood);
-    light_stale = water_stale = redraw = 1;
+    redraw = 1; light_stale = ALL;
+    disturb(0, 0); disturb(NX - 1, NZ - 1);     // it may have been left with water still running
     u64 last = time_us();
     int done = 0;
     while (!done) {
@@ -35,8 +78,21 @@ static void play(void) {
         KEY_EVENT event;
         int jump = 0;
         while (key_event(&event)) if (!help && !menu && event.key == ' ' && event.down) jump = 1;
+        mouse_read(&mouse);
+        // The buttons mine and place, and holding one goes on doing it. The right one uses a thing that has a use.
+        static float again;
+        if (help && mouse.pressed) { help = mouse.pressed = 0; mouse.buttons = 0; redraw = 1; }
+        if (!help && !menu) {
+            again = mouse.pressed ? 0.45f : again - dt;
+            int act = mouse.pressed ? mouse.pressed : again <= 0 ? mouse.buttons : 0;
+            if (act && !mouse.pressed) again = 0.25f;
+            if (act & 1) strike();
+            else if (act & 2 && !(mouse.pressed & 2 ? use_aimed() : 0)) edit(1);
+            if (mouse.wheel) { choose((int)g.selected + (mouse.wheel > 0 ? 1 : -1)); }
+            mouse.pressed = 0;
+        }
         int k;
-        while ((k = pollkey()) >= 0) {
+        while ((k = pollkey()) >= 0 || (menu && (k = mouse_key()) >= 0)) {
             if (k >= 'A' && k <= 'Z') k += 'a' - 'A';
             if (is_mute(k)) { message(sound_muted ? "SOUND OFF" : "SOUND ON"); continue; }
             if (menu == 3) {
@@ -44,12 +100,12 @@ static void play(void) {
                 redraw = 1; jump = 0; continue;
             }
             if (menu) {
-                if (k == K_ESC || k == (menu == 1 ? 'i' : 'c')) menu = 0;
-                else if (k == K_UP) cursor = (cursor + (menu == 1 ? MATERIALS - 6 : recipe_count() - 1)) % (menu == 1 ? MATERIALS - 1 : recipe_count());
-                else if (k == K_DOWN) cursor = (cursor + (menu == 1 ? 5 : 1)) % (menu == 1 ? MATERIALS - 1 : recipe_count());
+                if (k == K_ESC || k == (menu == 1 ? 'i' : menu == 2 ? 'c' : 'f')) menu = 0;
+                else if (menu != 2 && (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)) move_cursor((k == K_RIGHT) - (k == K_LEFT), (k == K_DOWN) - (k == K_UP));
+                else if (menu == 4) { if (k == '\r' || k == '\n' || k == ' ' || k == 'x') swap_stored(k == 'x'); }
+                else if (k == K_UP) cursor = (cursor + recipe_count() - 1) % recipe_count();
+                else if (k == K_DOWN) cursor = (cursor + 1) % recipe_count();
                 else if (menu == 2 && k == 'b') cursor = (cursor + 5) % recipe_count();
-                else if (menu == 1 && k == K_LEFT) cursor = cursor / 5 * 5 + (cursor % 5 + 4) % 5;
-                else if (menu == 1 && k == K_RIGHT) cursor = cursor / 5 * 5 + (cursor % 5 + 1) % 5;
                 else if (k == '\r' || k == '\n' || k == ' ' || (menu == 2 && k >= '1' && k <= '5')) {
                     if (menu == 1) { g.selected = cursor + 1; changed = 1; menu = 0; }
                     else craft(k >= '1' && k <= '5' ? cursor / 5 * 5 + k - '1' : cursor);
@@ -89,14 +145,15 @@ static void play(void) {
             }
             else if (k == 'f') use();
             else if (k >= '1' && k <= '5') { g.selected = (g.selected - 1) / 5 * 5 + k - '0'; changed = redraw = 1; }
-            else if (k == 'x' && aimed_animal() >= ANIMALS) bop(aimed_animal());
-            else if (k == 'x' || k == 'e') edit(k == 'e');
+            else if (k == 'x') strike();
+            else if (k == 'e') edit(1);
             else if (k == K_F5) save_world();
         }
         if (done) break;
         if (!help && !menu) {
             move_player(dt, jump);
             if (g.survival) live(dt);
+            tend(dt);
             move_animals(dt);
             for (float left = dt; sparkling > 0 && left > 0; left -= 0.017f) { sparks_step(0.08f * ui); sparkling -= 0.017f; redraw = 1; }
             static float flowing;
@@ -120,8 +177,13 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     if (!(pic = gfx_start(&W, &H))) { print("mine: this screen has no pixel graphics\n"); return 1; }
     ui = H >= 700 && W >= 1100 ? 2 : 1;
+    mouse_begin();
     backdrop();
-    while (title()) play();
+    while (title()) {
+        cores_start();              // they draw together, and rest while you choose a world
+        play();
+        cores_stop();
+    }
     sound_stop(); gfx_end();
     return 0;
 }

@@ -63,13 +63,20 @@ static void title_row(int y, int h, int on) {
     gfx_rect(W / 2 - 153 * ui, y, 306 * ui, h, on ? 0x425b59 : 0x30494f);
     frame(W / 2 - 153 * ui, y, 306 * ui, h, on ? 0xffdb92 : 0x617a7b);
 }
+// Making a world takes a moment on a slow machine.
+static void wait_text(const char *s) {
+    int w = gfx_text_width(s, 2 * ui) + 40 * ui;
+    gfx_rect(W / 2 - w / 2, H / 2 - 20 * ui, w, 40 * ui, 0x243c43); frame(W / 2 - w / 2, H / 2 - 20 * ui, w, 40 * ui, 0xd6b980);
+    gfx_text_center(W / 2, H / 2 - 8 * ui, 2 * ui, 0xffdfa1, s);
+    gfx_show();
+}
 static void draw_title(void) {
     int cx = W / 2, bw = 330 * ui, bh = 296 * ui, x = cx - bw / 2, y = H / 2 - bh / 2, left = cx - 143 * ui;
     draw_view((Hit){0});
     gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
     gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
     gfx_text_center(cx, y + 13 * ui, 5 * ui, 0xffdfa1, "MINE");
-    static const char *under[] = { "YOUR OWN LITTLE SKY", "NEW WORLD", "LOAD WORLD" };
+    static const char *under[] = { "YOUR OWN LITTLE WORLD", "NEW WORLD", "LOAD WORLD" };
     gfx_text_center(cx, y + 56 * ui, ui, 0xb5d9c9, under[screen]);
     const char *hint;
     if (screen == TITLE) {
@@ -134,8 +141,9 @@ static void open_screen(int to) {
 }
 // A world nobody is in, seen from above, for the title to turn over.
 static void backdrop(void) {
+    wait_text("GETTING READY...");
     make_world(0, (u32)rnd(MOST_SEED));
-    g.y += 6; g.pitch = -0.3f; day = 0.15f; light_stale = 1;
+    g.y += 9; g.pitch = -0.25f; day = 0.15f; light_stale = ALL;
 }
 // 1 once there is a world to play in g, 0 to leave.
 static int title(void) {
@@ -148,7 +156,8 @@ static int title(void) {
         g.yaw += (dt > 0.15f ? 0.15f : dt) * 0.06f;
         if (g.yaw > PI) g.yaw -= 2 * PI;
         int k;
-        while ((k = pollkey()) >= 0) {
+        mouse_read(&mouse);
+        while ((k = pollkey()) >= 0 || (k = mouse_key()) >= 0) {
             if (k >= 'A' && k <= 'Z') k += 'a' - 'A';
             int enter = k == '\r' || k == '\n' || k == ' ', rows = screen == TITLE ? 3 : screen == NEW_WORLD ? MODES : world_count;
             if (confirm) {
@@ -176,14 +185,18 @@ static int title(void) {
                         if (!chosen) seed = (u32)rnd(MOST_SEED);
                         world_path(pick != GARDEN, seed);
                     } while (!chosen && kind(save_path));
-                    if (!kind(save_path)) { make_world(pick != GARDEN, seed); g.creatures = pick == SURVIVAL; return 1; }
+                    if (!kind(save_path)) { wait_text("MAKING YOUR WORLD..."); make_world(pick != GARDEN, seed); g.creatures = pick == SURVIVAL; return 1; }
                     message("YOU HAVE THAT WORLD ALREADY - LOAD WORLD OPENS IT");
                 }
             } else if (world_count) {
                 world_path(worlds[pick].survival, worlds[pick].seed);
                 if (k == 'x' || k == K_DEL) confirm = 1;
                 else if (enter) {
-                    if (load_world()) return 1;
+                    wait_text("OPENING YOUR WORLD...");
+                    if (load_world()) {
+                        if (changed) message("YOUR ISLANDS NOW FLOAT OVER A WHOLE NEW LAND");
+                        return 1;
+                    }
                     message("CANNOT READ THAT WORLD - IT WAS LEFT UNTOUCHED");
                     backdrop();
                 }

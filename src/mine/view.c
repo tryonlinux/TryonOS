@@ -15,6 +15,37 @@ static int corner_shade(Hit h, int u, int v) {
     if (!a && !b && du && dv && solid_at(x + ux, y + vy, z + uz + vz)) a = nu < nv ? nu : nv;
     return (a + b) * 12;
 }
+// What the home and farm blocks look like at u, v of a face; dark adds to its shade.
+static u32 home_pixel(Hit h, int u, int v, int *dark) {
+    u32 c = colors[item(h.type)];
+    int part = bed_part(h.type), top = h.ny > 0;
+    if (part >= 0) {
+        int way = part & 3, along = way == 0 ? v : way == 1 ? u : way == 2 ? 15 - v : 15 - u, across = way & 1 ? v : u;
+        if (h.ny < 0 || (!top && v < 4)) c = colors[TIMBER];
+        else if (!top) c = part > 3 && v > 5 ? 0xf3ece0 : c;
+        else if (part > 3 && along > 7) { c = across > 1 && across < 14 && along < 15 ? 0xffffff : 0xdcd2c4; *dark /= 3; }
+        else if (part > 3 && along > 4) c = 0xf3ece0;
+        else if (along % 6 == 2) c = 0xf2b8a0;
+    } else if (cake(h.type)) {
+        if (top) c = (u * 5 + v * 3) % 17 == 0 ? colors[BERRIES] : c;
+        else if (h.nx < 0 && h.type != CAKE) c = v == 3 ? colors[BERRIES] : v > 5 ? c : 0xe9b96e;     // where a slice came out
+        else c = v > 4 || (v > 2 && u % 4 < 2) ? c : 0xe9b96e;
+        *dark /= 2;
+    } else if (h.type == CRATE) {
+        int rim = u < 2 || u > 13 || v < 2 || v > 13;
+        if (rim) { c = 0x8a5c33; if ((u < 3 || u > 12) && (v < 3 || v > 12)) c = 0xb9c4c8; }
+        else if (v % 4 == 1) *dark += 50;
+        if (!h.ny && u > 6 && u < 9 && v > 6 && v < 11) { c = 0xffdf8a; *dark = 0; }
+    } else if (h.type == PUMPKIN) {
+        if (top && u > 5 && u < 10 && v > 5 && v < 10) c = 0x6f8f45;
+        else if (u % 5 == 0) *dark += 60;
+    } else if (h.type == CACTUS) {
+        if (h.ny) c = u > 2 && u < 13 && v > 2 && v < 13 ? 0x7dbf78 : c;
+        else if (u % 4 == 0) *dark += 60;
+        else if (u % 4 == 2 && (v + u) % 5 == 0) c = 0xe8f0c0;
+    } else if (h.type == SOIL && top) { c = 0x6e4f38; if (v % 4 == 0) *dark += 70; }
+    return c;
+}
 // Procedural 16 x 16 surfaces; no external textures or assets.
 static u32 texture(Hit h, float dx, float dy, float dz, int selected, int dim) {
     float x = g.x + dx * h.t, y = g.y + dy * h.t, z = g.z + dz * h.t;
@@ -84,7 +115,8 @@ static u32 texture(Hit h, float dx, float dy, float dz, int selected, int dim) {
         c = blend(c, 0xffffff, du < 4 && dv < 4 ? 70 : v > 7 && dv > du ? 110 : u < 8 && du > dv ? 50 : 0);
     }
     if (h.type == RAINBOW) { c = gfx_bright[(v / 2 + (h.ny ? u / 2 : 0)) & 7]; dark = noise % 8; }
-    if (h.type >= CHEST) {
+    if ((h.type >= BED && h.type < BEDROCK) || h.type > CHEST_OPEN) c = home_pixel(h, u, v, &dark);
+    if (h.type == CHEST || h.type == CHEST_OPEN) {
         int lid = h.type == CHEST_OPEN && h.ny > 0 && u > 1 && u < 14 && v > 1 && v < 14;
         if (u % 4 == 0) dark += 35;
         if (u < 2 || u > 13 || v == 9 || v == 10 || v == 0) c = 0xf2c14e;
@@ -99,7 +131,7 @@ static u32 texture(Hit h, float dx, float dy, float dz, int selected, int dim) {
         c = (u < 2 || u > 13 || v < 2 || v > 13) ? 0x9e704c : 0xffe2a0;
         dark = (u == 7 || u == 8 || v == 7 || v == 8) ? 0 : 12;
     } else dark += h.ny > 0 ? 0 : h.nx ? 40 : 65;
-    if (!glows(h.type) && h.type != GLASS && !thin(h.type) && !(h.type == SLAB && h.ny > 0)) dark += corner_shade(h, u, v);
+    if (!glows(h.type) && h.type != GLASS && !thin(h.type) && !(low(h.type) && h.ny > 0)) dark += corner_shade(h, u, v);
     // Cracks spread from the middle of a block you are part way through.
     if (selected && strikes && struck.type == h.type) {
         int reach = strikes * 9 / strikes_for(h.type) + 1, cu = absf(u - 7.5f), cv = absf(v - 7.5f);
@@ -175,7 +207,7 @@ static u32 in_water(u32 c, float through, int lit_sky, float sun) {
     int amount = (int)(95 + through * 26);
     return blend(c, tint, amount > 200 ? 200 : amount);
 }
-static void draw_animals(int rw, int rh, float field, float aspect, float sy, float cy, float sp, float cp, float sun, u32 haze) {
+static void draw_animals(int rw, int rh, float field, float aspect, float sy, float cy, float sp, float cp, float sun, u32 far_sky) {
     for (int i = 0; i < CRITTERS; i++) {
         Critter *a = critter(i);
         if (!a) continue;
@@ -235,11 +267,86 @@ static void draw_animals(int rw, int rh, float field, float aspect, float sy, fl
                     c = blend(c, NIGHT, dim);
                 }
                 int fog = (int)(best * 4);
-                c = blend(c, haze, fog * (lit >> 4) / 15);
+                c = blend(c, far_sky, fog * (lit >> 4) / 15);
                 if (water_at[y][x] < best) c = in_water(c, best - water_at[y][x], lit, sun);
                 view[y][x] = c; depth[y][x] = best;
             }
         }
+    }
+}
+#define SIGHT 48                 // how far off the world fades into the sky
+// What every row of a view shares, worked out once for each.
+static struct {
+    Hit target;
+    int rw, rh, first;
+    float sy, cy, sp, cp, aspect, field, sun, ss, cs;
+    u32 skies[256];             // the sky by height
+    u8 dims[256], warm[256];    // how dim, and how warm, each mix of lights leaves a face
+} look;
+// How much of the sky's colour covers something this far away, 0 to 255.
+static int haze(float t, int most) {
+    int fog = (int)(t * 4);
+    if (fog > most) fog = most;
+    if (t > SIGHT - 12) fog += (int)((t - (SIGHT - 12)) * 10);
+    return fog > 255 ? 255 : fog;
+}
+// One row, on whichever core is free.
+static void draw_row(int i, void *unused) {
+    (void)unused;
+    int y = look.first + i, rw = look.rw;
+    float sy = look.sy, cy = look.cy, sp = look.sp, cp = look.cp, sun = look.sun, ss = look.ss, cs = look.cs;
+    Hit target = look.target;
+    float v = (1 - 2 * (y + 0.5f) / look.rh) * look.field;
+    for (int x = 0; x < rw; x++) {
+        float u = (2 * (x + 0.5f) / rw - 1) * look.field * look.aspect;
+        float dx = sy * cp + u * cy - v * sy * sp;
+        float dy = sp + v * cp;
+        float dz = cy * cp - u * sy - v * cy * sp;
+        int sky_t = (int)(135 - dy * 110);
+        if (sky_t < 0) sky_t = 0;
+        if (sky_t > 255) sky_t = 255;
+        u32 sky = look.skies[sky_t], c = sky;
+        Hit h = cast(dx, dy, dz, SIGHT, 1);
+        int lit_sky = 15 << 4;
+        float soak = h.wet;
+        depth[y][x] = h.type ? h.t : 1e20f;
+        if (h.type) {
+            int selected = target.type && h.x == target.x && h.y == target.y && h.z == target.z;
+            int lit = lit_sky = light_on(h);
+            c = texture(h, dx, dy, dz, selected, look.dims[lit]);
+            if (look.warm[lit]) c = blend(c, 0xffb25e, look.warm[lit]);
+            c = blend(c, sky, haze(h.t, 175) * (lit >> 4) / 15);     // no haze where the sky doesn't reach
+        } else {
+            // A square sun and moon cross the sky, with banks of clouds, and stars at night.
+            float h1 = dz * 0.77f - dx * 0.64f, h2 = dx * 0.77f + dz * 0.64f;
+            float t = h1 * cs + dy * ss, off = absf(dy * cs - h1 * ss);
+            if (t > 0 && off < t * 0.07f && absf(h2) < t * 0.07f) c = 0xffedbc;
+            else if (t < 0 && off < t * -0.05f && absf(h2) < t * -0.05f) c = 0xdfe8f2;
+            else if (dy > 0.16f && dy < 0.23f && ((floori(dx * 8) + floori(dz * 12)) & 7) < 3)
+                c = blend(sky, 0xfff3df, (int)(25 + 135 * sun));
+            else if (sun < 0.4f && dy > 0) {
+                float n = 90 / (float)m_sqrt(dx * dx + dy * dy + dz * dz);
+                u32 star = (u32)(floori(dx * n) * 73 + floori(dy * n) * 179 + floori(dz * n) * 283);
+                star ^= star >> 7; star *= 2654435761u;
+                if (star >> 16 < 200) c = blend(sky, 0xffffff, (int)((0.4f - sun) * 550));
+            }
+        }
+        water_at[y][x] = soak;
+        if (soak < h.t) {
+            sees_water = 1;
+            c = in_water(c, h.t - soak, lit_sky, sun);
+            float wx = (g.x + dx * soak) * 4, wz = (g.z + dz * soak) * 4, drift = day * DAY_SECONDS;
+            u32 shine = blend(0xd8f2ff, NIGHT, dimness(lit_sky, sun));
+            if (h.wet_top) {      // slow bands of light on the surface
+                int ripple = floori(wx + (float)m_sin(wz * 0.7f + drift) * 1.5f) + floori(wz * 0.5f);
+                if (ripple % 5 == 0) c = blend(c, shine, 60);
+            } else if (soak > 0) {      // and streaks running down its sides
+                int strand = floori(wx * 2) + floori(wz * 2), at = floori((g.y + dy * soak) * 3 + drift * 5 + (strand * 7 & 15));
+                if ((at * 5 + strand * 3 & 7) < 3) c = blend(c, shine, 50);
+            }
+            c = blend(c, sky, haze(soak, 160));
+        }
+        view[y][x] = c;
     }
 }
 static void draw_view(Hit target) {
@@ -247,83 +354,26 @@ static void draw_view(Hit target) {
     if (rw > 512) rw = 512;
     if (rh > 320) rh = 320;
     sees_water = sees_animals = 0;
-    float sy = (float)m_sin(g.yaw), cy = (float)m_cos(g.yaw);
-    float sp = (float)m_sin(g.pitch), cp = (float)m_cos(g.pitch);
-    float aspect = (float)W / H;
-    float field = zoom ? 0.33f : 0.66f;
     if (light_stale) relight();
-    // One table for the sky by height, and one for how dim each mix of lights leaves a face.
-    float sun = daylight(), ss = (float)m_sin(sun_angle()), cs = (float)m_cos(sun_angle());
-    float glow = 1 - absf(ss) * 3;
-    u32 skies[256];
-    u8 dims[256], warm[256];
+    look.target = target; look.rw = rw; look.rh = rh;
+    look.sy = (float)m_sin(g.yaw); look.cy = (float)m_cos(g.yaw);
+    look.sp = (float)m_sin(g.pitch); look.cp = (float)m_cos(g.pitch);
+    look.aspect = (float)W / H; look.field = zoom ? 0.33f : 0.66f;
+    look.sun = daylight(); look.ss = (float)m_sin(sun_angle()); look.cs = (float)m_cos(sun_angle());
+    float glow = 1 - absf(look.ss) * 3;
     for (int i = 0; i < 256; i++) {
-        u32 c = blend(blend(0x0e1930, 0x2c4062, i), blend(0x609dae, 0xf6dcc0, i), (int)(sun * 255));
-        skies[i] = glow > 0 ? blend(c, 0xf0905c, (int)(glow * (i < 180 ? i * 1.2f : 216))) : c;
-        float a = (i >> 4) / 15.0f * (0.3f + 0.7f * sun), b = (i & 15) / 15.0f;
-        dims[i] = (u8)dimness(i, sun);
+        u32 c = blend(blend(0x0e1930, 0x2c4062, i), blend(0x609dae, 0xf6dcc0, i), (int)(look.sun * 255));
+        look.skies[i] = glow > 0 ? blend(c, 0xf0905c, (int)(glow * (i < 180 ? i * 1.2f : 216))) : c;
+        float a = (i >> 4) / 15.0f * (0.3f + 0.7f * look.sun), b = (i & 15) / 15.0f;
+        look.dims[i] = (u8)dimness(i, look.sun);
         float w = b - a < b - 0.55f ? b - a : b - 0.55f;    // near a lantern, and only where it outshines the sky
-        warm[i] = w > 0 ? (u8)(w * 130) : 0;
+        look.warm[i] = w > 0 ? (u8)(w * 130) : 0;
     }
-    for (int y = 0; y < rh; y++) {
-        float v = (1 - 2 * (y + 0.5f) / rh) * field;
-        for (int x = 0; x < rw; x++) {
-            float u = (2 * (x + 0.5f) / rw - 1) * field * aspect;
-            float dx = sy * cp + u * cy - v * sy * sp;
-            float dy = sp + v * cp;
-            float dz = cy * cp - u * sy - v * cy * sp;
-            int sky_t = (int)(135 - dy * 110);
-            if (sky_t < 0) sky_t = 0;
-            if (sky_t > 255) sky_t = 255;
-            u32 sky = skies[sky_t], c = sky;
-            Hit h = cast(dx, dy, dz, 40, 1);
-            int lit_sky = 15 << 4;
-            float soak = wet;
-            depth[y][x] = h.type ? h.t : 1e20f;
-            if (h.type) {
-                int selected = target.type && h.x == target.x && h.y == target.y && h.z == target.z;
-                int lit = lit_sky = light_on(h);
-                c = texture(h, dx, dy, dz, selected, dims[lit]);
-                if (warm[lit]) c = blend(c, 0xffb25e, warm[lit]);
-                int fog = (int)(h.t * 4);
-                if (fog > 175) fog = 175;
-                c = blend(c, sky, fog * (lit >> 4) / 15);     // no haze where the sky doesn't reach
-            } else {
-                // A square sun and moon cross the sky, with banks of clouds, and stars at night.
-                float h1 = dz * 0.77f - dx * 0.64f, h2 = dx * 0.77f + dz * 0.64f;
-                float t = h1 * cs + dy * ss, off = absf(dy * cs - h1 * ss);
-                if (t > 0 && off < t * 0.07f && absf(h2) < t * 0.07f) c = 0xffedbc;
-                else if (t < 0 && off < t * -0.05f && absf(h2) < t * -0.05f) c = 0xdfe8f2;
-                else if (dy > 0.16f && dy < 0.23f && ((floori(dx * 8) + floori(dz * 12)) & 7) < 3)
-                    c = blend(sky, 0xfff3df, (int)(25 + 135 * sun));
-                else if (sun < 0.4f && dy > 0) {
-                    float n = 90 / (float)m_sqrt(dx * dx + dy * dy + dz * dz);
-                    u32 star = (u32)(floori(dx * n) * 73 + floori(dy * n) * 179 + floori(dz * n) * 283);
-                    star ^= star >> 7; star *= 2654435761u;
-                    if (star >> 16 < 200) c = blend(sky, 0xffffff, (int)((0.4f - sun) * 550));
-                }
-            }
-            water_at[y][x] = soak;
-            if (soak < h.t) {
-                sees_water = 1;
-                c = in_water(c, h.t - soak, lit_sky, sun);
-                float wx = (g.x + dx * soak) * 4, wz = (g.z + dz * soak) * 4, drift = day * DAY_SECONDS;
-                u32 shine = blend(0xd8f2ff, NIGHT, dimness(lit_sky, sun));
-                if (wet_top) {      // slow bands of light on the surface
-                    int ripple = floori(wx + (float)m_sin(wz * 0.7f + drift) * 1.5f) + floori(wz * 0.5f);
-                    if (ripple % 5 == 0) c = blend(c, shine, 60);
-                } else if (soak > 0) {      // and streaks running down its sides
-                    int strand = floori(wx * 2) + floori(wz * 2), at = floori((g.y + dy * soak) * 3 + drift * 5 + (strand * 7 & 15));
-                    if ((at * 5 + strand * 3 & 7) < 3) c = blend(c, shine, 50);
-                }
-                int fog = (int)(soak * 4);
-                c = blend(c, sky, fog > 160 ? 160 : fog);
-            }
-            view[y][x] = c;
-        }
-        if (y % 16 == 0) { keys_poll(); sound_tick(); }
+    for (look.first = 0; look.first < rh; look.first += 32) {
+        parallel(draw_row, rh - look.first < 32 ? rh - look.first : 32, 0);
+        keys_poll(); sound_tick();
     }
-    draw_animals(rw, rh, field, aspect, sy, cy, sp, cp, sun, skies[150]);
+    draw_animals(rw, rh, look.field, look.aspect, look.sy, look.cy, look.sp, look.cp, look.sun, look.skies[150]);
     for (int y = 0; y < rh; y++) {
         int y0 = y * H / rh, y1 = (y + 1) * H / rh;
         u32 *row = pic + (u64)y0 * W;
@@ -333,5 +383,5 @@ static void draw_view(Hit target) {
         }
         for (int k = y0 + 1; k < y1; k++) memcpy(pic + (u64)k * W, row, (u64)W * 4);
     }
-    if (fireflies()) draw_fireflies(field, aspect, sy, cy, sp, cp);
+    if (fireflies()) draw_fireflies(look.field, look.aspect, look.sy, look.cy, look.sp, look.cp);
 }

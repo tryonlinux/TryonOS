@@ -24,6 +24,32 @@ static u32 plant_pixel(int type, int u, int v) {
         if ((v >= 7 && dx * dx + dy * dy * 3 < 27) || (v >= 4 && ex * ex + ey * ey * 3 < 8))
             return (u * 3 + v) % 5 == 0 ? 0xe8fff4 : 0x7fe0d0;
         if (((u == 7 || u == 8) && v < 7) || (u == 3 && v < 4)) return 0xb9d8c4;
+    } else if (type == SEEDS) {
+        if (v < 3 && (u * 5 + v * 3) % 7 < 2) return v == 2 ? 0x8fc87b : 0xe0cf8a;
+    } else if (type == SPROUT) {
+        if (u % 4 == 1 && v < 6) return 0x7dbf6a;
+        if ((u % 4 == 2 && v == 4) || (u % 4 == 0 && v == 5)) return 0xa3d983;
+    } else if (type == STALKS || type == WHEAT) {
+        // Four stalks; ripe ones are gold with heavy ears.
+        int ripe = type == WHEAT, tall = 12 + u / 4 % 2 * 2, ear = v > tall - 6 && v <= tall;
+        if (ripe && ear && u % 4 != 3 && (u % 4 == 1 || v % 2)) return v % 3 == 0 ? 0xb98a35 : 0xf0cd62;
+        if (u % 4 == 1 && v <= tall) return ripe ? 0xcfa84c : 0x86b85a;
+        if (!ripe && u % 4 == 2 && v % 4 == 1 && v < tall) return 0xa9cf74;
+    } else if (type == BREAD) {
+        int du = absf(u - 7.5f), top = du < 5 ? 8 : du < 7 ? 6 : -1;
+        if (v <= top) return v == 0 ? 0x8a5a2e : v >= 4 && v < 8 && (u + v) % 5 == 0 ? 0xf6dba6 : v >= top - 1 ? 0xe0a561 : 0xc98a4b;
+    } else if (type == PIE) {
+        int du = absf(u - 7.5f);
+        if (v < 4 && du < 5 + v / 2) return u % 2 ? 0xb9c2c6 : 0x98a4a9;
+        if (v >= 4 && v < 6 && du < 8) return 0xd9ab66;
+        if (v >= 6 && v < 9 && du < 7 - (v - 6) * 2) return (u + v) % 4 == 0 ? 0xf6c07a : 0xe07f2f;
+    } else if (type == BERRIES || type == BUSH) {
+        int dx = u - 8, dy = v - 6, d = dx * dx + dy * dy;
+        if (d < 48) {
+            int ru = u % 5, rv = (v + u / 5 * 2) % 5;
+            if (type == BERRIES && ru < 2 && rv < 2) return ru && rv ? 0xff8fa3 : 0xd93a5c;
+            return (u * 3 + v * 5) % 7 < 3 ? 0x4b8f58 : 0x66ad66;
+        }
     }
     return 0;
 }
@@ -50,15 +76,12 @@ static float into_box(const float *p, const float *inv, const Box *box, int *axi
 }
 // The holes between a ladder's rungs.
 static int ladder_gap(int u, int v) { return u < 2 || u > 13 || (u > 3 && u < 12 && v % 4 != 1 && v % 4 != 2); }
-// How far off the last sight ray met water (1e20: none), and whether at its surface.
-static float wet;
-static int wet_top;
 // Visit grid cells in ray order. The entry normal also gives the empty cell for placing.
 // Sight (through = 1) passes glass panes and water, noting the water. Aiming stops at
-// glass, and at a spring only while water is the chosen material.
+// glass, and at a spring only while water is the chosen material. Aiming to mine (-1) also
+// takes the gaps between a crop's stalks for the crop, or a harvest would dig up its soil.
 static Hit cast(float dx, float dy, float dz, float limit, int through) {
     int before = AIR;
-    wet = 1e20f;
     int x = (int)g.x, y = (int)g.y, z = (int)g.z;
     int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1, sz = dz < 0 ? -1 : 1;
     float ax = absf(dx) > 0.000001f ? 1 / absf(dx) : 1e20f;
@@ -67,7 +90,7 @@ static Hit cast(float dx, float dy, float dz, float limit, int through) {
     float tx = (dx < 0 ? g.x - x : x + 1 - g.x) * ax;
     float ty = (dy < 0 ? g.y - y : y + 1 - g.y) * ay;
     float tz = (dz < 0 ? g.z - z : z + 1 - g.z) * az;
-    Hit h = {0};
+    Hit h = { .wet = 1e20f };
     float reached = 0;
     int crossed = 3;       // the one just crossed, giving the face entered
     while (reached <= limit) {
@@ -87,7 +110,9 @@ static Hit cast(float dx, float dy, float dz, float limit, int through) {
                 float t = ((axis ? z : x) + 0.5f - (axis ? g.z : g.x)) / dir;
                 if (t < h.t || t > limit || t >= best.t) continue;
                 float u = (axis ? g.x + dx * t - x : g.z + dz * t - z), v = g.y + dy * t - y;
-                if (u < 0 || u >= 1 || v < 0 || v >= 1 || !plant_pixel(h.type, (int)(u * 16), (int)(v * 16))) continue;
+                if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+                int whole = through < 0 && crop(h.type) && v < (h.type == SPROUT ? 0.375f : 0.875f);
+                if (!whole && !plant_pixel(h.type, (int)(u * 16), (int)(v * 16))) continue;
                 best.t = t; best.nx = axis ? 0 : dir < 0 ? 1 : -1;
                 best.nz = axis ? dir < 0 ? 1 : -1 : 0; best.ny = 0;
             }
@@ -101,16 +126,16 @@ static Hit cast(float dx, float dy, float dz, float limit, int through) {
                 }
             }
         } else if (water(h.type)) {
-            if (!through) { if (h.type == WATER && g.selected == WATER) return h; }
-            else if (wet > 1e19f) {
+            if (through < 1) { if (h.type == WATER && g.selected == WATER) return h; }
+            else if (h.wet > 1e19f) {
                 float p[3] = { g.x - x, g.y - y, g.z - z }, inv[3] = { sx * ax, sy * ay, sz * az };
                 Box box[9];
                 int axis = 0;
                 boxes(h.type, x, y, z, 0, box);
                 float t = into_box(p, inv, box, &axis);
-                if (t >= 0) { wet = t; wet_top = axis == 1 && t > 0; }
+                if (t >= 0) { h.wet = t; h.wet_top = axis == 1 && t > 0; }
             }
-        } else if (thin(h.type)) {
+        } else if (thin(h.type) || (low(h.type) && h.type != SLAB)) {
             float p[3] = { g.x - x, g.y - y, g.z - z }, d[3] = { dx, dy, dz }, inv[3] = { sx * ax, sy * ay, sz * az };
             Box box[9];
             Hit best = h; best.t = 1e20f;
@@ -125,7 +150,7 @@ static Hit cast(float dx, float dy, float dz, float limit, int through) {
                 best.nx = axis == 0 ? -sx : 0; best.ny = axis == 1 ? -sy : 0; best.nz = axis == 2 ? -sz : 0;
             }
             if (best.t <= limit) return best;
-        } else if (h.type == GLASS && through) {
+        } else if (h.type == GLASS && through > 0) {
             if (before != GLASS && glass_pixel(h, dx, dy, dz)) return h;
         } else if (h.type) return h;
         before = h.type;
@@ -137,5 +162,5 @@ static Hit cast(float dx, float dy, float dz, float limit, int through) {
 }
 static Hit aim(void) {
     float cp = (float)m_cos(g.pitch);
-    return cast((float)m_sin(g.yaw) * cp, (float)m_sin(g.pitch), (float)m_cos(g.yaw) * cp, REACH, 0);
+    return cast((float)m_sin(g.yaw) * cp, (float)m_sin(g.pitch), (float)m_cos(g.yaw) * cp, REACH, -1);
 }

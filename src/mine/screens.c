@@ -48,13 +48,20 @@ static void cube(int x, int y, int type) {
         return;
     }
     int a = 10 * ui, b = 5 * ui;
-    int height = type == SLAB ? a / 2 : a;
+    int height = low(type) ? a / 2 : a;
     float xs[4] = { x, x + a, x, x - a }, ys[4] = { y - b, y, y + b, y };
     gfx_poly(xs, ys, 4, colors[type]);
     float lx[4] = { x - a, x, x, x - a }, ly[4] = { y, y + b, y + b + height, y + height };
     gfx_poly(lx, ly, 4, blend(colors[type], 0x253741, 65));
     float rx[4] = { x, x + a, x + a, x }, ry[4] = { y + b, y, y + height, y + height + b };
     gfx_poly(rx, ry, 4, blend(colors[type], 0x253741, 110));
+    if (type == BED) {          // its pillow
+        float px[4] = { x, x + a, x + a * 0.6f, x - a * 0.4f }, py[4] = { y - b, y, y + b * 0.4f, y - b * 0.6f };
+        gfx_poly(px, py, 4, 0xffffff);
+    }
+    if (type == CAKE) { gfx_circle(x, y, 2 * ui, colors[BERRIES]); gfx_rect(x - a, y + ui, ui, ui, colors[BERRIES]); }
+    if (type == PUMPKIN) gfx_rect(x - ui, y - 4 * ui, 3 * ui, 4 * ui, 0x6f8f45);
+    if (type == CRATE) gfx_rect(x - 6 * ui, y + 5 * ui, 2 * ui, 4 * ui, 0xffdf8a);
 }
 static void tool_shape(const float points[][2], int n, u32 color, float angle, float ox, float oy) {
     float x[12], y[12], s = (float)m_sin(angle), c = (float)m_cos(angle);
@@ -145,25 +152,29 @@ static const char *made_name(int made) {
            made > PICKAXE ? pickaxes[made - PICKAXE] : names[made];
 }
 static void draw_menu(Hit target) {
-    // Nine rows of blocks have to fit 360 lines, which is a 720-line screen at double size.
-    int cx = W / 2, bw = 484 * ui, bh = (menu == 1 ? 81 + (MATERIALS - 1) / 5 * 31 : 299) * ui;
+    // The grid of blocks has to fit 640 x 360, which is a 720-line screen at double size.
+    int grid = menu != 2, rows = (MATERIALS - 2) / PICK_ROW + 1;
+    int cx = W / 2, bw = (grid ? 24 + PICK_ROW * 78 : 484) * ui, bh = (grid ? 81 + rows * 31 : 299) * ui;
     int x = cx - bw / 2, y = H / 2 - bh / 2;
     gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
     gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
-    gfx_text_center(cx, y + 12 * ui, 2 * ui, 0xffdfa1, menu == 1 ? "CHOOSE A BLOCK" : "GARDEN WORKSHOP");
+    gfx_text_center(cx, y + 12 * ui, 2 * ui, 0xffdfa1, menu == 1 ? "CHOOSE A BLOCK" : menu == 4 ? "STORAGE BOX" : "WORKSHOP");
     char have[48];
     scpy(have, "YOU HAVE A "); scat(have, pickaxes[g.tier]);
-    gfx_text_center(cx, y + 34 * ui, ui, 0xb5d9c9, menu == 1 ?
-        "ARROWS CHOOSE  ENTER TAKES  I OR ESC CLOSES" : g.survival ? have : "AIM AT AN INGREDIENT WITH ITS PARTNER TOUCHING IT");
-    if (menu == 1) {
+    gfx_text_center(cx, y + 34 * ui, ui, 0xb5d9c9, menu == 1 ? "ARROWS OR MOUSE CHOOSE   ENTER OR CLICK TAKES   ESC CLOSES" :
+        menu == 4 ? "ENTER OR CLICK PUTS YOURS IN, OR TAKES THEM OUT   X TAKES OUT   ESC CLOSES" :
+        g.survival ? have : "AIM AT AN INGREDIENT WITH ITS PARTNER TOUCHING IT");
+    if (grid) {
         for (int i = 0; i < MATERIALS - 1; i++) {
-            int bx = x + (12 + i % 5 * 92) * ui, by = y + (51 + i / 5 * 31) * ui;
-            gfx_rect(bx, by, 90 * ui, 30 * ui, i == cursor ? 0x425b59 : 0x30494f);
-            frame(bx, by, 90 * ui, 30 * ui, i == cursor ? 0xffdb92 : 0x617a7b);
-            cube(bx + 45 * ui, by + 6 * ui, i + 1);
-            int none = g.survival && !g.bag[i + 1];
-            gfx_text_center(bx + 45 * ui, by + 21 * ui, ui, none ? 0x90aaa8 : 0xfff1d6, names[i + 1]);
-            if (g.survival && !none) number(bx + 86 * ui, by + 4 * ui, g.bag[i + 1], 0xffdf9e);
+            int bx = x + (12 + i % PICK_ROW * 78) * ui, by = y + (51 + i / PICK_ROW * 31) * ui;
+            int stored = menu == 4 ? g.crate[box].bag[i + 1] : 0, none = g.survival && !g.bag[i + 1] && !stored;
+            gfx_rect(bx, by, 76 * ui, 30 * ui, i == cursor ? 0x425b59 : 0x30494f);
+            frame(bx, by, 76 * ui, 30 * ui, i == cursor ? 0xffdb92 : 0x617a7b);
+            cube(bx + 38 * ui, by + 6 * ui, i + 1);
+            gfx_text_center(bx + 38 * ui, by + 21 * ui, ui, none ? 0x90aaa8 : 0xfff1d6, names[i + 1]);
+            // With a box open, the bag's count is on the left and the box's on the right.
+            if (g.survival && g.bag[i + 1]) number(bx + (menu == 4 ? 23 : 73) * ui, by + 4 * ui, g.bag[i + 1], 0xffdf9e);
+            if (stored) number(bx + 73 * ui, by + 4 * ui, stored, 0x9fe0ff);
         }
     } else {
         int first = cursor / 5 * 5;
@@ -197,7 +208,8 @@ static void draw_menu(Hit target) {
         gfx_text_center(cx, y + 266 * ui, ui, 0xffdf9e, page);
     }
     gfx_text_center(cx, y + bh - 18 * ui, ui, 0xffdf9e, menu == 1 ?
-        g.survival ? "MINE AND CRAFT TO FILL YOUR BAG" : "ALL MATERIALS ARE UNLIMITED" : "UP/DOWN CHOOSE  1-5/ENTER CRAFT  B NEXT FIVE  C/ESC CLOSE");
+        g.survival ? "MINE AND CRAFT TO FILL YOUR BAG" : "ALL MATERIALS ARE UNLIMITED" :
+        menu == 4 ? "GOLD NUMBERS ARE IN YOUR BAG, BLUE ONES IN THE BOX" : "UP/DOWN CHOOSE  1-5/ENTER CRAFT  B NEXT FIVE  C/ESC CLOSE");
 }
 static void draw_map(void) {
     int bw = 324 * ui, bh = 354 * ui, cx = W / 2;
@@ -205,23 +217,24 @@ static void draw_map(void) {
     int left = x + 42 * ui, top = y + 56 * ui;
     gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
     gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
-    gfx_text_center(cx, y + 12 * ui, 2 * ui, 0xffdfa1, "YOUR GARDEN");
-    gfx_text_center(cx, y + 32 * ui, ui, 0xb5d9c9, "ARROW: YOU  RINGS: LINKS  RED: TREASURE");
-    for (int z = 0; z < NZ; z++) for (int bx = 0; bx < NX; bx++) {
-        int height = top_at(bx, z);
-        u32 color = height < 0 ? 0x172b34 : blend(colors[item(block_at(bx, height, z))], 0x172b34, 100 - height * 2);
-        int x0 = bx * size / NX, x1 = (bx + 1) * size / NX;
-        int y0 = z * size / NZ, y1 = (z + 1) * size / NZ;
-        gfx_rect(left + x0, top + y0, x1 - x0, y1 - y0, color);
+    gfx_text_center(cx, y + 12 * ui, 2 * ui, 0xffdfa1, "YOUR WORLD");
+    gfx_text_center(cx, y + 32 * ui, ui, 0xb5d9c9, "ARROW: YOU   GOLD: LINKS   RED: CHESTS   BLUE: BED");
+    for (int v = 0; v < size / ui; v++) for (int u = 0; u < size / ui; u++) {
+        int bx = u * NX * ui / size, z = v * NZ * ui / size, height = top_at(bx, z);
+        u32 color = height < 0 ? 0x172b34 : blend(colors[item(block_at(bx, height, z))], 0x172b34, 110 - height * 2 > 0 ? 110 - height * 2 : 0);
+        gfx_rect(left + u * ui, top + v * ui, ui, ui, color);
     }
-    for (int z = 0; z < NZ; z++) for (int bx = 0; bx < NX; bx++) for (int by = 1; by < NY; by++)
-        if (lantern_link(bx, by, z)) {
-            int px = left + (bx * 2 + 1) * size / (NX * 2), py = top + (z * 2 + 1) * size / (NZ * 2);
-            gfx_circle(px, py, 3 * ui, 0xffdb92); gfx_circle(px, py, ui, 0x243c43);
-        } else if (block_at(bx, by, z) == CHEST && by == top_at(bx, z)) {     // the buried ones stay a secret
-            int px = left + (bx * 2 + 1) * size / (NX * 2), py = top + (z * 2 + 1) * size / (NZ * 2);
-            gfx_circle(px, py, 3 * ui, 0xffffff); gfx_circle(px, py, 2 * ui, 0xe8486a);
-        }
+    // The buried chests stay a secret.
+    for (int by = 1; by < NY; by++) for (int z = 0; z < NZ; z++) for (int bx = 0; bx < NX; bx++) {
+        int type = g.block[by][z][bx], link = type == LAMP && lantern_link(bx, by, z);
+        if (!link && !(type == CHEST && by == top_at(bx, z))) continue;
+        int px = left + (bx * 2 + 1) * size / (NX * 2), py = top + (z * 2 + 1) * size / (NZ * 2);
+        gfx_circle(px, py, 3 * ui, link ? 0xffdb92 : 0xffffff); gfx_circle(px, py, link ? ui : 2 * ui, link ? 0x243c43 : 0xe8486a);
+    }
+    if (bed_part(block_at((int)g.home[0], (int)g.home[1], (int)g.home[2])) >= 0) {
+        int px = left + (int)g.home[0] * size / NX, py = top + (int)g.home[2] * size / NZ;
+        gfx_rect(px - 3 * ui, py - 3 * ui, 7 * ui, 7 * ui, 0xffffff); gfx_rect(px - 2 * ui, py - 2 * ui, 5 * ui, 5 * ui, 0x3d7be0);
+    }
     frame(left - ui, top - ui, size + 2 * ui, size + 2 * ui, 0x617a7b);
     gfx_text_center(cx, top - 13 * ui, ui, 0xfff1d6, "N");
     gfx_text_center(cx, top + size + 7 * ui, ui, 0xfff1d6, "S");
@@ -241,7 +254,7 @@ static void draw_map(void) {
     scpy(position, "SEED "); scat(position, num(n, (int)g.seed));
     scat(position, "   CHESTS "); scat(position, num(n, (int)g.found)); scat(position, " OF "); scat(position, num(n, (int)g.found + chests_left()));
     gfx_text_center(cx, y + 328 * ui, ui, 0xb5d9c9, position);
-    gfx_text_center(cx, y + 341 * ui, ui, 0xffdf9e, "V OR ESC CLOSES - YOUR GARDEN IS PAUSED");
+    gfx_text_center(cx, y + 341 * ui, ui, 0xffdf9e, "V OR ESC CLOSES - YOUR WORLD IS PAUSED");
 }
 // Ten hearts, or more with treasure, and ten mushrooms; the spent ones go dark.
 static void draw_health(int left, int right, int y) {
@@ -282,12 +295,16 @@ static void draw(void) {
     if (animal >= 0) { scpy(label, animal_names[critter(animal)->kind]); scat(label, animal < ANIMALS ? " - F TO STROKE" : " - X TO BOP, F TO FEED"); }
     else if (target.type) scpy(label, lantern_link(target.x, target.y, target.z) ? "LANTERN LINK - T TO TRAVEL" :
         target.type == WATER ? "WATER - X SCOOPS IT UP" : door(target.type) ? "DOOR - F OPENS AND SHUTS" :
+        bed_part(target.type) >= 0 ? "BED - F TO SLEEP" : target.type == CRATE ? "STORAGE BOX - F TO OPEN" :
+        target.type == BERRIES ? "BERRIES - F TO PICK" : target.type == BUSH ? "BERRY BUSH" : cake(target.type) ? "CAKE - F FOR A SLICE" :
+        target.type == SPROUT || target.type == STALKS ? "YOUNG WHEAT" : target.type == WHEAT ? "RIPE WHEAT" : target.type == SOIL ? "SOIL" :
         target.type == CHEST ? "TREASURE CHEST - F TO OPEN" : target.type == CHEST_OPEN ? "EMPTY CHEST" : names[item(target.type)]);
     if (label[0]) gfx_text_center(cx, cy + 13 * ui, ui, 0xfff5db, label);
     int sw = 77 * ui, sh = 42 * ui, bx = cx - sw * 5 / 2, by = H - 62 * ui;
     int first = (g.selected - 1) / 5 * 5 + 1;
-    char bank[] = "MATERIALS 1/8   B NEXT FIVE";
-    bank[10] = '1' + (g.selected - 1) / 5; bank[12] = '0' + (MATERIALS - 1) / 5;
+    char bank[40] = "MATERIALS ", digits[12];
+    scat(bank, num(digits, (int)(g.selected - 1) / 5 + 1)); scat(bank, "/"); scat(bank, num(digits, (MATERIALS - 1) / 5));
+    scat(bank, "   B OR WHEEL FOR MORE");
     if (g.survival) {
         gfx_rect(bx, by - 27 * ui, sw * 5 - 2 * ui, 11 * ui, 0x243c43);
         draw_health(bx + 6 * ui, bx + sw * 5 - 8 * ui, by - 24 * ui);
@@ -309,7 +326,7 @@ static void draw(void) {
         if (g.survival && g.bag[i]) number(x + 71 * ui, by + 4 * ui, g.bag[i], 0xffdf9e);
     }
     gfx_rect(0, H - 14 * ui, W, 14 * ui, 0x243c43);
-    gfx_text_center(cx, H - 10 * ui, ui, 0xd7e1d4, "WASD WALK  SHIFT RUN  CTRL SNEAK  SPACE JUMP  X/E EDIT  F USE  I BLOCKS  C CRAFT  V MAP  T LINK");
+    gfx_text_center(cx, H - 10 * ui, ui, 0xd7e1d4, "WASD WALK  MOUSE LOOK, MINE, PLACE  SPACE JUMP  SHIFT RUN  F USE, EAT  I BLOCKS  C CRAFT  V MAP");
     if (menu == 3) draw_map();
     else if (menu) draw_menu(target);
     if (notice[0]) {
@@ -322,23 +339,23 @@ static void draw(void) {
         gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
         gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
         gfx_text_center(cx, y + 13 * ui, 5 * ui, 0xffdfa1, "MINE");
-        gfx_text_center(cx, y + 56 * ui, ui, 0xb5d9c9, "YOUR OWN LITTLE SKY");
+        gfx_text_center(cx, y + 56 * ui, ui, 0xb5d9c9, "YOUR OWN LITTLE WORLD");
         const char *lines[] = {
-            g.survival ? "Survival. You start with nothing at all." : "A floating garden. An endless bag of blocks.",
+            g.survival ? "Survival. You start with nothing at all." : "A whole land. An endless bag of blocks.",
             !g.survival ? "No hurry. Make a place you would like to stay." :
             g.creatures ? "Craft a pickaxe, and a sword before dark." : "Fell a tree, then craft a stone pickaxe.",
             "W A S D     walk, hold SHIFT to sprint", "CTRL        sneak safely along ledges",
-            "ARROWS      look around and up or down",
-            "SPACE       jump, walk off an edge to drop", "X / E       remove / place the aimed-at block",
-            "F           doors, chests, animals, eat",
-            "B / 1 - 5   next five blocks / choose one", "I           open the full block picker",
+            "MOUSE       look around (so do the arrows)",
+            "LEFT / X    mine the block you aim at", "RIGHT / E   place a block, or use a thing",
+            "F           doors, beds, boxes, animals, eat", "SPACE       jump, or swim up",
+            "B / 1 - 5   next five blocks, choose one", "I           open the full block picker",
             "P           match the block you aim at",
             g.survival ? "C           craft from your bag" : "C           craft with two touching blocks",
-            "V           map: your garden from above",
+            "V           map: your world from above",
             "T           travel: lantern on copper",
             "N           skip to night, or to morning",
-            "Z           toggle a closer 2x view",
-            "M           sound off / on", "F5          save your garden",
+            "Z / M       closer view / sound off or on",
+            "F5          save your world",
             "Q / ESC     save and return to the title"
         };
         for (int i = 0; i < 19; i++) gfx_text(x + 14 * ui, y + (75 + i * 11) * ui, ui, i < 2 ? 0xadd0c3 : 0xf2e9d5, lines[i]);
