@@ -19,6 +19,22 @@ static void number(int right, int y, int n, u32 color) {
 static void cube(int x, int y, int type) {
     if (type >= PICKAXE) {
         static const u32 heads[] = { 0xb08a5e, 0x9aa7ab, 0xd58a5c, 0xd9e2e4, 0xb9a8ff };
+        if (type == COAT) {
+            gfx_rect(x - 5 * ui, y - 3 * ui, 11 * ui, 15 * ui, 0xf3ece0); gfx_rect(x - 9 * ui, y - 3 * ui, 4 * ui, 10 * ui, 0xd9cfbe);
+            gfx_rect(x + 6 * ui, y - 3 * ui, 4 * ui, 10 * ui, 0xd9cfbe); gfx_rect(x, y - 3 * ui, ui, 15 * ui, 0xa8845f);
+            return;
+        }
+        if (type == TART) {
+            gfx_circle(x, y + 5 * ui, 9 * ui, 0xd2ae74); gfx_circle(x, y + 5 * ui, 7 * ui, 0xf6bc65); gfx_circle(x, y + 5 * ui, 3 * ui, 0xe8706a);
+            return;
+        }
+        if (type > WEAPON) {
+            u32 blade = type == WEAPON + 1 ? 0xc69c68 : type == WEAPON + 2 ? 0xe39a69 : 0xc9a0ff;
+            for (int i = 0; i < 15; i++) gfx_rect(x - 8 * ui + i * ui, y + 11 * ui - i * ui, 3 * ui, 2 * ui, i < 4 ? 0x71513a : blade);
+            if (type == WEAPON + WAND) { gfx_circle(x + 7 * ui, y - 2 * ui, 4 * ui, 0xffe27a); gfx_circle(x + 7 * ui, y - 2 * ui, 2 * ui, 0xffffff); }
+            else for (int i = 0; i < 7; i++) gfx_rect(x - 7 * ui + i * ui, y + 4 * ui + i * ui, 2 * ui, ui, 0xffdf8a);
+            return;
+        }
         if (type == STEW) { gfx_circle(x, y + 5 * ui, 9 * ui, 0x9c663e); gfx_circle(x, y + 4 * ui, 7 * ui, 0xe0a56a); gfx_circle(x - 2 * ui, y + 3 * ui, 2 * ui, 0xd88c78); return; }
         for (int i = 0; i < 12; i++) gfx_rect(x - 7 * ui + i * ui, y + 11 * ui - i * ui, 2 * ui, 2 * ui, 0x9c6b42);
         gfx_rect(x - 3 * ui, y - 3 * ui, 9 * ui, 3 * ui, heads[type - PICKAXE]); gfx_rect(x + 5 * ui, y - 2 * ui, 3 * ui, 9 * ui, heads[type - PICKAXE]);
@@ -83,26 +99,54 @@ static void draw_tool(void) {
     static const float thumb[][2] = { {-8,-16}, {-1,-19}, {10,-7}, {7,0}, {1,-1} };
     static const float fingers[][2] = { {4,-12}, {11,-14}, {19,-5}, {16,0}, {8,-3} };
     static const float knuckles[][2] = { {8,1}, {17,-1}, {20,6}, {12,13}, {4,8} };
-    tool_shape(shaft, 4, 0x71513a, angle, ox, oy);
-    tool_shape(grain, 4, 0xd2ae74, angle, ox, oy);
+    static const float blade[][2] = { {-19,-34}, {-29,-122}, {-22,-141}, {-10,-125}, {-1,-37} };
+    static const float edge[][2] = { {-19,-34}, {-29,-122}, {-22,-141}, {-20,-120}, {-12,-36} };
+    static const float guard[][2] = { {-33,-30}, {-32,-38}, {13,-42}, {14,-34} };
+    static const float grip[][2] = { {-14,-36}, {-3,-37}, {9,30}, {-2,32} };
+    static const float stick[][2] = { {-16,-112}, {-9,-113}, {8,34}, {0,36} };
+    static const float star[][2] = { {-13,-146}, {-5,-126}, {15,-125}, {0,-112}, {6,-92}, {-12,-103}, {-29,-90}, {-25,-110}, {-41,-122}, {-20,-126} };
+    static const float gleam[][2] = { {-13,-129}, {-4,-117}, {-12,-106}, {-22,-116} };
+    // Your best weapon comes to hand while visitors are near.
+    int armed = g.survival && g.weapon && visitors_within(14);
     // Steel in a garden; in survival, whatever you have made so far.
     static const u32 metals[5][3] = { {0x5c432c, 0xb08a5e, 0x86653f}, {0x4d5557, 0xa3adb0, 0x737e82},
         {0x7a4229, 0xe39a69, 0xb06a43}, {0x566c78, 0xc6d8db, 0x829ba4}, {0x57488f, 0xd6ccff, 0x9382d6} };
-    const u32 *metal = metals[g.survival ? g.tier : 3];
-    tool_shape(head, 11, metal[0], angle, ox, oy);
-    tool_shape(crown, 12, metal[1], angle, ox, oy);
-    tool_shape(cheek, 9, metal[2], angle, ox, oy);
-    tool_shape(socket, 4, 0xb17a50, angle, ox, oy);
-    tool_shape(socket_light, 4, 0xe2b17a, angle, ox, oy);
-    tool_shape(arm, 5, 0x365f60, angle, ox, oy);
-    tool_shape(cuff, 4, 0x6b9c8e, angle, ox, oy);
+    if (armed && g.weapon == WAND) {
+        tool_shape(stick, 4, 0x9a78d8, angle, ox, oy);
+        tool_shape(star, 10, 0xffd75e, angle, ox, oy);
+        tool_shape(gleam, 4, 0xfffbe0, angle, ox, oy);
+    } else if (armed) {
+        const u32 *metal = metals[g.weapon == 1 ? 0 : 2];
+        tool_shape(grip, 4, 0x71513a, angle, ox, oy);
+        tool_shape(blade, 5, metal[2], angle, ox, oy);
+        tool_shape(edge, 5, metal[1], angle, ox, oy);
+        tool_shape(guard, 4, 0xffcf4a, angle, ox, oy);
+    } else {
+        const u32 *metal = metals[g.survival ? g.tier : 3];
+        tool_shape(shaft, 4, 0x71513a, angle, ox, oy);
+        tool_shape(grain, 4, 0xd2ae74, angle, ox, oy);
+        tool_shape(head, 11, metal[0], angle, ox, oy);
+        tool_shape(crown, 12, metal[1], angle, ox, oy);
+        tool_shape(cheek, 9, metal[2], angle, ox, oy);
+        tool_shape(socket, 4, 0xb17a50, angle, ox, oy);
+        tool_shape(socket_light, 4, 0xe2b17a, angle, ox, oy);
+    }
+    int coat = g.survival && g.coat;
+    tool_shape(arm, 5, coat ? 0xd9cfbe : 0x365f60, angle, ox, oy);
+    tool_shape(cuff, 4, coat ? 0xf8f3ea : 0x6b9c8e, angle, ox, oy);
     tool_shape(hand, 8, 0xb97e58, angle, ox, oy);
     tool_shape(thumb, 5, 0xe1ac7c, angle, ox, oy);
     tool_shape(fingers, 5, 0xe6b586, angle, ox, oy);
     tool_shape(knuckles, 5, 0xd19a6e, angle, ox, oy);
 }
+static const char *made_name(int made) {
+    return made == TART ? "SUNBLOOM TART - ALL HEARTS BACK" : made == COAT ? "WOOL COAT - TAKES HALF THE BUMPS" :
+           made > WEAPON ? weapons[made - WEAPON] : made == STEW ? "MUSHROOM STEW - EAT IT NOW" :
+           made > PICKAXE ? pickaxes[made - PICKAXE] : names[made];
+}
 static void draw_menu(Hit target) {
-    int cx = W / 2, bw = 484 * ui, bh = (menu == 1 ? 84 + (MATERIALS - 1) / 5 * 38 : 299) * ui;
+    // Nine rows of blocks have to fit 360 lines, which is a 720-line screen at double size.
+    int cx = W / 2, bw = 484 * ui, bh = (menu == 1 ? 81 + (MATERIALS - 1) / 5 * 31 : 299) * ui;
     int x = cx - bw / 2, y = H / 2 - bh / 2;
     gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
     gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
@@ -113,12 +157,12 @@ static void draw_menu(Hit target) {
         "ARROWS CHOOSE  ENTER TAKES  I OR ESC CLOSES" : g.survival ? have : "AIM AT AN INGREDIENT WITH ITS PARTNER TOUCHING IT");
     if (menu == 1) {
         for (int i = 0; i < MATERIALS - 1; i++) {
-            int bx = x + (12 + i % 5 * 92) * ui, by = y + (53 + i / 5 * 38) * ui;
-            gfx_rect(bx, by, 90 * ui, 36 * ui, i == cursor ? 0x425b59 : 0x30494f);
-            frame(bx, by, 90 * ui, 36 * ui, i == cursor ? 0xffdb92 : 0x617a7b);
-            cube(bx + 45 * ui, by + 7 * ui, i + 1);
+            int bx = x + (12 + i % 5 * 92) * ui, by = y + (51 + i / 5 * 31) * ui;
+            gfx_rect(bx, by, 90 * ui, 30 * ui, i == cursor ? 0x425b59 : 0x30494f);
+            frame(bx, by, 90 * ui, 30 * ui, i == cursor ? 0xffdb92 : 0x617a7b);
+            cube(bx + 45 * ui, by + 6 * ui, i + 1);
             int none = g.survival && !g.bag[i + 1];
-            gfx_text_center(bx + 45 * ui, by + 26 * ui, ui, none ? 0x90aaa8 : 0xfff1d6, names[i + 1]);
+            gfx_text_center(bx + 45 * ui, by + 21 * ui, ui, none ? 0x90aaa8 : 0xfff1d6, names[i + 1]);
             if (g.survival && !none) number(bx + 86 * ui, by + 4 * ui, g.bag[i + 1], 0xffdf9e);
         }
     } else {
@@ -132,7 +176,7 @@ static void draw_menu(Hit target) {
             int made = recipes[i].result, ready = can_craft(i, target);
             cube(x + 46 * ui, by + 9 * ui, made);
             char line[96], t[12];
-            scpy(line, made == STEW ? "MUSHROOM STEW - EAT IT NOW" : made > PICKAXE ? pickaxes[made - PICKAXE] : names[made]);
+            scpy(line, made_name(made));
             if (g.survival && recipes[i].n > 1) { scat(line, " X "); scat(line, num(t, recipes[i].n)); }
             gfx_text(x + 66 * ui, by + 7 * ui, ui, 0xfff1d6, line);
             line[0] = 0;
@@ -144,8 +188,7 @@ static void draw_menu(Hit target) {
                 if (g.survival) { scat(line, " (HAVE "); scat(line, num(t, g.bag[from])); scat(line, ")"); }
             }
             gfx_text(x + 66 * ui, by + 21 * ui, ui, 0xb5d9c9, line);
-            int owned = g.survival && made > PICKAXE && made < STEW && (int)g.tier >= made - PICKAXE;
-            gfx_text(x + 426 * ui, by + 14 * ui, ui, ready ? 0xffdf9e : 0x90aaa8, ready ? "READY" : owned ? "MADE" : "NEEDS");
+            gfx_text(x + 426 * ui, by + 14 * ui, ui, ready ? 0xffdf9e : 0x90aaa8, ready ? "READY" : owned(made) ? "MADE" : "NEEDS");
         }
         gfx_text_center(cx, y + 254 * ui, ui, 0xb5d9c9, g.survival ? "USES BLOCKS FROM YOUR BAG. MAKE AS MANY AS YOU LIKE." :
             "COMBINES THE PAIR AT YOUR CROSSHAIR. USES BOTH BLOCKS.");
@@ -163,7 +206,7 @@ static void draw_map(void) {
     gfx_rect(x + 3 * ui, y + 4 * ui, bw, bh, 0x172b34);
     gfx_rect(x, y, bw, bh, 0x243c43); frame(x, y, bw, bh, 0xd6b980);
     gfx_text_center(cx, y + 12 * ui, 2 * ui, 0xffdfa1, "YOUR GARDEN");
-    gfx_text_center(cx, y + 32 * ui, ui, 0xb5d9c9, "ARROW: YOU  RINGS: LINKS  LIGHTER: HIGHER");
+    gfx_text_center(cx, y + 32 * ui, ui, 0xb5d9c9, "ARROW: YOU  RINGS: LINKS  RED: TREASURE");
     for (int z = 0; z < NZ; z++) for (int bx = 0; bx < NX; bx++) {
         int height = top_at(bx, z);
         u32 color = height < 0 ? 0x172b34 : blend(colors[item(block_at(bx, height, z))], 0x172b34, 100 - height * 2);
@@ -175,6 +218,9 @@ static void draw_map(void) {
         if (lantern_link(bx, by, z)) {
             int px = left + (bx * 2 + 1) * size / (NX * 2), py = top + (z * 2 + 1) * size / (NZ * 2);
             gfx_circle(px, py, 3 * ui, 0xffdb92); gfx_circle(px, py, ui, 0x243c43);
+        } else if (block_at(bx, by, z) == CHEST && by == top_at(bx, z)) {     // the buried ones stay a secret
+            int px = left + (bx * 2 + 1) * size / (NX * 2), py = top + (z * 2 + 1) * size / (NZ * 2);
+            gfx_circle(px, py, 3 * ui, 0xffffff); gfx_circle(px, py, 2 * ui, 0xe8486a);
         }
     frame(left - ui, top - ui, size + 2 * ui, size + 2 * ui, 0x617a7b);
     gfx_text_center(cx, top - 13 * ui, ui, 0xfff1d6, "N");
@@ -193,14 +239,15 @@ static void draw_map(void) {
     scat(position, "   HEIGHT "); scat(position, num(n, floori(g.y - EYE_HEIGHT)));
     gfx_text_center(cx, y + 315 * ui, ui, 0xb5d9c9, position);
     scpy(position, "SEED "); scat(position, num(n, (int)g.seed));
+    scat(position, "   CHESTS "); scat(position, num(n, (int)g.found)); scat(position, " OF "); scat(position, num(n, (int)g.found + chests_left()));
     gfx_text_center(cx, y + 328 * ui, ui, 0xb5d9c9, position);
     gfx_text_center(cx, y + 341 * ui, ui, 0xffdf9e, "V OR ESC CLOSES - YOUR GARDEN IS PAUSED");
 }
-// Ten hearts and ten mushrooms; the spent ones go dark.
+// Ten hearts, or more with treasure, and ten mushrooms; the spent ones go dark.
 static void draw_health(int left, int right, int y) {
     static const char *shapes[2][6] = { { ".#.#.", "#####", "#####", ".###.", "..#..", "....." },
                                         { ".###.", "#####", "#####", "..#..", "..#..", "....." } };
-    for (int kind = 0; kind < 2; kind++) for (int i = 0; i < MOST; i++) {
+    for (int kind = 0; kind < 2; kind++) for (int i = 0; i < (kind ? MOST : (int)g.hearts); i++) {
         u32 c = i >= (int)(kind ? g.food : g.health) ? 0x3d5258 : kind ? 0xe0a56a : 0xe8706a;
         int x = kind ? right - (i * 7 + 6) * ui : left + i * 7 * ui;
         for (int v = 0; v < 5; v++) for (int u = 0; u < 5; u++)
@@ -211,6 +258,7 @@ static void draw(void) {
     Hit target = aim();
     draw_view(target);
     draw_chips();
+    if (sparkling > 0) sparks_draw(4 * ui);
     draw_tool();
     gfx_rect(10 * ui, 10 * ui, 112 * ui, 31 * ui, 0x243c43);
     gfx_text(17 * ui, 15 * ui, 2 * ui, 0xffedc0, "MINE");
@@ -231,9 +279,10 @@ static void draw(void) {
     gfx_rect(cx, cy - 4 * ui, ui, 9 * ui, target.type ? 0xffedb0 : 0xffffff);
     int animal = aimed_animal();
     char label[48] = "";
-    if (animal >= 0) { scpy(label, animal_names[g.animal[animal].kind]); scat(label, " - F TO STROKE"); }
+    if (animal >= 0) { scpy(label, animal_names[critter(animal)->kind]); scat(label, animal < ANIMALS ? " - F TO STROKE" : " - X TO BOP, F TO FEED"); }
     else if (target.type) scpy(label, lantern_link(target.x, target.y, target.z) ? "LANTERN LINK - T TO TRAVEL" :
-        target.type == WATER ? "WATER - X SCOOPS IT UP" : door(target.type) ? "DOOR - F OPENS AND SHUTS" : names[item(target.type)]);
+        target.type == WATER ? "WATER - X SCOOPS IT UP" : door(target.type) ? "DOOR - F OPENS AND SHUTS" :
+        target.type == CHEST ? "TREASURE CHEST - F TO OPEN" : target.type == CHEST_OPEN ? "EMPTY CHEST" : names[item(target.type)]);
     if (label[0]) gfx_text_center(cx, cy + 13 * ui, ui, 0xfff5db, label);
     int sw = 77 * ui, sh = 42 * ui, bx = cx - sw * 5 / 2, by = H - 62 * ui;
     int first = (g.selected - 1) / 5 * 5 + 1;
@@ -276,11 +325,12 @@ static void draw(void) {
         gfx_text_center(cx, y + 56 * ui, ui, 0xb5d9c9, "YOUR OWN LITTLE SKY");
         const char *lines[] = {
             g.survival ? "Survival. You start with nothing at all." : "A floating garden. An endless bag of blocks.",
-            g.survival ? "Fell a tree, then craft a stone pickaxe." : "No hurry. Make a place you would like to stay.",
+            !g.survival ? "No hurry. Make a place you would like to stay." :
+            g.creatures ? "Craft a pickaxe, and a sword before dark." : "Fell a tree, then craft a stone pickaxe.",
             "W A S D     walk, hold SHIFT to sprint", "CTRL        sneak safely along ledges",
             "ARROWS      look around and up or down",
             "SPACE       jump, walk off an edge to drop", "X / E       remove / place the aimed-at block",
-            "F           use doors, stroke animals, eat",
+            "F           doors, chests, animals, eat",
             "B / 1 - 5   next five blocks / choose one", "I           open the full block picker",
             "P           match the block you aim at",
             g.survival ? "C           craft from your bag" : "C           craft with two touching blocks",

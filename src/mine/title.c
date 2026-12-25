@@ -56,6 +56,7 @@ static char *date_text(char *out, u32 t) {
     return out;
 }
 enum { TITLE, NEW_WORLD, LOAD_WORLD };
+enum { GARDEN, SURVIVAL, QUIET, MODES };        // the rows of New World
 static int screen, pick, confirm;               // the title's page, the row chosen on it, a delete to confirm
 static char typed[SEED_DIGITS + 1];
 static void title_row(int y, int h, int on) {
@@ -79,15 +80,15 @@ static void draw_title(void) {
         }
         hint = "UP/DOWN CHOOSE    ENTER OPENS    M SOUND";
     } else if (screen == NEW_WORLD) {
-        static const char *modes[][3] = {
-            { "GARDEN", "EVERY BLOCK, AS MANY AS YOU LIKE.", "BUILD WHATEVER YOU WANT. NOTHING CAN HURT YOU." },
-            { "SURVIVAL", "START WITH NOTHING. MINE, CRAFT AND EAT.", "HEARTS, FOOD AND BETTER PICKAXES. NO MONSTERS." } };
-        for (int i = 0; i < 2; i++) {
-            int top = y + (76 + i * 62) * ui;
-            title_row(top, 54 * ui, i == pick);
-            gfx_text(left, top + 8 * ui, 2 * ui, 0xfff1d6, modes[i][0]);
-            gfx_text(left, top + 28 * ui, ui, 0xb5d9c9, modes[i][1]);
-            gfx_text(left, top + 40 * ui, ui, 0xb5d9c9, modes[i][2]);
+        static const char *modes[MODES][2] = {
+            { "GARDEN", "EVERY BLOCK, UNLIMITED. NOTHING CAN HURT YOU." },
+            { "SURVIVAL", "MINE, CRAFT AND EAT. SILLY VISITORS AT NIGHT." },
+            { "QUIET SURVIVAL", "MINE, CRAFT AND EAT. NOBODY COMES AT NIGHT." } };
+        for (int i = 0; i < MODES; i++) {
+            int top = y + (74 + i * 42) * ui;
+            title_row(top, 38 * ui, i == pick);
+            gfx_text(left, top + 6 * ui, 2 * ui, 0xfff1d6, modes[i][0]);
+            gfx_text(left, top + 25 * ui, ui, 0xb5d9c9, modes[i][1]);
         }
         int top = y + 204 * ui, at = left + 40 * ui;
         title_row(top, 38 * ui, 0);
@@ -149,7 +150,7 @@ static int title(void) {
         int k;
         while ((k = pollkey()) >= 0) {
             if (k >= 'A' && k <= 'Z') k += 'a' - 'A';
-            int enter = k == '\r' || k == '\n' || k == ' ', rows = screen == TITLE ? 3 : screen == NEW_WORLD ? 2 : world_count;
+            int enter = k == '\r' || k == '\n' || k == ' ', rows = screen == TITLE ? 3 : screen == NEW_WORLD ? MODES : world_count;
             if (confirm) {
                 confirm = 0;
                 if (k == 'y') { delete_world(); open_screen(world_count > 1 ? LOAD_WORLD : TITLE); }
@@ -173,9 +174,9 @@ static int title(void) {
                     int chosen = read_seed(typed, &seed);
                     do {
                         if (!chosen) seed = (u32)rnd(MOST_SEED);
-                        world_path((u32)pick, seed);
+                        world_path(pick != GARDEN, seed);
                     } while (!chosen && kind(save_path));
-                    if (!kind(save_path)) { make_world((u32)pick, seed); return 1; }
+                    if (!kind(save_path)) { make_world(pick != GARDEN, seed); g.creatures = pick == SURVIVAL; return 1; }
                     message("YOU HAVE THAT WORLD ALREADY - LOAD WORLD OPENS IT");
                 }
             } else if (world_count) {

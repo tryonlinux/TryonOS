@@ -10,9 +10,10 @@ just a starting point: everything can be reshaped.
 THE TITLE SCREEN
 Up/Down choose and Enter opens; Esc goes back. N and L are shortcuts.
   New World    Up/Down pick the mode: a garden, where every block is
-               unlimited, or survival, where you start with nothing. Type a
-               number for the seed, or leave it empty for a random one.
-               Enter makes the world.
+               unlimited; survival, where you start with nothing and silly
+               visitors come at night; or quiet survival, where nobody
+               does. Type a number for the seed, or leave it empty for a
+               random one. Enter makes the world.
   Load World   Your worlds, the last played first, each with its mode, seed
                and when it was saved. Enter plays one. X or Del deletes one,
                after asking.
@@ -34,6 +35,15 @@ start. Bring blocks to climb out.
 There are also ponds, streams that fall off the island edges, and snow on
 the highest island.
 
+TREASURE
+Every world hides treasure chests: most in ruined towers on the other
+islands, the rest deep in caves. F opens one. In survival it gives you ten
+treasure blocks of two kinds, from gold, ruby, jade, starstone and rainbow,
+and every third chest adds a heart, up to fifteen. Starstone lights the dark
+like a lantern. The map marks chests in the open with red dots; the ones in
+caves you have to find. It also counts how many you have opened. X leaves a
+shut chest alone, and breaks an empty one up for its timber.
+
 SURVIVAL
 You start with an empty bag. Mined blocks go into it and placing takes them
 out. Harder blocks need several strikes: cracks show how far you have got.
@@ -42,15 +52,32 @@ Better pickaxes need fewer strikes and open up better ores:
   copper pickaxe   3 copper + 2 timber    mines iron ore
   iron pickaxe     3 iron + 2 timber      mines crystal ore
   crystal pickaxe  3 crystal + 2 timber   the fastest
-C crafts straight from the bag, and pickaxes are on the first page it shows.
+C crafts straight from the bag. Pickaxes are on the first page it shows, and
+B turns to the next, for the night:
+  wooden sword     3 timber + 1 leaves    stronger than bare hands
+  copper sword     3 copper + 1 timber    stronger still
+  sparkle wand     2 crystal + 1 copper   the strongest, and reaches 12 blocks
+  wool coat        4 wool + 1 grass tuft  takes half of the bumps
+  sunbloom tart    2 sunbloom + 1 grass   eaten at once: all hearts back
 One pair often makes several blocks. B skips rows you have nothing in.
 Hearts are on the left above the blocks and food is on the right. Falls of
 more than three blocks hurt, unless you land in water. Food runs down slowly;
 F eats a sunbloom (1), mushroom (2) or glowcap (3) you have selected, and a
 stew from the workshop gives 6. Hearts come back while you are well fed.
-Hunger alone never finishes you off, and there are no monsters. If you do run
-out of hearts you wake where you started, with your bag. Plants, and now and
-then a tree, grow back on open moss away from you.
+Hunger alone never finishes you off. If you do run out of hearts you wake
+where you started, with your bag. Plants, and now and then a tree, grow back
+on open moss away from you.
+
+NIGHT VISITORS
+After dark, silly visitors turn up one at a time, never more than three: the
+grumple, the wobble and the sneezle. They only want to bump into you, which
+costs a heart at most every five seconds. Aim at one and press X to bop it.
+After a few bops, fewer with a better weapon, it giggles, goes home in a puff
+of sparkles and leaves you 2 of something. Your weapon comes to hand by
+itself when they are near. Giving one a mushroom, glowcap or sunbloom with F
+sends it home happy too. They will not walk into lantern light, so a few
+lanterns make a safe place. They all go home at sunrise, and N skips there.
+Quiet survival has none of them.
 
   Enter           leave the opening controls and start playing
   W / S           walk forward / backward
@@ -59,12 +86,12 @@ then a tree, grow back on open moss away from you.
   Ctrl + W/A/S/D  sneak slowly and stop at supported ledges
   arrows          look left, right, up and down
   Space           jump (release before jumping again)
-  X               remove the block under the crosshair
+  X               remove the block under the crosshair, or bop a visitor
   E               place a block against the face under the crosshair
-  F               open or shut a door, stroke an animal, eat (survival)
+  F               use a door or chest, stroke an animal, eat (survival)
   1 - 5           choose a block from the current row
-  B               show the next five materials (wraps after row 8)
-  I               full 40-material picker: arrows choose, Enter takes
+  B               show the next five materials (wraps after row 9)
+  I               full 45-material picker: arrows choose, Enter takes
   P               select the material under the crosshair
   C               open the garden workshop (crafting recipes)
   V               overhead map; V, Enter or Esc closes it
@@ -102,10 +129,10 @@ Daylight fades under roofs, trees and islands, and caves are dark. Lanterns
 light about thirteen blocks around them and glowcaps about eight; walls and
 floors stop the light. A day lasts twelve minutes of play, about a third of
 it night, with a sunset, moon and stars. It pauses with the menus. Each
-visit starts in the morning; the time of day is not saved. Nothing
-dangerous comes out at night, only fireflies over open moss.
+visit starts in the morning; the time of day is not saved. Fireflies come
+out at night over open moss.
 
-There are 40 building materials, in eight rows:
+There are 45 building materials, in nine rows:
   1. moss, stone, timber, clay, lantern
   2. earth, leaves, sand, snow, brick
   3. slate, marble, cobble, basalt, sandstone
@@ -114,6 +141,7 @@ There are 40 building materials, in eight rows:
   6. sunbloom, grass tuft, mushroom, fern, stone slab
   7. copper ore, iron ore, crystal ore, glowcap, glass
   8. door, ladder, fence, water, wool
+  9. gold, ruby, jade, starstone, rainbow (from chests in survival)
 Press B for the next row, then 1-5 to select within it. The highlighted
 slot stays selected when rows change. Glass is solid but you can see and
 light passes through it; crystal is a solid decorative block. Sand and snow
@@ -228,7 +256,7 @@ Worlds are kept in /home/mine, one file each, such as garden-12345 or
 survival-12345. Copy a file to back that world up. Save before switching
 off. If saving fails, the game says so; leaving then asks whether to keep
 playing or leave without saving. A file the game cannot read is left
-untouched.
+untouched; that includes worlds from before there were treasure chests.
 
 Pixel graphics are required. The world renders at half the screen's width
 and height, up to 512 x 320, then scales to fit; the interface stays sharp.

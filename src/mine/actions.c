@@ -38,7 +38,7 @@ static Hit struck;
 static int strikes;
 static int strikes_for(int type) {
     int hard = type == MOSS || type == EARTH || type == SAND || type == SNOW || type == LEAVES || type == WOOL || plant(type) ? 1 :
-               type == TIMBER || type == CORK || type == CARVED || type == PLASTER || type == GLASS || type == CLAY || type == LAMP || thin(type) ? 2 :
+               type == TIMBER || type == CORK || type == CARVED || type == PLASTER || type == GLASS || type == CLAY || type == LAMP || thin(type) || type == CHEST_OPEN ? 2 :
                type >= COPPER_ORE && type <= CRYSTAL_ORE ? 5 : 4;
     hard -= (int)g.tier;
     return !g.survival || hard < 1 ? 1 : hard;
@@ -57,6 +57,7 @@ static void mine_block(Hit h) {
     swing_time = 0; chips = 0; redraw = 1;
     if (!h.type) { message("AIM AT A BLOCK WITHIN SEVEN PACES"); return; }
     if (h.type == BEDROCK) { message("BEDROCK BOUNDARIES CANNOT BE MINED"); sound_play(mine_sound); return; }
+    if (h.type == CHEST) { message("A TREASURE CHEST - PRESS F TO OPEN IT"); return; }
     if (g.survival && h.type >= COPPER_ORE && h.type <= CRYSTAL_ORE && (int)g.tier <= h.type - COPPER_ORE) {
         char line[64];
         scpy(line, names[h.type]); scat(line, " NEEDS A "); scat(line, pickaxes[h.type - COPPER_ORE + 1]);

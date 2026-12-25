@@ -17,7 +17,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 NX, NY, NZ = 96, 40, 96
 # Offsets into a save as read() returns it, without the date played.
 GRID_END = 32 + NX * NY * NZ
-SAVE_END = GRID_END + 4 + 16 + 128 + 16 * 20 + 4  # seed, survival state, bag, animals, how many
+BAG = GRID_END + 4 + 16 + 20  # after the seed, survival state and gear
+SAVE_END = BAG + 128 + 16 * 20 + 4  # the bag, animals, how many
 OLD_DATE = (((2020 * 16 + 1) * 32 + 1) * 32) * 64  # 1 January 2020, so the list puts it last
 
 
@@ -27,20 +28,26 @@ def read(path):
     return data[:32] + data[36:]
 
 
-def world(blocks, x, y, z, yaw, pitch, selected, survival=(0, 0, 10, 10), carried=(0,) * 64, animals=()):
-    return (struct.pack('<4sI5f2I', b'MINE', 1, x, y, z, yaw, pitch, selected, OLD_DATE) + blocks +
-            struct.pack('<5I64H', 1, *survival, *carried) +
+def world(blocks, x, y, z, yaw, pitch, selected, survival=(0, 0, 10, 10), gear=(10, 0, 0, 0, 0),
+          carried=(0,) * 64, animals=()):
+    return (struct.pack('<4sI5f2I', b'MINE', 2, x, y, z, yaw, pitch, selected, OLD_DATE) + blocks +
+            struct.pack('<10I64H', 1, *survival, *gear, *carried) +
             b''.join(struct.pack('<4fI', *a) for a in animals) + bytes((16 - len(animals)) * 20) +
             struct.pack('<I', len(animals)))
 
 
 def bag(data, material):
-    return struct.unpack_from('<H', data, GRID_END + 20 + material * 2)[0]
+    return struct.unpack_from('<H', data, BAG + material * 2)[0]
 
 
 def state(data):
     """survival, pickaxe tier, health, food"""
     return struct.unpack_from('<4I', data, GRID_END + 4)
+
+
+def gear(data):
+    """most hearts, whether visitors come, weapon, coat, chests found"""
+    return struct.unpack_from('<5I', data, GRID_END + 20)
 
 
 def wait_for(fn, description, timeout=35):
@@ -158,14 +165,14 @@ def main():
         keys('ret', '5', 'f5')
         before = wait_for(read_save, 'initial garden save')[32:GRID_END]
         # Picker navigation wraps both axes; Escape cancels without quitting or editing.
-        keys('i', 'up', 'up', 'up', 'up', 'right', 'left', 'ret', 'f5')
+        keys('i', 'up', 'up', 'up', 'up', 'up', 'right', 'left', 'ret', 'f5')
         assert struct.unpack_from('<I', read_save(), 28)[0] == 25, 'picker did not select carved wood'
         picker_before = read_save()
         keys('i', 'down', 'w', 'x', 'e', 'esc', 'f5')
         assert read_save() == picker_before, 'cancelled picker moved, edited or changed selection'
         keys('e', '1', 'p', 'f5')
         assert struct.unpack_from('<I', read_save(), 28)[0] == 25, 'P did not match the placed carved wood'
-        keys('x', 'i', 'down', 'down', 'down', 'down', 'spc', 'f5')
+        keys('x', 'i', 'down', 'down', 'down', 'down', 'down', 'spc', 'f5')
         assert read_save()[32:GRID_END] == before, 'matching or picker confirmation changed blocks'
         assert struct.unpack_from('<I', read_save(), 28)[0] == 5, 'picker Space confirmation failed'
         map_before = read_save()
@@ -178,7 +185,7 @@ def main():
         for _ in range(2):  # to night, then back to morning
             keys('n', 'f5')
             assert read_save() == map_before, 'changing the time of day changed the saved garden'
-        keys(*['b'] * 8, 'f5')
+        keys(*['b'] * 9, 'f5')
         assert struct.unpack_from('<I', read_save(), 28)[0] == 5, 'material rows did not wrap to the original slot'
         for page in range(5):
             for slot in range(1, 6):
@@ -225,11 +232,11 @@ def main():
             time.sleep(1)
             keys('q')
             data = wait_for(lambda: read(path), 'seeded garden save')
-            assert len(data) == SAVE_END and data[:8] == b'MINE\1\0\0\0'
+            assert len(data) == SAVE_END and data[:8] == b'MINE\2\0\0\0'
             assert struct.unpack_from('<I', data, GRID_END)[0] == seed, 'seed was not persisted'
             assert path.read_bytes()[32:36] != bytes(4), 'the date played was not saved'
-            for material in (31, 32, 33, 34, 39):
-                assert material in data[32:GRID_END], ('new world lacks an ore, cave plant or water', seed, material)
+            for material in (31, 32, 33, 34, 39, 56):
+                assert material in data[32:GRID_END], ('new world lacks an ore, cave plant, water or treasure', seed, material)
             if seed in generated:
                 assert data == generated[seed], 'same seed did not generate the same world'
             generated[seed] = data
@@ -697,13 +704,13 @@ def main():
         keys('ret', *['b'] * 7, 'e')
         becomes({cell: 36, above: 36}, 'a door fills two cells')
         keys('f')
-        becomes({cell: 42, above: 42}, 'F opens both halves')
+        becomes({cell: 47, above: 47}, 'F opens both halves')
         keys('f')
         becomes({cell: 36, above: 36}, 'F shuts both halves')
         keys('x')
         becomes({}, 'mining a door takes both halves')
         keys('2', 'e')
-        becomes({cell: 43}, 'a ladder hangs on the block behind it')
+        becomes({cell: 48}, 'a ladder hangs on the block behind it')
         keys('x', '5', 'e')
         becomes({cell: 40}, 'wool')
         keys('x', '4', 'e')
@@ -713,7 +720,7 @@ def main():
         def spread():
             keys('f5')
             data = read_save()
-            return data[cell + 32 - NX] == 49 and data[floor] == 50 and data[floor - 2 * NX] == 49 and data[floor - 5 * NX] == 46
+            return data[cell + 32 - NX] == 54 and data[floor] == 55 and data[floor - 2 * NX] == 54 and data[floor - 5 * NX] == 51
         wait_for(spread, 'water spreads and falls')
         keys('x')
         becomes({}, 'scooping up a spring dries up everything it fed')
@@ -782,9 +789,82 @@ def main():
         keys('q')
         data = wait_for(lambda: read(folder / 'survival-42'), 'new survival world')
         assert state(data) == (1, 0, 10, 10) and not any(bag(data, i) for i in range(64)), 'survival started with something'
+        assert gear(data) == (10, 1, 0, 0, 0), 'survival started with gear, or without its visitors'
         assert data[32:GRID_END] == generated[42][32:GRID_END], 'survival changed the seed\'s terrain'
+        keys('n', 'down', 'down', '4', '3', 'ret')
+        time.sleep(1)
+        keys('q')
+        data = wait_for(lambda: read(folder / 'survival-43'), 'new quiet survival world')
+        assert state(data)[0] == 1 and gear(data)[1] == 0, 'quiet survival still has visitors'
 
     boot(survival)
+
+    # Treasure and gear: X leaves a shut chest alone and F opens it once. The third one found adds a heart.
+    for old in folder.glob('*'):
+        old.unlink()
+    blocks[wall] = 56
+    blocks[wall + NX] = 0
+    carried = [0] * 64
+    carried[3], carried[7], carried[16], carried[27], carried[40] = 10, 1, 3, 1, 4
+    saved_as.write_bytes(world(blocks, 20.5, 8.401, 10.5, 0, 0, 3, survival=(1, 0, 4, 10), gear=(10, 1, 0, 0, 2),
+                               carried=carried))
+
+    def treasure(keys, qmp):
+        def now():
+            keys('f5')
+            return read(saved_as)
+
+        load(keys)
+        time.sleep(1)
+        keys('ret', 'x')
+        assert now()[32:GRID_END] == blocks, 'X broke an unopened chest'
+        keys('f', 'f')
+        data = now()
+        assert data[32 + wall] == 57 and gear(data) == (11, 1, 0, 0, 3), ('opening the third chest', gear(data))
+        assert state(data)[2] == 11, 'a new heart did not fill the others'
+        assert sorted(bag(data, i) for i in range(41, 46)) == [0, 0, 0, 4, 6], 'treasure is not two kinds, or came twice'
+        # The last page: a copper sword, no going back to a wooden one, a coat, and no blooms for a tart.
+        keys('c', 'b', '2', '1', '4', '5', 'esc')
+        data = now()
+        assert gear(data) == (11, 1, 2, 1, 3), ('crafting a sword and coat', gear(data))
+        assert (bag(data, 3), bag(data, 7), bag(data, 16), bag(data, 40)) == (9, 1, 0, 0), 'gear cost the wrong things'
+        keys('q')
+        before = read(saved_as)
+        load(keys)
+        time.sleep(1)
+        keys('q')
+        assert read(saved_as) == before, 'treasure and gear did not reload unchanged'
+
+    boot(treasure)
+
+    # A visitor only comes at night, and only where they are wanted. Left alone, it bumps you.
+    # At this food level hearts neither come back nor drain, so only a bump changes them.
+    blocks = bytearray(NY * NZ * NX)
+    for z in range(30, 60):
+        for x in range(30, 60):
+            blocks[(6 * NZ + z) * NX + x] = 2
+    for wanted in (1, 0):
+        saved_as.write_bytes(world(blocks, 45.5, 8.401, 45.5, 0, 0, 3, survival=(1, 0, 10, 3), gear=(10, wanted, 0, 0, 0)))
+
+        def visitors(keys, qmp):
+            def health():
+                keys('f5')
+                return state(read(saved_as))[2]
+
+            load(keys)
+            time.sleep(1)
+            keys('ret')
+            time.sleep(25)
+            assert health() == 10, 'something hurt you by day'
+            keys('n')
+            if wanted:
+                wait_for(lambda: health() < 10, 'a visitor comes and bumps you', timeout=120)
+            else:
+                time.sleep(60)
+                assert health() == 10, 'a visitor came to a quiet world'
+            keys('q')
+
+        boot(visitors)
 
     for old in folder.glob('*'):
         old.unlink()
@@ -798,7 +878,7 @@ def main():
         assert saved.read_bytes() == b'not a valid garden', 'unreadable garden was overwritten'
 
     boot(corrupt)
-    print('mine: title, new/load/delete menus, seed typing, reproducible/separate/random seeded worlds, all 40 materials, cutout/slab edits, expanded coordinates, lantern links/safe landings, bedrock floor/four walls, picker/cancel, matching, map, zoom/reach, time of day, caves and ores in new worlds, recipes on every garden page, doors, ladders, fences, flowing water, survival mining/food/crafting/animals, save/load, automatic half steps/headroom/full-height jumps, sprint/sneak, jump/land, ledge drop, keyboard handoff and bad-save protection passed')
+    print('mine: title, new/load/delete menus, seed typing, reproducible/separate/random seeded worlds, building materials, cutout/slab edits, expanded coordinates, lantern links/safe landings, bedrock floor/four walls, picker/cancel, matching, map, zoom/reach, time of day, caves and ores in new worlds, recipes on every garden page, doors, ladders, fences, flowing water, survival mining/food/crafting/animals, treasure, weapons and coat, night visitors, save/load, automatic half steps/headroom/full-height jumps, sprint/sneak, jump/land, ledge drop, keyboard handoff and bad-save protection passed')
     print('Disposable disk and firmware log:', work)
 
 

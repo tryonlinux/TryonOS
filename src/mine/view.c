@@ -3,7 +3,7 @@
 // Corners gather shade: darker towards any edge of a face that meets another block.
 static int solid_at(int x, int y, int z) {
     int type = block_at(x, y, z);
-    return full(type) && type != GLASS && type != LAMP;
+    return full(type) && type != GLASS && !glows(type);
 }
 static int corner_shade(Hit h, int u, int v) {
     int du = u < 5 ? -1 : u > 10, dv = v < 5 ? -1 : v > 10;
@@ -75,18 +75,38 @@ static u32 texture(Hit h, float dx, float dy, float dz, int selected, int dim) {
     }
     if ((h.type == FENCE || ladder(h.type)) && noise % 4 == 0) dark += 25;
     if (h.type == WOOL) dark = (u * 5 + v * 3 + (u ^ v)) % 7 * 7;
-    if (h.type == LAMP) {
+    if (h.type == GOLD) {
+        c = blend(c, 0xfff6c8, (15 - u) * 7);
+        if (u == 0 || v == 0 || u == 15 || v == 15) dark += 60;
+    }
+    if (h.type == RUBY || h.type == JADE) {      // a cut stone: four slopes to a flat middle
+        int du = absf(u - 7.5f), dv = absf(v - 7.5f);
+        c = blend(c, 0xffffff, du < 4 && dv < 4 ? 70 : v > 7 && dv > du ? 110 : u < 8 && du > dv ? 50 : 0);
+    }
+    if (h.type == RAINBOW) { c = gfx_bright[(v / 2 + (h.ny ? u / 2 : 0)) & 7]; dark = noise % 8; }
+    if (h.type >= CHEST) {
+        int lid = h.type == CHEST_OPEN && h.ny > 0 && u > 1 && u < 14 && v > 1 && v < 14;
+        if (u % 4 == 0) dark += 35;
+        if (u < 2 || u > 13 || v == 9 || v == 10 || v == 0) c = 0xf2c14e;
+        if (!h.ny && h.type == CHEST && u > 5 && u < 10 && v > 5 && v < 10) { c = 0xfff0a8; dark = 0; }
+        if (lid) { c = 0x2c2436; dark = 0; }
+    }
+    if (h.type == STARSTONE) {
+        int du = absf(u - 7.5f), dv = absf(v - 7.5f);
+        c = du + dv < 4 || (du < 1 && dv < 6) || (dv < 1 && du < 6) ? 0xfffbe0 : noise % 11 == 0 ? 0xffffff : 0x7fa8e8;
+        dark = 0;
+    } else if (h.type == LAMP) {
         c = (u < 2 || u > 13 || v < 2 || v > 13) ? 0x9e704c : 0xffe2a0;
         dark = (u == 7 || u == 8 || v == 7 || v == 8) ? 0 : 12;
     } else dark += h.ny > 0 ? 0 : h.nx ? 40 : 65;
-    if (h.type != LAMP && h.type != GLASS && !thin(h.type) && !(h.type == SLAB && h.ny > 0)) dark += corner_shade(h, u, v);
+    if (!glows(h.type) && h.type != GLASS && !thin(h.type) && !(h.type == SLAB && h.ny > 0)) dark += corner_shade(h, u, v);
     // Cracks spread from the middle of a block you are part way through.
     if (selected && strikes && struck.type == h.type) {
         int reach = strikes * 9 / strikes_for(h.type) + 1, cu = absf(u - 7.5f), cv = absf(v - 7.5f);
         if (cu <= reach && cv <= reach && ((u * 3 + v * 5 + (u & v)) % 7 == 0 || cu == (cv * 3 + 1) % 8)) dark += 130;
     }
     c = blend(c, 0x253741, dark > 255 ? 255 : dark);
-    if (h.type != LAMP) c = blend(c, NIGHT, dim);
+    if (!glows(h.type)) c = blend(c, NIGHT, dim);
     if (selected && (u == 0 || u == 15 || v == 0 || v == 15)) c = 0xfff0b8;
     return c;
 }
@@ -128,7 +148,7 @@ static int sees_water, sees_animals;
 #define WATER_COLOR 0x3f93c2
 // Animals are a few boxes, in sixteenths of a block, facing along z.
 typedef struct { signed char a[3], b[3]; u32 color; } Part;
-static const Part animals[3][10] = {
+static const Part animals[6][10] = {
     { { {-5,4,-6}, {5,12,6}, 0xf3ece0 }, { {-3,7,6}, {3,13,10}, 0xd9b48c }, { {-3,12,5}, {3,14,9}, 0xf3ece0 },
       { {-5,10,7}, {-3,12,8}, 0xc49a72 }, { {3,10,7}, {5,12,8}, 0xc49a72 },
       { {-4,0,-5}, {-2,4,-3}, 0xa8845f }, { {2,0,-5}, {4,4,-3}, 0xa8845f },
@@ -139,7 +159,16 @@ static const Part animals[3][10] = {
     { { {-6,3,-6}, {6,8,6}, 0x6e8f5a }, { {-4,8,-4}, {4,10,4}, 0x83b96a }, { {-2,3,6}, {2,7,10}, 0xc9b27e },
       { {-1,10,-1}, {0,13,0}, 0x5c9d72 }, { {-2,13,-2}, {1,15,1}, 0xf6bc65 },
       { {-6,0,-5}, {-3,3,-2}, 0xb39c69 }, { {3,0,-5}, {6,3,-2}, 0xb39c69 },
-      { {-6,0,2}, {-3,3,5}, 0xb39c69 }, { {3,0,2}, {6,3,5}, 0xb39c69 } }
+      { {-6,0,2}, {-3,3,5}, 0xb39c69 }, { {3,0,2}, {6,3,5}, 0xb39c69 } },
+    // A grumple is all fur and frown, a wobble is jelly, and a sneezle is mostly nose.
+    { { {-6,2,-5}, {6,13,5}, 0x9a6fd0 }, { {-5,13,-2}, {-3,16,0}, 0xffdf8a }, { {3,13,-2}, {5,16,0}, 0xffdf8a },
+      { {-5,10,5}, {-1,11,6}, 0x5a3f8a }, { {1,10,5}, {5,11,6}, 0x5a3f8a }, { {-3,4,5}, {3,5,6}, 0xf6e6ff },
+      { {-5,0,-3}, {-1,2,5}, 0xf0a04c }, { {1,0,-3}, {5,2,5}, 0xf0a04c } },
+    { { {-5,0,-5}, {5,9,5}, 0xff8fbe }, { {-4,9,-4}, {4,11,4}, 0xffb6d5 }, { {-1,11,-1}, {1,14,1}, 0xe85f98 },
+      { {-2,2,5}, {2,3,6}, 0xb8386e } },
+    { { {-4,2,-4}, {4,14,4}, 0x7fd06a }, { {-2,5,4}, {2,8,9}, 0xff6a5a }, { {-3,14,-1}, {-2,16,0}, 0x4c9a45 },
+      { {0,14,-1}, {1,16,0}, 0x4c9a45 }, { {2,14,-1}, {3,16,0}, 0x4c9a45 }, { {-6,5,-1}, {-4,10,1}, 0x9be284 },
+      { {4,5,-1}, {6,10,1}, 0x9be284 }, { {-4,0,-2}, {-1,2,4}, 0xffd05a }, { {1,0,-2}, {4,2,4}, 0xffd05a } }
 };
 static u32 in_water(u32 c, float through, int lit_sky, float sun) {
     u32 tint = blend(WATER_COLOR, NIGHT, dimness(lit_sky, sun));
@@ -147,8 +176,10 @@ static u32 in_water(u32 c, float through, int lit_sky, float sun) {
     return blend(c, tint, amount > 200 ? 200 : amount);
 }
 static void draw_animals(int rw, int rh, float field, float aspect, float sy, float cy, float sp, float cp, float sun, u32 haze) {
-    for (u32 i = 0; i < g.animals; i++) {
-        float rx = g.animal[i].x - g.x, ry = g.animal[i].y + 0.45f - g.y, rz = g.animal[i].z - g.z;
+    for (int i = 0; i < CRITTERS; i++) {
+        Critter *a = critter(i);
+        if (!a) continue;
+        float rx = a->x - g.x, ry = a->y + 0.45f - g.y, rz = a->z - g.z;
         float ahead = rx * sy * cp + ry * sp + rz * cy * cp;
         if (ahead < 0.2f || ahead > 38) continue;
         float mx = rw / 2 * (1 + (rx * cy - rz * sy) / (ahead * field * aspect));
@@ -158,10 +189,11 @@ static void draw_animals(int rw, int rh, float field, float aspect, float sy, fl
         if (mx + wide < 0 || mx - wide > rw || my + tall < 0 || my - tall > rh) continue;
         sees_animals = 1;
         // Turn the ray into the animal's own directions, in sixteenths.
-        float as = (float)m_sin(g.animal[i].yaw), ac = (float)m_cos(g.animal[i].yaw);
-        float p[3] = { (-rx * ac + rz * as) * 16, (g.y - g.animal[i].y) * 16, (-rx * as - rz * ac) * 16 };
-        int kind = g.animal[i].kind, cx = floori(g.animal[i].x), cz = floori(g.animal[i].z), at = floori(g.animal[i].y + 0.1f);
+        float as = (float)m_sin(a->yaw), ac = (float)m_cos(a->yaw);
+        float p[3] = { (-rx * ac + rz * as) * 16, (g.y - a->y) * 16, (-rx * as - rz * ac) * 16 };
+        int kind = (int)a->kind, silly = kind >= GRUMPLE, cx = floori(a->x), cz = floori(a->z), at = floori(a->y + 0.1f);
         int lit = inside(cx, at, cz) ? light[at][cz][cx] : 15 << 4, dim = dimness(lit, sun);
+        if (silly) dim /= 2;            // they come in the dark, but never as a surprise
         // The boxes once for the whole animal, and one around them all to rule most pixels out.
         Box part_box[10], around = { {-6, 0, -6}, {6, 16, 10} };
         int parts = 0;
@@ -169,6 +201,10 @@ static void draw_animals(int rw, int rh, float field, float aspect, float sy, fl
             for (int j = 0; j < 3; j++) { part_box[parts].a[j] = animals[kind][parts].a[j]; part_box[parts].b[j] = animals[kind][parts].b[j]; }
         if (kind == 0 && mood[i].bare > 0)      // freshly brushed
             for (int j = 0; j < 3; j++) { part_box[0].a[j] += 1.5f; part_box[0].b[j] -= j == 1 ? 2 : 1.5f; }
+        if (kind == WOBBLE) {                   // never quite still
+            float lift = (float)m_sin(day * DAY_SECONDS * 5 + i);
+            part_box[0].b[1] += lift; part_box[1].a[1] += lift; part_box[1].b[1] += lift; part_box[2].a[1] += lift; part_box[2].b[1] += lift;
+        }
         for (int y = my - tall < 0 ? 0 : (int)(my - tall); y < rh && y <= my + tall; y++) {
             float v = (1 - 2 * (y + 0.5f) / rh) * field;
             for (int x = mx - wide < 0 ? 0 : (int)(mx - wide); x < rw && x <= mx + wide; x++) {
@@ -189,8 +225,15 @@ static void draw_animals(int rw, int rh, float field, float aspect, float sy, fl
                 int grain = (floori(hx) * 5 + floori(hy) * 3 + floori(hz) * 7) & 3;
                 c = blend(c, 0x253741, grain * 7 + (side == 1 ? d[1] < 0 ? 0 : 90 : side == 0 ? 40 : 55));
                 int head = kind == 2 ? 2 : 1, eye = kind == 0 ? 10 : kind == 1 ? 8 : 5;
-                if (part == head && side == 2 && d[2] < 0 && floori(hy) == eye && absf(hx) > 1 && absf(hx) < 2.2f) c = 0x1d262b;
-                c = blend(c, NIGHT, dim);
+                if (silly) {        // big round eyes that show in the dark
+                    int low = kind == GRUMPLE ? 7 : kind == WOBBLE ? 4 : 9;
+                    float ex = absf(hx) - 2.4f, ey = hy - low - 1.5f, r = ex * ex + ey * ey;
+                    if (part == 0 && side == 2 && d[2] < 0 && r < 2.4f) c = r < 0.6f ? 0x1d262b : 0xffffff;
+                    else c = blend(c, NIGHT, dim);
+                } else {
+                    if (part == head && side == 2 && d[2] < 0 && floori(hy) == eye && absf(hx) > 1 && absf(hx) < 2.2f) c = 0x1d262b;
+                    c = blend(c, NIGHT, dim);
+                }
                 int fog = (int)(best * 4);
                 c = blend(c, haze, fog * (lit >> 4) / 15);
                 if (water_at[y][x] < best) c = in_water(c, best - water_at[y][x], lit, sun);

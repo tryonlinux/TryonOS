@@ -1,23 +1,27 @@
 // blocks.c: the materials, the world and everything about one block, running water and light. Part of src/bin/games/mine.c.
 
-enum { NX = 96, NY = 40, NZ = 96, MAGIC = 0x454e494d /* "MINE" */, SAVE_VERSION = 1, ANIMALS = 16, MOST = 10, BAG_MOST = 999 };
+enum { NX = 96, NY = 40, NZ = 96, MAGIC = 0x454e494d /* "MINE" */, SAVE_VERSION = 2, ANIMALS = 16, MOST = 10, MOST_HEARTS = 15, BAG_MOST = 999 };
 // Existing material numbers stay fixed: saved worlds store these byte values directly.
 enum { AIR, MOSS, STONE, TIMBER, CLAY, LAMP, EARTH, LEAVES, SAND, SNOW, BRICK,
        SLATE, MARBLE, COBBLE, BASALT, SANDSTONE, COPPER, IRON, BRASS, CRYSTAL,
        BLUE_TILE, WHITE_TILE, RED_TILE, PLASTER, CORK, CARVED,
        BLOOM, GRASS, MUSHROOM, FERN, SLAB,
        COPPER_ORE, IRON_ORE, CRYSTAL_ORE, GLOWCAP, GLASS,
-       DOOR, LADDER, FENCE, WATER, WOOL, MATERIALS, BEDROCK = MATERIALS,
+       DOOR, LADDER, FENCE, WATER, WOOL,
+       GOLD, RUBY, JADE, STARSTONE, RAINBOW,        // in survival, only from treasure chests
+       MATERIALS, BEDROCK = MATERIALS,
        // Forms the pieces above take in the world, never chosen directly. A door lies along
        // the low z or low x side of its cell, and opening it swaps the two. A ladder hangs
        // on the block at low z, high z, low x or high x. Water runs 4 cells out, then falls.
-       DOOR_SIDE, LADDER_S, LADDER_W, LADDER_E, FLOW1, FLOW2, FLOW3, FLOW4, FALL, STATES };
+       DOOR_SIDE, LADDER_S, LADDER_W, LADDER_E, FLOW1, FLOW2, FLOW3, FLOW4, FALL,
+       CHEST, CHEST_OPEN, STATES };
 #define PI 3.14159265f
 #define REACH 7.0f
 #define RADIUS 0.22f
 #define EYE_HEIGHT 1.4f
 #define MOST_SEED 2147483647u
 
+typedef struct { float x, y, z, yaw; u32 kind; } Critter;       // y is at the feet
 // Exactly what a save holds. Coordinates are the eyes. Falling velocity is deliberately
 // not persisted.
 static struct {
@@ -28,8 +32,10 @@ static struct {
     u8 block[NY][NZ][NX];
     u32 seed;
     u32 survival, tier, health, food;           // a garden ignores all of these, and the bag
+    u32 hearts, creatures, weapon, coat;        // most health, whether visitors come at night, what you made
+    u32 found;                                  // treasure chests opened
     u16 bag[64];
-    struct { float x, y, z, yaw; u32 kind; } animal[ANIMALS];   // y is at the feet
+    Critter animal[ANIMALS];
     u32 animals;
 } g;
 static char save_path[48];
@@ -56,12 +62,17 @@ static const short door_sound[] = { 210, 40, 160, 50, 0, 0 };
 static const short splash_sound[] = { 620, 25, 480, 30, 700, 25, 390, 40, 0, 0 };
 static const short eat_sound[] = { 300, 40, 260, 30, 340, 40, 280, 30, 420, 60, 0, 0 };
 static const short hurt_sound[] = { 240, 70, 150, 110, 0, 0 };
-static const short calls[3][8] = {
-    { 330, 90, 290, 120, 0, 0 }, { 1180, 35, 1480, 45, 1320, 35, 0, 0 }, { 180, 110, 220, 90, 0, 0 }
+static const short bop_sound[] = { 520, 30, 780, 45, 0, 0 };
+static const short giggle_sound[] = { 880, 45, 1100, 45, 880, 45, 1320, 45, 1760, 90, 0, 0 };
+static const short treasure_sound[] = { 523, 80, 659, 80, 784, 80, 1047, 120, 784, 80, 1047, 220, 0, 0 };
+static const short calls[6][8] = {
+    { 330, 90, 290, 120, 0, 0 }, { 1180, 35, 1480, 45, 1320, 35, 0, 0 }, { 180, 110, 220, 90, 0, 0 },
+    { 240, 70, 300, 70, 240, 90, 0, 0 }, { 420, 40, 620, 60, 0, 0 }, { 700, 50, 900, 50, 300, 90, 0, 0 }
 };
 // In a garden, two touching blocks make one. In survival, the amounts come out of the bag.
-// The last page is only for survival: pickaxes, by tier, and a stew that is eaten at once.
-enum { PICKAXE = 100, STEW = 110 };
+// The last two pages are only for survival: pickaxes and weapons, by tier, a coat, and
+// food that is eaten at once.
+enum { PICKAXE = 100, STEW = 110, WEAPON = 120, WAND = 3, COAT = WEAPON + WAND + 1, TART };
 static const struct { int a, na, b, nb, result, n; } recipes[] = {
     { TIMBER,1, STONE,1, CARVED,2 }, { CLAY,1, SAND,1, BRICK,2 }, { COPPER,1, CRYSTAL,1, LAMP,4 },
     { SAND,1, SNOW,1, WHITE_TILE,2 }, { STONE,1, LEAVES,1, MOSS,1 },
@@ -75,10 +86,13 @@ static const struct { int a, na, b, nb, result, n; } recipes[] = {
     { WATER,1, EARTH,1, CLAY,4 }, { COPPER,1, CLAY,1, BLUE_TILE,4 },
     { STONE,3, TIMBER,2, PICKAXE + 1,1 }, { COPPER,3, TIMBER,2, PICKAXE + 2,1 },
     { IRON,3, TIMBER,2, PICKAXE + 3,1 }, { CRYSTAL,3, TIMBER,2, PICKAXE + 4,1 },
-    { MUSHROOM,1, BLOOM,1, STEW,1 }
+    { MUSHROOM,1, BLOOM,1, STEW,1 },
+    { TIMBER,3, LEAVES,1, WEAPON + 1,1 }, { COPPER,3, TIMBER,1, WEAPON + 2,1 }, { CRYSTAL,2, COPPER,1, WEAPON + WAND,1 },
+    { WOOL,4, GRASS,1, COAT,1 }, { BLOOM,2, GRASS,1, TART,1 }
 };
-enum { ALL_RECIPES = sizeof recipes / sizeof recipes[0], GARDEN_RECIPES = ALL_RECIPES - 5 };
+enum { ALL_RECIPES = sizeof recipes / sizeof recipes[0], GARDEN_RECIPES = ALL_RECIPES - 10 };
 static const char *pickaxes[] = { "WOODEN PICKAXE", "STONE PICKAXE", "COPPER PICKAXE", "IRON PICKAXE", "CRYSTAL PICKAXE" };
+static const char *weapons[] = { "", "WOODEN SWORD", "COPPER SWORD", "SPARKLE WAND" };
 static const u32 colors[MATERIALS + 1] = {
     0, 0x83b96a, 0xa5b3b8, 0xc69c68, 0xd8846c, 0xffd585, 0x93745d, 0x4e9880,
     0xe5cf8d, 0xf1f7fa, 0xba6555, 0x697a96, 0xe0d9d1, 0x929c8a, 0x515969,
@@ -86,7 +100,8 @@ static const u32 colors[MATERIALS + 1] = {
     0xbe786c, 0xf0d9b6, 0xb99968, 0x9c714e,
     0xf6bc65, 0x78b66d, 0xd88c78, 0x5da78c, 0xa5b3b8,
     0xbb8c72, 0xc9b9a0, 0x9a93d0, 0x7fe0d0, 0xcfe9ee,
-    0xa87850, 0xc29a62, 0xb58c5c, 0x4a9cc4, 0xf3ece0, 0x56616b
+    0xa87850, 0xc29a62, 0xb58c5c, 0x4a9cc4, 0xf3ece0,
+    0xffcf4a, 0xe8486a, 0x3fc98a, 0xbfe4ff, 0xff9ad5, 0x56616b
 };
 static const char *names[MATERIALS + 1] = {
     "AIR", "MOSS", "STONE", "TIMBER", "CLAY", "LANTERN", "EARTH", "LEAVES",
@@ -94,7 +109,8 @@ static const char *names[MATERIALS + 1] = {
     "COPPER", "IRON", "BRASS", "CRYSTAL", "BLUE TILE", "WHITE TILE", "RED TILE",
     "PLASTER", "CORK", "CARVED WOOD", "SUNBLOOM", "GRASS TUFT", "MUSHROOM", "FERN", "STONE SLAB",
     "COPPER ORE", "IRON ORE", "CRYSTAL ORE", "GLOWCAP", "GLASS",
-    "DOOR", "LADDER", "FENCE", "WATER", "WOOL", "BEDROCK"
+    "DOOR", "LADDER", "FENCE", "WATER", "WOOL",
+    "GOLD", "RUBY", "JADE", "STARSTONE", "RAINBOW", "BEDROCK"
 };
 
 static int inside(int x, int y, int z) { return x >= 0 && x < NX && y >= 0 && y < NY && z >= 0 && z < NZ; }
@@ -110,9 +126,10 @@ static int water(int type) { return type == WATER || (type >= FLOW1 && type <= F
 static int door(int type) { return type == DOOR || type == DOOR_SIDE; }
 static int ladder(int type) { return type == LADDER || (type >= LADDER_S && type <= LADDER_E); }
 static int thin(int type) { return type == FENCE || door(type) || ladder(type); }
+static int glows(int type) { return type == LAMP || type == STARSTONE; }
 static int full(int type) { return type && !plant(type) && !water(type) && !thin(type) && type != SLAB; }
 // The material a block is made of, whichever form it has in the world.
-static int item(int type) { return water(type) ? WATER : door(type) ? DOOR : ladder(type) ? LADDER : type; }
+static int item(int type) { return water(type) ? WATER : door(type) ? DOOR : ladder(type) ? LADDER : type >= CHEST ? TIMBER : type; }
 static int floori(float x) { int i = (int)x; return x < i ? i - 1 : i; }
 static float absf(float x) { return x < 0 ? -x : x; }
 static u32 blend(u32 a, u32 b, int t) {
@@ -124,6 +141,8 @@ static u32 blend(u32 a, u32 b, int t) {
 static void message(const char *s) {
     scpy(notice, s); notice_until = time_us() + 3000000; redraw = 1;
 }
+static float sparkling;                      // how many seconds the sparkles have left to fly
+static void sparkles(void) { sparks_add(W / 2, H / 2, 60, 4 * ui, 0); sparkling = 1.4f; redraw = 1; }
 typedef struct { float a[3], b[3]; } Box;    // two corners, within a cell or an animal
 // The boxes a block fills. To a walker a fence has solid sides and is too tall to jump.
 static int boxes(int type, int x, int y, int z, int walker, Box *box) {
@@ -268,7 +287,7 @@ static void relight(void) {
     for (int source = LAMP; source; source = source == LAMP ? GLOWCAP : 0) {
         int level = source == LAMP ? 14 : 9;
         for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++)
-            if (g.block[y][z][x] == source && (light[y][z][x] & 15) < level) {
+            if ((source == LAMP ? glows(g.block[y][z][x]) : g.block[y][z][x] == source) && (light[y][z][x] & 15) < level) {
                 light[y][z][x] = (u8)((light[y][z][x] & 0xf0) | level);
                 light_from(x, y, z);
             }

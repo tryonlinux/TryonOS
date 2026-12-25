@@ -101,6 +101,42 @@ static int pond(float cx, float cz, float r, float out, int stream) {
     }
     return 1;
 }
+// An old tower, mostly fallen in, around a treasure chest. Where there is no level room
+// for one, just the chest.
+static void ruin(int cx, int cz, int radius) {
+    for (int tries = 0; tries < 160; tries++) {
+        int x = cx - radius + rnd(radius * 2 + 1), z = cz - radius + rnd(radius * 2 + 1), span = tries < 120 ? 2 : 0;
+        int low = NY, high = 0;
+        for (int dz = -span - 1; dz <= span + 1; dz++) for (int dx = -span - 1; dx <= span + 1; dx++) {
+            int y = ground_at(x + dx, z + dz) - 1, type = block_at(x + dx, y, z + dz);
+            if (type != MOSS && type != SNOW) y = -NY;
+            if (y < low) low = y;
+            if (y > high) high = y;
+        }
+        if (low < 0 || high - low > span / 2 || high > NY - 8) continue;
+        for (int dz = -span; dz <= span; dz++) for (int dx = -span; dx <= span; dx++) {
+            int side = absf(dx) == 2, end = absf(dz) == 2, wall = side && end ? 3 + rnd(2) : (side || end) && (dx || dz > 0) ? rnd(4) : 0;
+            set_block(x + dx, high + 1, z + dz, AIR);
+            for (int y = low; span && y <= high + wall; y++) set_block(x + dx, y, z + dz, rnd(3) ? COBBLE : SLATE);
+        }
+        set_block(x, high + 1, z, CHEST);
+        return;
+    }
+}
+// Another in a cave: somewhere with a floor, a roof and the island overhead.
+static void bury(int cx, int cz, int radius, int level) {
+    for (int tries = 0; tries < 4000; tries++) {
+        int x = cx - radius + rnd(radius * 2 + 1), z = cz - radius + rnd(radius * 2 + 1), y = 1 + rnd(level);
+        if (block_at(x, y, z) || !natural(block_at(x, y - 1, z)) || block_at(x, y + 1, z) || top_at(x, z) < y + 4) continue;
+        set_block(x, y, z, CHEST);
+        return;
+    }
+}
+static int chests_left(void) {
+    int n = 0;
+    for (int i = 0; i < NX * NY * NZ; i++) n += (&g.block[0][0][0])[i] == CHEST;
+    return n;
+}
 // Animals start on open moss, a few near you and the rest anywhere.
 static void add_animals(void) {
     u32 n = g.seed * 2654435761u + 77;
@@ -119,7 +155,7 @@ static void add_animals(void) {
 static void make_world(u32 survival, u32 seed) {
     memset(&g, 0, sizeof g);
     g.magic = MAGIC; g.version = SAVE_VERSION;
-    g.survival = survival; g.health = g.food = MOST;
+    g.survival = survival; g.health = g.food = g.hearts = MOST;
     g.seed = seed; seed_ = (u64)seed + 1;
     struct { int x, z, radius, level; } land[11];
     land[0].x = 20; land[0].z = 17; land[0].radius = 11 + rnd(4); land[0].level = 13 + rnd(4);
@@ -192,6 +228,11 @@ static void make_world(u32 survival, u32 seed) {
         int dx = x - land[high].x, dz = z - land[high].z;
         if (dx * dx + dz * dz < land[high].radius * land[high].radius && block_at(x, y, z) == MOSS) set_block(x, y, z, SNOW);
     }
+    // Treasure on every island but the first, and in every cave.
+    for (int i = 0; i < 11; i++) {
+        if (i) ruin(land[i].x, land[i].z, land[i].radius);
+        if (land[i].radius >= 9) bury(land[i].x, land[i].z, land[i].radius, land[i].level);
+    }
     for (int i = 0; i < 200 && flow(); i++);
     g.x = 20.5f; g.y = top_at(20, 10) + 1 + EYE_HEIGHT + 0.001f;
     g.z = 10.5f; g.pitch = -0.42f; g.selected = TIMBER;
@@ -211,7 +252,8 @@ static int load_world(void) {
           g.z >= RADIUS && g.z <= NZ - RADIUS && g.yaw >= -PI && g.yaw <= PI && g.pitch >= -1.2f && g.pitch <= 1.2f)) return 0;
     for (int y = 0; y < NY; y++) for (int z = 0; z < NZ; z++) for (int x = 0; x < NX; x++)
         if (g.block[y][z][x] >= STATES || g.block[y][z][x] == BEDROCK) return 0;
-    if (g.seed > MOST_SEED || g.survival > 1 || g.tier > 4 || g.health < 1 || g.health > MOST || g.food > MOST || g.animals > ANIMALS) return 0;
+    if (g.seed > MOST_SEED || g.survival > 1 || g.tier > 4 || g.hearts < MOST || g.hearts > MOST_HEARTS ||
+        g.creatures > 1 || g.weapon > WAND || g.coat > 1 || g.found > 99 || g.health < 1 || g.health > g.hearts || g.food > MOST || g.animals > ANIMALS) return 0;
     for (int i = 0; i < MATERIALS; i++) if (g.bag[i] > BAG_MOST) return 0;
     for (u32 i = 0; i < g.animals; i++)
         if (g.animal[i].kind > 2 || !(g.animal[i].x >= 0 && g.animal[i].x <= NX && g.animal[i].y >= 0 && g.animal[i].y <= NY &&

@@ -19,7 +19,8 @@ ABOUT("", "a first-person sky garden: walk, jump, build or survive (F1 controls,
 // Plays the world in g until it is left.
 static void play(void) {
     help = 1; menu = zoom = 0; day = 0.15f; velocity_y = walk_phase = 0; swing_time = -1; notice[0] = 0;
-    strikes = struck.type = 0; hunger = healing = hurt_time = sprouting = 0;
+    strikes = struck.type = 0; hunger = healing = hurt_time = sprouting = arriving = bumped = sparkling = 0;
+    night_told = 0; sparks_clear();
     memset(mood, 0, sizeof mood);
     light_stale = water_stale = redraw = 1;
     u64 last = time_us();
@@ -88,6 +89,7 @@ static void play(void) {
             }
             else if (k == 'f') use();
             else if (k >= '1' && k <= '5') { g.selected = (g.selected - 1) / 5 * 5 + k - '0'; changed = redraw = 1; }
+            else if (k == 'x' && aimed_animal() >= ANIMALS) bop(aimed_animal());
             else if (k == 'x' || k == 'e') edit(k == 'e');
             else if (k == K_F5) save_world();
         }
@@ -95,7 +97,8 @@ static void play(void) {
         if (!help && !menu) {
             move_player(dt, jump);
             if (g.survival) live(dt);
-            if (g.animals) move_animals(dt);
+            move_animals(dt);
+            for (float left = dt; sparkling > 0 && left > 0; left -= 0.017f) { sparks_step(0.08f * ui); sparkling -= 0.017f; redraw = 1; }
             static float flowing;
             if ((flowing += dt) > 0.2f) { flowing = 0; if (water_stale && flow()) changed = redraw = 1; }
             // The sky moves on even while you stand still; fireflies, animals and ripples, faster.
