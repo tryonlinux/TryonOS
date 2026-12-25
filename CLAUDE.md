@@ -55,6 +55,8 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   - Include `src/bin/games/game.h`, which wraps `efi_main` so that `keys_end()` always gives the
     keyboard back to firmware. It also has the board/timing/high-score helpers.
   - `src/keys.c` reads PS/2 or USB directly for held keys and releases.
+  - `mine` is one program in parts: `src/bin/games/mine.c` includes `src/mine/*.c` in order, and
+    each part uses the ones above it. `python3 tests/mine_qemu.py` plays it in headless QEMU.
 - **BIOS boot:** `src/bios/` holds the MBR, a loader, and `bridge.efi`. The bridge provides
   UEFI-style services from the drivers in `src/drivers/` (shapes in `driver.h`; see
   `src/drivers/README.md`). Size limits are enforced in the Makefile.
