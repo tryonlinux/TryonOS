@@ -76,6 +76,22 @@ static int svc_text(const i16 *s, u32 n, char *out, int max) {
     return len;
 }
 
+// For ps and service (lib.h's services)
+static u64 list_mem(void) {
+    u64 n = 0;
+    for (int i = 0; i < 4096; i++) if (blocks[i].addr) n += blocks[i].pages * 4096;
+    return n;
+}
+static void quit(void) {                        // service stop whisperd: the model freed
+    UINTN old = BS->RaiseTPL(8);
+    BS->CloseEvent(timer);
+    BS->InstallConfigurationTable(&WHISPER_SERVICE_ID, 0);
+    if (status == 0 && mf) mf->Close(mf);
+    status = -1;
+    for (int i = 0; i < 4096; i++) if (blocks[i].addr) { BS->FreePages(blocks[i].addr, blocks[i].pages); blocks[i].addr = 0; }
+    BS->RestoreTPL(old);
+}
+
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     char a[400], *w[8], want[80] = "tiny.en";
@@ -107,6 +123,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     static WHISPER_SERVICE service = { WHISPER_SERVICE_MAGIC, svc_state, svc_text };
     if (!outbuf || ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&WHISPER_SERVICE_ID, &service))) return 1;
+    service_add("whisperd", want, svc_state, quit, list_mem);
     again();
     if (!boot) print("whisperd: loading %s in the background\n", path);
     return 0;

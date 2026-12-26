@@ -1,0 +1,46 @@
+JOBS                        TryonOS manual                        JOBS
+
+NAME
+    jobs, fg, bg, & - programs that run without a pane
+
+SYNOPSIS
+    <command> &
+    jobs
+    fg [n]
+    bg [n]
+    Ctrl+Z
+
+DESCRIPTION
+    A job is a program that runs without a pane of its own. It keeps going
+    unseen (or waits, stopped) while you do other things, and fg brings it
+    back to look at.
+
+    <command> &   start the command as a job and give the prompt back at
+                  once: "[1] started". What it prints is kept on its own
+                  screen, and fg shows it. Use > file to keep it as well
+                  (lua sum.lua > out.txt &).
+    Ctrl+Z        stop the program in the pane you're using: it waits as a
+                  job, and a new shell has the pane ("[1] stopped ...").
+                  Ctrl+Z does nothing at the prompt, and it goes to
+                  programs that draw pictures (paint uses it to undo).
+    jobs          list the jobs: their numbers, running or stopped, and
+                  their commands
+    fg [n]        put job n in this pane (it goes on if it was stopped).
+                  The shell that typed fg waits until the job ends, or is
+                  stopped again with Ctrl+Z, then has its pane back.
+                  Without n: the newest job.
+    bg [n]        let stopped job n go on, unseen
+
+    When a job ends, the shell that started it says "[1] done ..." at its
+    next prompt. ps lists jobs too (TERM "-"), and kill ends them.
+
+    These are built into the shell (help cd says why).
+
+EXAMPLES
+    lua count.lua > count.txt &
+    jobs
+    fg 1
+    texty notes.txt, then Ctrl+Z, then later: fg
+
+SEE ALSO
+    term, ps, kill

@@ -17,9 +17,13 @@
 ABOUT("[-m model]", "keep a chat model ready on the NVIDIA GPU for hey paddy (wake on starts it)")
 
 // Memory that stays: alloc_big would put it in the list of blocks freed when a program ends.
+// (Listed so service stop gpuchatd can free them, unless the model went on the GPU.)
+static struct { u64 addr, pages; } blocks[1024];
 static void *cd_alloc(u64 n) {
     u64 addr;
-    if (ERR(BS->AllocatePages(0, 4 /* EfiBootServicesData */, (UINTN)((n + 4095) / 4096), &addr))) return 0;
+    UINTN pages = (UINTN)((n + 4095) / 4096);
+    if (ERR(BS->AllocatePages(0, 4 /* EfiBootServicesData */, pages, &addr))) return 0;
+    for (int i = 0; i < 1024; i++) if (!blocks[i].addr) { blocks[i].addr = addr; blocks[i].pages = pages; break; }
     return (void *)addr;
 }
 static void cd_free(void *p) { (void)p; }       // (llm.asm's munmap: kept, it's set up again the same)
@@ -85,6 +89,24 @@ static int svc_state(int *pct) {
     if (status == 1 && !cpu_only && nv_starts() != ours) status = 2;   // another program had the GPU since
     return status;
 }
+// For ps and service (lib.h's services). Once the model has been on the GPU, its memory is
+// kept when stopped: the GPU's own setup may still point into it.
+static int list_state(int *pct) { int s = svc_state(pct); return s == 2 ? 1 : s; }
+static u64 list_mem(void) {
+    u64 n = 0;
+    for (int i = 0; i < 1024; i++) if (blocks[i].addr) n += blocks[i].pages * 4096;
+    return n;
+}
+static void quit(void) {                        // service stop gpuchatd
+    UINTN old = BS->RaiseTPL(8);
+    BS->CloseEvent(timer);
+    BS->InstallConfigurationTable(&GPUCHAT_SERVICE_ID, 0);
+    if (status == 0 && mf) mf->Close(mf);
+    if (!ours)
+        for (int i = 0; i < 1024; i++) if (blocks[i].addr) { BS->FreePages(blocks[i].addr, blocks[i].pages); blocks[i].addr = 0; }
+    status = -1;
+    BS->RestoreTPL(old);
+}
 static const char *svc_model(void) { return want; }
 static int svc_on_gpu(void) { return svc_state(0) == 1 && !cpu_only; }
 static const u8 *svc_file(u64 *size, const char **path) {
@@ -143,6 +165,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     static CHAT_SERVICE service = { CHAT_SERVICE_MAGIC, svc_state, svc_model, svc_ask, svc_prepare, svc_file, svc_on_gpu };
     if (ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&GPUCHAT_SERVICE_ID, &service))) return 1;
+    service_add("gpuchatd", want, list_state, quit, list_mem);
     again();
     if (!boot) print("gpuchatd: reading %s in the background\n", model_path);
     return 0;

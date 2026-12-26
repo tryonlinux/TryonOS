@@ -15,6 +15,14 @@ static void tick(EFI_EVENT e, void *context) {
     if (voice_tick() == 0) again();     // (ready or failed: no more ticks)
 }
 
+static void quit(void) {                    // service stop voiced (ps, kill)
+    UINTN old = BS->RaiseTPL(8);            // (the timer waits meanwhile)
+    BS->CloseEvent(timer);
+    BS->InstallConfigurationTable(&VOICE_SERVICE_ID, 0);
+    voice_quit();
+    BS->RestoreTPL(old);
+}
+
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     VOICE_SERVICE *s = config_table(&VOICE_SERVICE_ID);
@@ -34,6 +42,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
                                      voice_service_heard, voice_service_stop };
     if (ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&VOICE_SERVICE_ID, &service))) return 1;
+    service_add("voiced", "pocket-tts", voice_service_state, quit, voice_mem);
     again();
     if (!seq(args, "-boot")) print("voiced: loading the voice in the background\n");
     return 0;                                           // a driver that succeeds stays loaded

@@ -17,6 +17,9 @@ CFLAGS  := --target=x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red
 # TEST=-DLANDER_TEST (with make -B) builds a program's test setup, for trying it in QEMU.
 TEST    ?=
 LDFLAGS := -fuse-ld=lld -Wl,-entry:efi_main -Wl,-subsystem:efi_application
+# /bin's programs start in lib.c's lib_entry, which calls efi_main: a killed one (ps, kill)
+# leaves through there.
+APP_LDFLAGS := -DLIB_ENTRY -fuse-ld=lld -Wl,-entry:lib_entry -Wl,-subsystem:efi_application
 LIB     := src/drivers/sound/hda/hda.c src/keys.c src/lib.c src/exfat.c src/lib.h src/efi.h src/math.c src/gfx.c src/gfx.h src/bin/games/game.h src/bin/games/pip.h
 
 OS    := build/EFI/BOOT/BOOTX64.EFI
@@ -230,7 +233,7 @@ EXTRA_games/gbc := $(GBC_SRC)
 build/bin/games/gbc.efi: $(GBC_SRC) src/gbc/gb.h
 build/bin/%.efi: src/bin/%.c $(LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(CFLAGS_$*) $(LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
+	$(CC) $(CFLAGS) $(CFLAGS_$*) $(APP_LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c
 
 build/man/%: man/%
 	@mkdir -p $(dir $@)

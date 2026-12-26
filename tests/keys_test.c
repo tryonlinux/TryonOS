@@ -17,6 +17,10 @@ void firmware_keys_reset(void) { resets++; fw = -1; }
 static UINTN raise_tpl(UINTN n) { (void)n; return 4; }
 static void restore_tpl(UINTN n) { (void)n; }
 int firmware_key(void) { int k = fw; fw = -1; return k; }
+TASK_SERVICE *tasks(void) { return 0; }         // (no terminals here)
+void lib_hold(int on) { (void)on; }
+int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
+void scpy(char *d, const char *s) { while ((*d++ = *s++)) ; }
 int seq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 void print(const char *f, ...) { (void)f; }
 static EFI_STATUS stall(UINTN n) { clock_us += n; return 0; }

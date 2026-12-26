@@ -3,6 +3,9 @@ TERM - the terminals
   term          what each terminal is doing
   term 3        switch to terminal 3 (starting it if it isn't running)
   term new      switch to a new terminal (the first one that isn't running)
+  term split    split the pane you're in, side by side (Ctrl+B %)
+  term stack    split it, one above the other (Ctrl+B ")
+  term zoom     the pane you're in fills the screen, or stops (Ctrl+B z)
 
 TryonOS has six terminals, like the text consoles on Linux. Each has its own
 shell, screen and current folder, and the programs in them all keep running
@@ -18,11 +21,44 @@ KEYS (anywhere, in any program)
       n, p             the next or previous terminal
       c                a new terminal
       l                the last one you were in
+      %                split the pane you're in: a new one beside it
+      "                split it: a new one below it
+      arrows           the pane that way
+      o                the next pane
+      z                zoom: the pane fills the screen (z again: back)
       Ctrl+B           a Ctrl+B for the program (tvim's page up: PgUp works too)
+  Ctrl+Z               stop the program in the pane you're using: it waits as
+                       a job, and a new shell has the pane (help jobs; fg
+                       brings it back). Not at the prompt, nor in programs
+                       that draw pictures.
+
+PANES
+
+Each terminal can be split into panes, as in tmux, up to 16 panes in all.
+Each pane has its own shell, starting in the folder of the pane it was
+split from. Its title row says what it's running and what it's doing (in
+the same colours as below), and the pane you're in is highlighted: it gets
+the keys. The status bar stays along the top. exit closes a pane (any but
+the one terminal 1 started with); the last pane left gets the whole screen
+again.
+
+Programs see the pane as their screen. One that draws pictures (view,
+paint, the games) zooms its pane to the whole screen while it runs.
+Splitting a pane that's running a program makes its screen smaller under
+it: texty and tvim draw themselves again to fit; other programs that set
+out their screen when they started don't notice, so start those in the
+pane they'll stay in.
+
+GAMES
+
+A game fills the screen (its pane zooms). Alt+F1..F6 still work while it
+runs, even in a game that reads the keyboard itself (snake, leap ...): the
+game pauses and gives the keyboard back while you're elsewhere, and goes
+on when you come back to it. (Ctrl+B doesn't reach those games: use Alt+F.)
 
 On a ThinkPad the F keys may need Fn Lock (Fn+Esc), or hold Fn as well.
-Games that read the keyboard themselves (snake, leap ...) keep the keyboard
-while they run: leave the game to switch.
+
+ps lists what runs in every pane, and ends a program that's stuck (help ps).
 
 The shell's status bar shows the terminals that are running, when there is
 more than one: the one you're in is highlighted, and the others are
@@ -40,10 +76,16 @@ HOW IT WORKS
 There's one main core, so the terminals take turns, about every 20 ms, at
 moments when a program can safely stop for a while. Those are when it waits
 for a key, sleeps, prints, or checks the time. A program that does none of
-those for a long time keeps the turn until it does. A program drawing a
+those (a long calculation, a Lua loop) has its turn taken after 20 ms, in
+the middle of its own code but never while it reads or writes a file (ps
+says whether this is on: it needs the APIC timer). A program drawing a
 picture (view, paint) stops showing it while another terminal is on the
 screen and puts it back when you return. Other cores work for one program at
 a time: a second program that wants them runs on one core until the first
 lets them go.
 
-See also: help, config
+A program that crashes (a bad pointer, dividing by zero, a missing
+function) ends with a red line saying what it did, as if killed; the other
+panes and terminals go on.
+
+See also: help, jobs, ps, kill, config

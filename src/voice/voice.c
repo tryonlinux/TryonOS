@@ -229,6 +229,15 @@ void voice_service_stop(void) {
     q_at = q_len = 0;
     cancelled = 0;
 }
+// Stopped (service stop voiced): the voice and its weights freed. Asked again, it says so.
+void voice_quit(void) {
+    voice_service_stop();
+    if (ld.f) { ld.f->Close(ld.f); ld.f = 0; }
+    free(ld.data); ld.data = 0;
+    voice_end();
+    ld.stage = -1; ld.error = "voiced was stopped (service start voiced loads it again)";
+}
+u64 voice_mem(void) { return ld.stage > 0 ? ld.size : 0; }   // (about: the weights are most of it)
 // voiced's timer: one step, if nothing else is using the voice
 int voice_tick(void) {
     if (voice_busy) return 0;

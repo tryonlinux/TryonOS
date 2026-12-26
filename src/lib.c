@@ -112,10 +112,14 @@ static FILE *exfat_on_boot_disk(void) {
 }
 
 // The top: the root file system (inner), plus "boot" when listing it if that's separate.
-typedef struct { FILE f; FILE *inner; int listed_boot; } TOP;
+// Every exFAT file is opened through here, wrapped (top: the top folder itself, which lists
+// "boot" too). The wrapper also holds the pane's turn (hold, below) while exFAT works: exFAT's
+// own state isn't shared between programs, so another pane mustn't write the disk mid-way.
+typedef struct { FILE f; FILE *inner; int listed_boot, top; } TOP;
 static FILE *fat_vol, *root_vol;                        // root_vol: exFAT's top, or fat_vol
 static TOP top_vol;
 static FILE top_proto;
+static volatile int no_hold, *hold = &no_hold;          // set: the turn isn't taken (src/tasks.c)
 static const CHAR16 *under(const CHAR16 *p, const char *name) {  // \name or \name\...: what's after it
     while (*p == '\\') p++;
     for (; *name; p++, name++) if ((*p | 32) != *name) return 0;
@@ -125,8 +129,20 @@ static int top_path(const CHAR16 *p) {                  // "", "\", "\." ...
     for (; *p; p++) if (*p != '\\' && !(*p == '.' && (p[1] == 0 || p[1] == '\\'))) return 0;
     return 1;
 }
-static EFI_STATUS top_open(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 attr) {
-    (void)self;
+static EFI_STATUS wrap(FILE *f, int top, FILE **out) {
+    TOP *t = malloc(sizeof *t);
+    if (!t) { f->Close(f); return X_DEVICE_ERROR; }
+    t->f = top_proto; t->inner = f; t->listed_boot = 0; t->top = top;
+    *out = &t->f;
+    return 0;
+}
+static EFI_STATUS open_in(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 attr) {
+    TOP *me = (TOP *)self;
+    FILE *f;
+    if (me != &top_vol && !me->top) {                   // (from a folder: exFAT's own)
+        EFI_STATUS s = me->inner->Open(me->inner, &f, path, mode, attr);
+        return ERR(s) ? s : wrap(f, 0, out);
+    }
     const CHAR16 *rest;
     static CHAR16 slash[] = { '\\', 0 };
     if (root_vol != fat_vol && (rest = under(path, "boot")))
@@ -145,29 +161,39 @@ static EFI_STATUS top_open(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 a
             return root_vol->Open(root_vol, out, p, mode, attr);
         }
     }
-    FILE *f;
     EFI_STATUS s = root_vol->Open(root_vol, &f, path, mode, attr);
     if (ERR(s)) return s;
-    if (!top_path(path) || root_vol == fat_vol) { *out = f; return s; }
-    TOP *t = malloc(sizeof *t);
-    if (!t) { f->Close(f); return X_DEVICE_ERROR; }
-    t->f = top_proto; t->inner = f; t->listed_boot = 0;
-    *out = &t->f;
-    return 0;
+    if (root_vol == fat_vol) { *out = f; return s; }
+    return wrap(f, top_path(path), out);
+}
+static EFI_STATUS top_open(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 attr) {
+    (*hold)++;
+    EFI_STATUS s = open_in(self, out, path, mode, attr);
+    (*hold)--;
+    return s;
 }
 static EFI_STATUS top_close(FILE *self) {
     TOP *t = (TOP *)self;
     if (t == &top_vol) return 0;
+    (*hold)++;
     EFI_STATUS s = t->inner->Close(t->inner);
     free(t);
+    (*hold)--;
     return s;
 }
-static EFI_STATUS top_delete(FILE *self) { top_close(self); return 2; }   // a "warning": the top stays
-static EFI_STATUS top_read(FILE *self, UINTN *n, void *buf) {
+static EFI_STATUS top_delete(FILE *self) {
     TOP *t = (TOP *)self;
+    if (t == &top_vol || t->top) { top_close(self); return 2; }   // a "warning": the top stays
+    (*hold)++;
+    EFI_STATUS s = t->inner->Delete(t->inner);
+    free(t);
+    (*hold)--;
+    return s;
+}
+static EFI_STATUS read_in(TOP *t, UINTN *n, void *buf) {
     UINTN room = *n;
     EFI_STATUS s = t->inner->Read(t->inner, n, buf);
-    if (ERR(s) || *n || t->listed_boot || root_vol == fat_vol) return s;
+    if (ERR(s) || *n || !t->top || t->listed_boot || root_vol == fat_vol) return s;
     static const CHAR16 name[] = { 'b', 'o', 'o', 't', 0 };
     if (room < 90) { *n = 90; return X_TOO_SMALL; }
     FILE_INFO *i = buf;
@@ -178,16 +204,83 @@ static EFI_STATUS top_read(FILE *self, UINTN *n, void *buf) {
     *n = 90;
     return 0;
 }
-static EFI_STATUS top_write(FILE *self, UINTN *n, void *buf) { FILE *f = ((TOP *)self)->inner; return f->Write(f, n, buf); }
-static EFI_STATUS top_get_pos(FILE *self, u64 *pos) { FILE *f = ((TOP *)self)->inner; return ((EFI_STATUS (*)(FILE *, u64 *))f->GetPosition)(f, pos); }
+#define HELD(call) do { (*hold)++; EFI_STATUS s_ = (call); (*hold)--; return s_; } while (0)
+#define INNER(self) (((TOP *)(self))->inner)
+static EFI_STATUS top_read(FILE *self, UINTN *n, void *buf) { HELD(read_in((TOP *)self, n, buf)); }
+static EFI_STATUS top_write(FILE *self, UINTN *n, void *buf) { HELD(INNER(self)->Write(INNER(self), n, buf)); }
+static EFI_STATUS top_get_pos(FILE *self, u64 *pos) { HELD(((EFI_STATUS (*)(FILE *, u64 *))INNER(self)->GetPosition)(INNER(self), pos)); }
 static EFI_STATUS top_set_pos(FILE *self, u64 pos) {
-    TOP *t = (TOP *)self;
-    t->listed_boot = 0;
-    return ((EFI_STATUS (*)(FILE *, u64))t->inner->SetPosition)(t->inner, pos);
+    ((TOP *)self)->listed_boot = 0;
+    HELD(((EFI_STATUS (*)(FILE *, u64))INNER(self)->SetPosition)(INNER(self), pos));
 }
-static EFI_STATUS top_get_info(FILE *self, EFI_GUID *g, UINTN *n, void *buf) { FILE *f = ((TOP *)self)->inner; return f->GetInfo(f, g, n, buf); }
-static EFI_STATUS top_set_info(FILE *self, EFI_GUID *g, UINTN n, void *buf) { FILE *f = ((TOP *)self)->inner; return f->SetInfo(f, g, n, buf); }
-static EFI_STATUS top_flush(FILE *self) { FILE *f = ((TOP *)self)->inner; return f->Flush(f); }
+static EFI_STATUS top_get_info(FILE *self, EFI_GUID *g, UINTN *n, void *buf) { HELD(INNER(self)->GetInfo(INNER(self), g, n, buf)); }
+static EFI_STATUS top_set_info(FILE *self, EFI_GUID *g, UINTN n, void *buf) { HELD(INNER(self)->SetInfo(INNER(self), g, n, buf)); }
+static EFI_STATUS top_flush(FILE *self) { HELD(INNER(self)->Flush(INNER(self))); }
+
+// ---------------------------------------------------------------- one exFAT for everyone
+// exFAT keeps the volume's state (its allocation bitmap, the folders it has read) in memory. With
+// every program mounting the stick itself, two panes writing at once would each write from a
+// state the other had changed, and could spoil the volume. So the shell mounts it once and
+// shares it (files_share, a configuration table); programs and drivers open their files through
+// that. Each call runs at TPL_CALLBACK, so a driver's timer (whisperd reading its model) never
+// gets into exFAT while a program is half way through something, nor the other way round.
+typedef struct { u64 magic; FILE *root; } SHARED_FS;
+static EFI_GUID SHARED_FS_ID = { 0x8d3b6a10, 0x5c2e, 0x4f71, { 0x9a, 0x04, 0x2e, 0x6b, 0xd1, 0x73, 0xc8, 0x59 } };
+#define SHARED_FS_MAGIC 0x7366646572616873ull
+typedef struct { FILE f; FILE *inner; } SH;
+static FILE sh_proto;
+static UINTN fs_lock(void) {                            // (a timer's code is at TPL_CALLBACK already)
+    UINTN t = BS->RaiseTPL(31);
+    BS->RestoreTPL(t);
+    return t < 8 ? BS->RaiseTPL(8) : t;
+}
+static void fs_unlock(UINTN t) { if (t < 8) BS->RestoreTPL(t); }
+#define LOCKED(call) do { UINTN t_ = fs_lock(); EFI_STATUS s_ = (call); fs_unlock(t_); return s_; } while (0)
+#define SHI(self) (((SH *)(self))->inner)
+static EFI_STATUS sh_wrap(FILE *f, FILE **out) {
+    SH *s = malloc(sizeof *s);
+    if (!s) { f->Close(f); return X_DEVICE_ERROR; }
+    s->f = sh_proto; s->inner = f;
+    *out = &s->f;
+    return 0;
+}
+static EFI_STATUS sh_open_in(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 attr) {
+    FILE *f;
+    EFI_STATUS s = SHI(self)->Open(SHI(self), &f, path, mode, attr);
+    return ERR(s) ? s : sh_wrap(f, out);
+}
+static EFI_STATUS sh_close_in(FILE *self) { EFI_STATUS s = SHI(self)->Close(SHI(self)); free(self); return s; }
+static EFI_STATUS sh_delete_in(FILE *self) { EFI_STATUS s = SHI(self)->Delete(SHI(self)); free(self); return s; }
+static EFI_STATUS sh_open(FILE *self, FILE **out, CHAR16 *path, u64 mode, u64 attr) { LOCKED(sh_open_in(self, out, path, mode, attr)); }
+static EFI_STATUS sh_close(FILE *self) { LOCKED(sh_close_in(self)); }
+static EFI_STATUS sh_delete(FILE *self) { LOCKED(sh_delete_in(self)); }
+static EFI_STATUS sh_read(FILE *self, UINTN *n, void *buf) { LOCKED(SHI(self)->Read(SHI(self), n, buf)); }
+static EFI_STATUS sh_write(FILE *self, UINTN *n, void *buf) { LOCKED(SHI(self)->Write(SHI(self), n, buf)); }
+static EFI_STATUS sh_get_pos(FILE *self, u64 *pos) { LOCKED(((EFI_STATUS (*)(FILE *, u64 *))SHI(self)->GetPosition)(SHI(self), pos)); }
+static EFI_STATUS sh_set_pos(FILE *self, u64 pos) { LOCKED(((EFI_STATUS (*)(FILE *, u64))SHI(self)->SetPosition)(SHI(self), pos)); }
+static EFI_STATUS sh_get_info(FILE *self, EFI_GUID *g, UINTN *n, void *buf) { LOCKED(SHI(self)->GetInfo(SHI(self), g, n, buf)); }
+static EFI_STATUS sh_set_info(FILE *self, EFI_GUID *g, UINTN n, void *buf) { LOCKED(SHI(self)->SetInfo(SHI(self), g, n, buf)); }
+static EFI_STATUS sh_flush(FILE *self) { LOCKED(SHI(self)->Flush(SHI(self))); }
+// The shell, once: share its exFAT (if the stick has one), and use it that way itself
+void files_share(void) {
+    static SHARED_FS shared;
+    static CHAR16 top[] = { '\\', 0 };
+    if (root_vol == fat_vol || config_table(&SHARED_FS_ID)) return;
+    sh_proto = (FILE){ 0x10000, sh_open, sh_close, sh_delete, sh_read, sh_write, (void *)sh_get_pos,
+                       (void *)sh_set_pos, sh_get_info, sh_set_info, sh_flush };
+    FILE *root, *mine;
+    if (ERR(sh_wrap(root_vol, &root))) return;
+    shared.magic = SHARED_FS_MAGIC; shared.root = root;
+    if (ERR(BS->InstallConfigurationTable(&SHARED_FS_ID, &shared))) return;
+    if (!ERR(root->Open(root, &mine, top, MODE_READ, 0))) root_vol = top_vol.inner = mine;
+}
+static FILE *shared_exfat(void) {                       // a top folder of its own on the shell's exFAT
+    static CHAR16 top[] = { '\\', 0 };
+    SHARED_FS *s = config_table(&SHARED_FS_ID);
+    FILE *f;
+    if (!s || s->magic != SHARED_FS_MAGIC || ERR(s->root->Open(s->root, &f, top, MODE_READ, 0))) return 0;
+    return f;
+}
 
 // ---------------------------------------------------------------- start-up
 int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
@@ -201,10 +294,11 @@ int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     top_proto = (FILE){ 0x10000, top_open, top_close, top_delete, top_read, top_write, (void *)top_get_pos,
                         (void *)top_set_pos, top_get_info, top_set_info, top_flush };
     root_vol = fat_vol;                     // exFAT is the top if it's on this stick with TryonOS on it
-    FILE *x = exfat_on_boot_disk(), *bin;
+    FILE *x = shared_exfat(), *bin;         // (the shell's, shared: files_share)
+    if (!x) x = exfat_on_boot_disk();
     static CHAR16 bin_path[] = { '\\', 'b', 'i', 'n', 0 };
     if (x && !ERR(x->Open(x, &bin, bin_path, MODE_READ, 0))) { bin->Close(bin); root_vol = x; }
-    top_vol = (TOP){ top_proto, root_vol, 0 };
+    top_vol = (TOP){ top_proto, root_vol, 0, 1 };
     vol = &top_vol.f;
     // The terminals (src/tasks.c), for an app. A driver (voiced, micd ...) never hands over a
     // turn: other programs call it, and a second call while the first one waits would tangle it.
@@ -215,16 +309,97 @@ int lib_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
 }
 // ---------------------------------------------------------------- the terminals' turns
 TASK_SERVICE *tasks(void) { return tsk; }
+void lib_hold(int on) { *hold += on ? 1 : -1; }     // (keys.c: while it reads the keyboard itself)
+
+// ---------------------------------------------------------------- services (lib.h)
+// The list is the terminals' (src/tasks.c); a driver finds it itself (its tsk stays 0).
+static u64 rdtsc(void);
+SERVICE_INFO *services(void) {
+    static EFI_GUID id = TASK_SERVICE_GUID;
+    TASK_SERVICE *t = tsk ? tsk : config_table(&id);
+    return t && t->magic == TASK_SERVICE_MAGIC ? t->svcs : 0;
+}
+void service_add(const char *name, const char *what, int (*state)(int *), void (*stop)(void), u64 (*mem)(void)) {
+    SERVICE_INFO *l = services();
+    if (!l) return;
+    int i = 0;
+    while (i < SERVICES && l[i].name[0] && !seq(l[i].name, name)) i++;
+    if (i == SERVICES) return;
+    SERVICE_INFO *s = &l[i];
+    memset(s, 0, sizeof *s);
+    for (int k = 0; name[k] && k < 15; k++) s->name[k] = name[k];
+    for (int k = 0; what && what[k] && k < 47; k++) s->what[k] = what[k];
+    s->state = state; s->stop = stop; s->mem = mem;
+    s->since = rdtsc();
+}
+SERVICE_INFO *service_find(const char *name) {
+    SERVICE_INFO *l = services();
+    for (int i = 0; l && i < SERVICES; i++) if (l[i].name[0] && seq(l[i].name, name)) return &l[i];
+    return 0;
+}
+int service_stop(const char *name) {
+    SERVICE_INFO *s = service_find(name);
+    if (!s) return 0;
+    void (*stop)(void) = s->stop;
+    s->name[0] = 0;                             // (off the list first: stop may look)
+    if (stop) stop();
+    return 1;
+}
 void tasks_found(TASK_SERVICE *t) { tsk = t; turn_in_time = 0; }   // (the shell: not in time_us, which con.c and the sound driver call)
 static int in_parallel;                         // (cores are working for us: no turns until they finish)
-static void take_turn(void) {
-    if (!tsk || !*tsk->due || in_parallel) return;
+static int at_app_tpl(void) {                  // TPL_APPLICATION: not in a timer's code
     UINTN tpl = BS->RaiseTPL(31);
     BS->RestoreTPL(tpl);
-    if (tpl != 4) return;                       // only at TPL_APPLICATION: not in a timer's code
+    return tpl == 4;
+}
+static void give_turn(void) {
+    if (!tsk || !*tsk->due || in_parallel || !at_app_tpl()) return;
     flush();
     tsk->yield();
 }
+// Killed (ps, kill): the program ends at its next key read, wait or print, as if it had
+// returned from efi_main (lib_entry below), or with exit() in a program tcc made (lib_kill_hook).
+// Never from time_us: that's called in the middle of things (writing a file, say).
+static LIB_JMP kill_jump;
+static int kill_ready;
+static u64 my_lo, my_hi;                        // this program's code (0: the shell's, never preempted)
+int lib_gfx_on;                                 // gfx_start was called (and not gfx_end yet)
+#define gfx_on lib_gfx_on
+void (*lib_kill_hook)(void);
+static void check_killed(void) {
+    if (!tsk || !tsk->killed() || in_parallel || !at_app_tpl()) return;
+    if (lib_kill_hook) { void (*h)(void) = lib_kill_hook; lib_kill_hook = 0; h(); }
+    if (kill_ready) { kill_ready = 0; lib_longjmp(kill_jump, 1); }
+}
+static void take_turn(void) {
+    give_turn();
+    check_killed();
+}
+// What the terminals call (src/tasks.c): its turn was taken and it's killed (ends if it can
+// now), or it crashed (ends, from wherever it was: it never returns unless it can't).
+static void end_now(int crashed) {
+    if (!crashed) { check_killed(); return; }
+    *hold = 0; in_parallel = 0;
+    if (lib_kill_hook) { void (*h)(void) = lib_kill_hook; lib_kill_hook = 0; h(); }
+    if (kill_ready) { kill_ready = 0; lib_longjmp(kill_jump, 1); }
+}
+#ifdef LIB_ENTRY
+// Where programs start (the Makefile's -entry for /bin's programs): efi_main, with a way out
+EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st);
+EFI_STATUS lib_entry(EFI_HANDLE image, SYSTEM_TABLE *st) {
+    if (lib_setjmp(kill_jump)) {                // killed: tidied as a program that returns is
+        cores_stop();
+        if (gfx_on) gfx_end();
+        keys_end();
+        con_palette(0);
+        con_attr(0x0c); print("\n(killed)\n"); con_attr(0x07);
+        flush();
+        return 0x8000000000000015ull;           // EFI_ABORTED
+    }
+    kill_ready = 1;
+    return efi_main(image, st);
+}
+#endif
 
 char prog_name[64];
 // The shell passes "<cwd>|<arguments>" as the program's load options.
@@ -233,6 +408,10 @@ int prog_init(EFI_HANDLE image, SYSTEM_TABLE *st) {
     LOADED_IMAGE *li;
     BS->HandleProtocol(image, &LOADED_IMAGE_GUID, (void **)&li);
     cwd[0] = args[0] = 0;
+    if (tsk && tsk->code) {                     // its turn may be taken in its own code (src/tasks.c)
+        my_lo = (u64)li->ImageBase; my_hi = my_lo + li->ImageSize;
+        hold = tsk->code(my_lo, my_hi, end_now);
+    }
     CHAR16 *o = li->LoadOptions;
     if (!o) return 1;
     int n = li->LoadOptionsSize / 2, i = 0, j = 0;
@@ -353,6 +532,13 @@ void print(const char *f, ...) {
         if (*f == 'd') { int v = __builtin_va_arg(ap, int); putnum(v < 0 ? -(i64)v : v, v < 0, w, left); }
         else if (*f == 'u') putnum(__builtin_va_arg(ap, u64), 0, w, left);
         else if (*f == 'c') putch(__builtin_va_arg(ap, int));
+        else if (*f == 'x') {                   // (a u64, in hex)
+            u64 v = __builtin_va_arg(ap, u64);
+            char b[17]; int n = 0;
+            do b[n++] = "0123456789abcdef"[v & 15]; while (v >>= 4);
+            if (!left) for (int i = n; i < w; i++) putch('0');
+            while (n) putch(b[--n]);
+        }
         else if (*f == 's' || *f == 'S') {
             const char *s = 0; const CHAR16 *ws = 0; int n = 0;
             if (*f == 's') { s = __builtin_va_arg(ap, const char *); n = slen(s); }
@@ -438,8 +624,14 @@ int firmware_key_ex(u32 *shift) {
     if (k.Key.ScanCode) return 0x100 + k.Key.ScanCode;
     return -1;                     // a lone modifier key
 }
+static int want_resize;
+void con_resizes(int on) { want_resize = on; }
 int firmware_key(void) {        // -1 if no key is waiting
-    if (tsk) { take_turn(); return tsk->key(); }   // (the keys typed into this terminal)
+    if (tsk) {                                  // (the keys typed into this terminal)
+        take_turn();
+        int c = tsk->key();
+        return c == K_RESIZE && !want_resize ? -1 : c;
+    }
     u32 shift;
     return firmware_key_ex(&shift);
 }
@@ -456,7 +648,7 @@ int getkey(void) {
         }
         int c = firmware_key();
         if (c >= 0) return c;
-        if (tsk) { tsk->wait(0, 1); continue; }    // (the others run meanwhile)
+        if (tsk) { tsk->wait(0, 1); check_killed(); continue; }    // (the others run meanwhile)
         UINTN idx;
         BS->WaitForEvent(1, kbx ? &kbx->WaitForKeyEx : &ST->ConIn->WaitForKey, &idx);
     }
@@ -471,7 +663,7 @@ int getkey_ms(int ms) {
         if (c >= 0) return c;
         u64 now = time_us();
         if (now >= end) return -1;
-        if (tsk && !keys_active()) { tsk->wait(end - now, 1); continue; }
+        if (tsk && !keys_active()) { tsk->wait(end - now, 1); check_killed(); continue; }
         if (keys_active() || !timer) { take_turn(); BS->Stall(1000); continue; }
         ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(timer, 1 /* relative */, (end - now) * 10);
         EFI_EVENT ev[2] = { kbx ? kbx->WaitForKeyEx : ST->ConIn->WaitForKey, timer };
@@ -526,6 +718,7 @@ void *alloc_big_below(UINTN n, u64 limit) {     // limit: it must end below this
     u64 addr = limit - 1;
     UINTN pages = (n + 4095) / 4096;
     if (ERR(BS->AllocatePages(limit ? 1 : 0, 2 /* EfiLoaderData */, pages, &addr))) return 0;
+    (*hold)++;                                  // (the list is every program's: not half written)
     BIG_LIST *l = big_list();
     if (l) {
         u32 i = 0;
@@ -535,17 +728,20 @@ void *alloc_big_below(UINTN n, u64 limit) {     // limit: it must end below this
             if (i == l->n) l->n++;
         }
     }
+    (*hold)--;
     return (void *)addr;
 }
 void free_big(void *p) {
+    (*hold)++;
     BIG_LIST *l = big_list();
     for (u32 i = 0; l && i < l->n; i++)
         if (l->e[i].addr == (u64)p) {
             BS->FreePages(l->e[i].addr, l->e[i].pages);
             l->e[i].addr = 0;
             while (l->n && !l->e[l->n - 1].addr) l->n--;
-            return;
+            break;
         }
+    (*hold)--;
 }
 // A run begins: its number is now the current one here (the one before it is returned)
 static u32 big_begin(void) {
@@ -558,11 +754,13 @@ static u32 big_begin(void) {
 static void big_end(u32 before) {                 // frees every block the run listed
     BIG_LIST *l = big_list();
     if (!l) return;
+    (*hold)++;
     u32 *r = run_now(l), run = *r;
     for (u32 i = 0; i < l->n; i++)
         if (l->e[i].addr && l->e[i].run == run) { BS->FreePages(l->e[i].addr, l->e[i].pages); l->e[i].addr = 0; }
     while (l->n && !l->e[l->n - 1].addr) l->n--;
     *r = before;
+    (*hold)--;
 }
 
 // ---------------------------------------------------------------- time
@@ -570,7 +768,7 @@ void sleep_ms(u64 ms) {
     flush();
     if (tsk && !in_parallel) {                  // (the other terminals run meanwhile)
         u64 end = time_us() + ms * 1000, now;
-        while ((now = time_us()) < end) tsk->wait(end - now, 0);
+        while ((now = time_us()) < end) { tsk->wait(end - now, 0); check_killed(); }
         return;
     }
     BS->Stall(ms * 1000);
@@ -587,9 +785,15 @@ u64 time_us(void) {
         if (!tsc_hz) tsc_hz = 1;
         tsc_start = a;
     }
-    if (turn_in_time) take_turn();              // (a program busy working: the other terminals get turns)
+    if (turn_in_time) give_turn();              // (a program busy working: the other terminals get turns)
     u64 d = rdtsc() - tsc_start;
     return d / tsc_hz * 1000000 + (d % tsc_hz) * 1000000 / tsc_hz;
+}
+// (Each program's time_us counts from its own start: services keep the TSC instead.)
+u64 service_up(const SERVICE_INFO *s) {
+    if (!tsc_hz) time_us();
+    u64 now = rdtsc();
+    return now > s->since ? (now - s->since) / tsc_hz : 0;
 }
 int get_time(EFI_TIME *t) { return !ERR(ST->RuntimeServices->GetTime(t, 0)) && t->Month >= 1 && t->Month <= 12; }
 u64 ticks_ms(void) {
@@ -801,7 +1005,8 @@ char *read_input(const char *name, const char *prog, UINTN *len) {
 // (apps, system, games ...). A few have a second name too, like rm for del.
 const char *const program_aliases[][2] = {
     { "rm", "del" }, { "dir", "ls" }, { "edit", "texty" }, { "cls", "clear" }, { "less", "more" },
-    { "type", "cat" }, { "rename", "mv" }, { "ren", "mv" }, { "calendar", "cal" }, { 0, 0 } };
+    { "type", "cat" }, { "rename", "mv" }, { "ren", "mv" }, { "calendar", "cal" }, { "fg", "jobs" }, { "bg", "jobs" },
+    { 0, 0 } };
 const char *real_name(const char *name) {
     for (int i = 0; program_aliases[i][0]; i++) if (sieq(name, program_aliases[i][0])) return program_aliases[i][1];
     return name;
@@ -884,6 +1089,7 @@ static int run(const char *name, const char *a, const char *input, UINTN input_l
     if (capture) capture_begin(capture, capture_max, quiet);   // listen in while it runs
     u32 before = big_begin();
     BS->StartImage(child, 0, 0);
+    if (tsk && tsk->code) tsk->code(my_lo, my_hi, my_lo ? end_now : 0);   // (ours again)
     if (tsk) tsk->gfx(0);                   // (its picture's code is gone)
     big_end(before);                        // the big memory it didn't free
     { SOUND_SERVICE *s = config_table(&SOUND_SERVICE_ID);   // a tune it left playing
@@ -1155,6 +1361,7 @@ void cores_stop(void) {
 void parallel(void (*fn)(int, void *), int n, void *arg) {
     in_parallel++;                              // (no turns for other terminals in the middle of a job)
     if (!helpers) { for (int i = 0; i < n; i++) fn(i, arg); in_parallel--; return; }
+    (*hold)++;                                  // (the other cores are at it: not preempted either)
     job.fn = fn; job.arg = arg; job.n = n;
     items_done = 0;
     __atomic_store_n(&next_item, 0, __ATOMIC_SEQ_CST);
@@ -1163,6 +1370,7 @@ void parallel(void (*fn)(int, void *), int n, void *arg) {
     while (__atomic_load_n(&items_done, __ATOMIC_SEQ_CST) < n) __builtin_ia32_pause();
     __atomic_store_n(&next_item, NONE, __ATOMIC_SEQ_CST);  // late cores take nothing
     while (__atomic_load_n(&taking, __ATOMIC_SEQ_CST)) __builtin_ia32_pause();
+    (*hold)--;
     in_parallel--;
 }
 
@@ -1546,6 +1754,7 @@ u32 *gfx_start(int *w, int *h) {
     *w = pic_w; *h = pic_h;
     gfx_clear(0);
     fresh = 1;
+    gfx_on = 1;
     if (tsk) tsk->gfx(gfx_again);
     return pic;
 }
@@ -1586,6 +1795,7 @@ static void gfx_put(void) {
 // Back to text: the screen's own mode again if a game changed it, and the text console set up
 // for it afresh.
 void gfx_end(void) {
+    gfx_on = 0;
     if (tsk) tsk->gfx(0);
     keys_end();
     if (home_mode >= 0) {

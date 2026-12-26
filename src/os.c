@@ -1,5 +1,5 @@
 // TryonOS: a tiny OS that boots from a USB stick on any UEFI x86_64 PC.
-// The shell itself only knows `cd` and `help`. Every other command is a program in
+// The shell itself only knows `cd`, `help` and jobs (&, jobs, fg, bg). Every other command is a program in
 // /bin on the stick or a folder in it (ls.efi, apps/basic.efi, games/snake.efi ...). Your files live in /home, manual
 // pages in /man. /EFI, which makes the stick boot, is protected.
 #include "lib.h"
@@ -102,7 +102,8 @@ static void help(void) {
         "  cd <dir>             change directory  (cd .. up, cd / top, cd home)\n"
         "  help [command]       this list, or a command's manual (also: man)\n"
         "  a | b                pipe: a's output goes into b (help | grep game | more)\n"
-        "  a > file, a >> file  save a's output in a file, or add it to the end\n");
+        "  a > file, a >> file  save a's output in a file, or add it to the end\n"
+        "  a &, jobs, fg, bg    run a without a pane; Ctrl+Z stops a program (help jobs)\n");
     group("", "Commands");
     group("apps", "Apps");
     group("system", "System");
@@ -182,7 +183,7 @@ static void prompt(void) {
 static char hist[NHIST][300];
 static int nhist;
 
-static const char *builtins[] = {"help", "man", "cd"};
+static const char *builtins[] = {"help", "man", "cd", "jobs", "fg", "bg"};
 #define NCAND 256
 static char cand[NCAND][100];
 static u8 cand_dir[NCAND];
@@ -463,12 +464,11 @@ static void bar_service(BAR_PART *p, CHAR16 icon, int s) {
     bar_icon(p, s > 0 ? 0x0a : s == 0 ? 0x0e : 0x0c, icon);
     bar_add(p, 0x07, " ");
 }
-static void status_bar(void) {
-    int cols = con_bar_cols();
+static BAR_PART all;
+static void bar_make(int cols) {                // into all
     TASK_SERVICE *ts = tasks();
-    if (!cols || (ts && !ts->shown())) return;  // (a terminal that isn't on the screen: when it is)
     if (cols > BAR_MAX) cols = BAR_MAX;
-    static BAR_PART left, mid, right, all;
+    static BAR_PART left, mid, right;
     left.n = mid.n = right.n = 0;
     // The terminals, when there's more than one: this one in cyan, the others by what they're
     // doing: grey at the prompt, yellow working, cyan text waiting for a key, green finished
@@ -556,7 +556,23 @@ static void status_bar(void) {
     for (int i = 0; i < right.n && r0 + i < cols; i++) { all.ch[r0 + i] = right.ch[i]; all.at[r0 + i] = right.at[i]; }
     int lmax = (mid.n ? m0 : r0) - 1;
     for (int i = 0; i < left.n && i < lmax; i++) { all.ch[i] = left.ch[i]; all.at[i] = left.at[i]; }
+}
+static void status_bar(void) {                  // this terminal's, when it's on the screen
+    int cols = con_bar_cols();
+    TASK_SERVICE *ts = tasks();
+    if (!cols || (ts && !ts->shown())) return;
+    bar_make(cols);
     con_bar_set(all.ch, all.at, all.n);
+}
+// A split terminal's (src/tasks.c calls it, once a second): along the top, over its panes
+void con_grid(int *cols, int *rows);
+void con_strip(int x, int y, int n, const CHAR16 *ch, const u8 *at);
+static void split_bar(void) {
+    int cols, rows;
+    con_grid(&cols, &rows);
+    if (!cols) return;
+    bar_make(cols);
+    con_strip(0, 0, all.n, all.ch, all.at);
 }
 
 static void ask_ai(MIC_SERVICE *m, const char *said) {
@@ -610,11 +626,11 @@ static int hey_paddy(MIC_SERVICE *m, u64 from, u64 to) {   // 1 if it showed any
     return 1;
 }
 // The next key; meanwhile, with wake on, whatever "hey paddy" was said to
-static int shell_key(const char *b, int n) {
-    static u64 last_key, bar_at[TERMS];         // (each terminal's own bar, refreshed once a second)
-    TERM_INFO ti[TERMS];
-    u64 *last_bar = &bar_at[tasks() ? tasks()->list(ti) : 0];
+static int shell_key(const char *b, int n, int pane) {
+    static u64 last_key, bar_at[TERM_PANES];    // (each pane's own bar, refreshed once a second)
+    u64 *last_bar = &bar_at[pane];
     for (;;) {
+        if (tasks() && tasks()->killed()) return -2;   // this pane, closed with ps or kill
         if (time_us() - *last_bar >= 1000000) { status_bar(); *last_bar = time_us(); }   // once a second
         MIC_SERVICE *m = tasks() && !tasks()->shown() ? 0 : mic_listening();   // (the terminal on the screen listens)
         if (!m) {
@@ -640,11 +656,12 @@ static int shell_key(const char *b, int n) {
 }
 
 // The shell's line editor: Up/Down go through earlier commands, Tab completes.
-static int shell_readline(char *b, int max) {
+static int shell_readline(char *b, int max, int pane) {
     int n = 0, h = nhist, last_tab = 0;
     static char draft[300];               // what you were typing before pressing Up
     for (;;) {
-        int c = shell_key(b, n);
+        int c = shell_key(b, n, pane);
+        if (c == -2) return -2;               // (killed: ps, kill)
         int tab = c == '\t';
         if (c == '\r' || c == '\n') {
             putch('\n');
@@ -791,18 +808,85 @@ static void centred(const char *s, int attr) {
 }
 // A terminal's shell: terminal 1's runs for ever; the others (src/tasks.c starts them, on
 // Alt+F2..F6) end with exit.
-int tasks_start(void (*sh)(int n));
-static void shell_loop(int n) {
-    if (n) {
+int tasks_start(void (*sh)(int n), void (*status_bar)(void));
+// Jobs (help jobs): cmd & runs cmd without a pane; Ctrl+Z (src/tasks.c) makes the program in
+// the pane one, stopped; jobs lists them, fg puts one back in this pane, bg lets one go on.
+static int job_number(const char *a) {
+    if (*a == '%') a++;
+    int v = 0;
+    while (*a >= '0' && *a <= '9') v = v * 10 + (*a++ - '0');
+    return *a ? -1 : v;
+}
+static int job_builtin(TASK_SERVICE *ts, const char *w) {   // 1 if w was jobs, fg or bg
+    char cmd[8];
+    int k = 0;
+    while (w[k] && w[k] != ' ' && k < 7) { cmd[k] = w[k]; k++; }
+    cmd[k] = 0;
+    if (w[k] && w[k] != ' ') return 0;
+    if (!seq(cmd, "jobs") && !seq(cmd, "fg") && !seq(cmd, "bg")) return 0;
+    const char *a = w + k;
+    while (*a == ' ') a++;
+    if (seq(cmd, "jobs")) {
+        PROC_INFO p[TERM_PANES];
+        int got = ts->procs(p), any = 0;
+        for (int i = 0; i < got; i++) {
+            if (!p[i].job) continue;
+            any = 1;
+            print("[%d] %-8s %s\n", p[i].job, p[i].stopped ? "stopped" : p[i].state == T_PROMPT ? "ending" : "running",
+                  p[i].cmd[0] ? p[i].cmd : "");
+        }
+        if (!any) print("no jobs  (cmd & starts one; Ctrl+Z stops the program in a pane and makes it one)\n");
+        return 1;
+    }
+    int j = job_number(a);
+    if (j < 0) { print("%s: which job? (a number, as jobs shows)\n", cmd); return 1; }
+    if (seq(cmd, "bg")) {
+        int got = ts->job('b', j, 0);
+        if (!got) print(j ? "bg: no job %d\n" : "bg: no jobs\n", j);
+        else print("[%d] goes on, unseen  (fg %d: here)\n", got, got);
+        return 1;
+    }
+    con_bar(0);
+    int got = ts->job('f', j, 0);
+    con_bar(1);
+    if (got < 0) print("fg: this shell has no pane to give it\n");
+    else if (!got) print(j ? "fg: no job %d\n" : "fg: no jobs\n", j);
+    return 1;
+}
+static void shell_loop(int n) {                 // n: its pane (0: terminal 1's first)
+    TASK_SERVICE *jt = tasks();
+    const char *once = jt ? jt->once() : 0;
+    if (once) {                                 // cmd &: that, then this shell ends
+        char line[300];
+        int k = 0;
+        for (; once[k] && k < (int)sizeof line - 1; k++) line[k] = once[k];
+        line[k] = 0;
+        jt->doing(line);
+        con_bar(0);
+        run_line(line);
+        jt->doing("");
+        return;
+    }
+    const char *said = jt ? jt->note() : 0;     // (a shell for a pane whose program Ctrl+Z stopped)
+    if (said) { con_bar(1); con_clear(); con_attr(0x0e); print("%s\n", said); con_attr(0x07); }
+    else if (n) {
+        TERM_INFO ti[TERMS];
+        int k = tasks()->list(ti);
         con_bar(1);
-        con_attr(0x0b); print("TryonOS terminal %d", n + 1);
-        con_attr(0x08); print("  (Alt+F1..F6 or Ctrl+B 1..6: terminals; exit ends this one)\n\n");
+        con_attr(0x0b); print("TryonOS terminal %d", k + 1);
+        if (ti[k].panes > 1) print(", a new pane");
+        con_attr(0x08);
+        if (ti[k].panes > 1) print("  (Ctrl+B arrows: panes; z: zoom; exit closes it)\n\n");
+        else print("  (Alt+F1..F6 or Ctrl+B 1..6: terminals; Ctrl+B %% or \": split it; exit ends it)\n\n");
         con_attr(0x07);
     }
     char line[300];
     for (;;) {
+        if (jt && (said = jt->note()) != 0) { con_attr(0x0e); print("%s\n", said); con_attr(0x07); }
         prompt();
-        if (shell_readline(line, sizeof line) < 0) continue;
+        int got = shell_readline(line, sizeof line, n);
+        if (got == -2 && n) { print("\n"); return; }   // (killed at the prompt: the pane closes)
+        if (got < 0) continue;
         const char *w = line;
         while (*w == ' ') w++;
         if (memeq(w, "exit", 4) && (!w[4] || w[4] == ' ')) {
@@ -811,11 +895,22 @@ static void shell_loop(int n) {
             continue;
         }
         TASK_SERVICE *ts = tasks();
+        if (ts && job_builtin(ts, w)) continue;
+        int e = slen(line);
+        while (e > 0 && line[e - 1] == ' ') e--;
+        if (ts && e > 1 && line[e - 1] == '&' && line[e - 2] == ' ') {   // cmd &: a job of its own
+            line[e - 1] = 0;
+            int j = ts->job('&', 0, w);
+            if (j) print("[%d] started  (jobs: how it's going; fg %d: here)\n", j, j);
+            else print("no room for another job (%d panes and jobs at most)\n", TERM_PANES);
+            continue;
+        }
         if (ts) ts->doing(w);               // (for the status bar's terminals, and term)
         con_bar(0);                         // programs get the whole screen
         run_line(line);
         con_bar(1);
         if (ts) ts->doing("");
+        if (ts && ts->job('e', 0, 0)) return;   // (a job, or one fg put in a pane: done)
         status_bar();
     }
 }
@@ -824,8 +919,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
         st->ConOut->OutputString(st->ConOut, (CHAR16 *)L"TryonOS: cannot open the boot drive's file system.\r\n");
         for (;;) getkey();
     }
+    files_share();                          // one exFAT for every program (lib.c)
     if (con_fast_start())                   // our own console: much faster than the firmware's (con.c)
-        tasks_start(shell_loop);            // and with it, terminals (src/tasks.c)
+        tasks_start(shell_loop, split_bar); // and with it, terminals (src/tasks.c)
     gfx_apply_shell_mode();                 // the screen size chosen with screen size, if any
     con_bar(1);                             // the status bar (status_bar fills it in)
     con_attr(0x07);
@@ -876,5 +972,6 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     }
     print("Type 'help' to see what you can do.\n\n");
     shell_loop(0);
+    if (tasks()) tasks()->job('q', 0, 0);   // (Ctrl+Z made it a job, now done: its task ends, the rest go on)
     return 0;
 }

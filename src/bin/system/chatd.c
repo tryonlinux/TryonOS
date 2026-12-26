@@ -12,10 +12,13 @@ ABOUT("[-m model]", "keep chat's model loaded for hey paddy (wake on starts it)"
 
 // Memory that stays: chat's alloc_big would put it in the list of blocks freed when a program
 // ends, and the next program to end would free the model with it.
-// (chat never frees what it allocates, so nothing needs to be listed.)
+// (chat never frees what it allocates; they're listed so service stop chatd can.)
+static struct { u64 addr, pages; } blocks[1024];
 static void *cd_alloc(u64 n) {
     u64 addr;
-    if (ERR(BS->AllocatePages(0, 4 /* EfiBootServicesData */, (UINTN)((n + 4095) / 4096), &addr))) return 0;
+    UINTN pages = (UINTN)((n + 4095) / 4096);
+    if (ERR(BS->AllocatePages(0, 4 /* EfiBootServicesData */, pages, &addr))) return 0;
+    for (int i = 0; i < 1024; i++) if (!blocks[i].addr) { blocks[i].addr = addr; blocks[i].pages = pages; break; }
     return (void *)addr;
 }
 #define alloc_big(n) cd_alloc(n)
@@ -53,6 +56,21 @@ static void tick(EFI_EVENT e, void *context) {
 }
 
 static int svc_state(int *pct) { if (pct) *pct = total ? (int)(mread * 100 / total) : 0; return status; }
+// For ps and service (lib.h's services)
+static u64 list_mem(void) {
+    u64 n = 0;
+    for (int i = 0; i < 1024; i++) if (blocks[i].addr) n += blocks[i].pages * 4096;
+    return n;
+}
+static void quit(void) {                        // service stop chatd: the model freed
+    UINTN old = BS->RaiseTPL(8);
+    BS->CloseEvent(timer);
+    BS->InstallConfigurationTable(&CHAT_SERVICE_ID, 0);
+    if (status == 0 && mf) mf->Close(mf);
+    status = -1;
+    for (int i = 0; i < 1024; i++) if (blocks[i].addr) { BS->FreePages(blocks[i].addr, blocks[i].pages); blocks[i].addr = 0; }
+    BS->RestoreTPL(old);
+}
 static const char *svc_model(void) { return want; }
 static int svc_prepare(void) { return status; }
 static int svc_on_gpu(void) { return 0; }   // (nothing to start: the CPU is always there)
@@ -111,6 +129,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     static CHAT_SERVICE service = { CHAT_SERVICE_MAGIC, svc_state, svc_model, svc_ask, svc_prepare, svc_file, svc_on_gpu };
     if (ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&CHAT_SERVICE_ID, &service))) return 1;
+    service_add("chatd", want, svc_state, quit, list_mem);
     again();
     if (!boot) print("chatd: loading %s in the background\n", model_path);
     return 0;

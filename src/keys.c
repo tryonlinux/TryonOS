@@ -14,6 +14,8 @@ static int repeat_key;
 static KEY_EVENT events[QN];
 static int presses[QN], er, ew, pr, pw;
 static int press_batch, press_end;
+static int switch_to;                      // Alt+F1..F6 pressed: that terminal (1-6) goes on the screen
+static char begun[8] = "auto";             // keys_begin's mode (to take the keyboard back)
 
 static int canonical(int k) { return k >= 'A' && k <= 'Z' ? k + 32 : k; }
 static int down(int k) { return k > 0 && k < NK && (held[0][k] || held[1][k] || held[2][k]); }
@@ -43,6 +45,9 @@ static void change(int source, int k, int on) {
     if (ew - er == QN) er++;
     events[ew++ % QN] = (KEY_EVENT){ k, on };
     if (source == 2) return;               // firmware already supplies characters and repeat
+    // Alt+F1..F6 still switch terminals (src/tasks.c) while a game has the keyboard
+    TASK_SERVICE *ts = tasks();
+    if (on && ts && k >= K_F1 && k <= K_F6 && (down(K_LALT) || down(K_RALT))) { switch_to = k - K_F1 + 1; return; }
     if (on) {
         push_press(character(k));
         if (k < K_LCTRL) { repeat_key = k; repeat_at = time_us() + 350000; }
@@ -279,12 +284,14 @@ const char *keys_backend(void) {
 }
 int keys_begin(const char *mode) {
     if (active) return keys_direct();
+    if (mode && slen(mode) < (int)sizeof begun) scpy(begun, mode);
     memset(held, 0, sizeof held); memset(expiry, 0, sizeof expiry);
     er = ew = pr = pw = caps = extended = pause_bytes = repeat_key = press_batch = 0;
     bios = 1;
     const CHAR16 *v = ST->FirmwareVendor; const char *name = "TryonOS BIOS bridge";
     for (int i = 0; ; i++) { if (!v || v[i] != (u8)name[i]) { bios = 0; break; } if (!name[i]) break; }
     active = 1;
+    lib_hold(1);                                // (not preempted while it has the keyboard: src/tasks.c)
     if (!mode || seq(mode, "auto") || seq(mode, "ps2")) find_ps2();
     if (!bios && (!mode || seq(mode, "auto") || seq(mode, "usb"))) find_usb();
     return keys_direct();
@@ -294,11 +301,21 @@ void keys_end(void) {
     usb_stop(); ps2_stop();
     firmware_keys_reset();
     active = 0;
+    lib_hold(0);
     memset(held, 0, sizeof held);
     repeat_key = 0; er = ew = pr = pw = 0;
 }
+// A game in a terminal that isn't on the screen (src/tasks.c) waits, paused, and gives the
+// keyboard back to the firmware meanwhile, so the other terminals have it.
+static void hidden(TASK_SERVICE *ts) {
+    keys_end();
+    while (!ts->shown() && !ts->killed()) ts->wait(50000, 0);   // (killed: ended at its next turn)
+    keys_begin(begun);
+}
 void keys_poll(void) {
     if (!active) return;
+    TASK_SERVICE *ts = tasks();
+    if (ts && !ts->shown()) hidden(ts);
     u64 now = time_us();
     if (ps2) for (int i = 0; i < 64; i++) {
         u8 s = port_in(0x64);
@@ -334,6 +351,12 @@ void keys_poll(void) {
     for (int k = 1; k < NK; k++) if (held[2][k] && now >= expiry[k]) change(2, k, 0);
     if (repeat_key && down(repeat_key) && now >= repeat_at) {
         push_press(character(repeat_key)); repeat_at = now + 50000;
+    }
+    if (switch_to && ts) {
+        int n = switch_to - 1;
+        switch_to = 0;
+        ts->show(n);
+        if (!ts->shown()) hidden(ts);
     }
 }
 int key_held(int key) { keys_poll(); return down(canonical(key)); }

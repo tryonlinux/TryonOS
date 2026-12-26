@@ -163,6 +163,19 @@ static int svc_heard(u64 *from, u64 *to) {
     return 1;
 }
 
+// For ps and service (lib.h's services)
+static int list_state(int *pct) { if (pct) *pct = 0; return status; }
+static u64 list_mem(void) { return sizeof ring; }
+static void quit(void) {                                             // service stop micd
+    UINTN old = BS->RaiseTPL(8);
+    BS->CloseEvent(timer);
+    BS->InstallConfigurationTable(&MIC_SERVICE_ID, 0);
+    if (status == 1) { sof_rec_stop(&dsp); sof_off(&dsp); }
+    status = -1; reason = "micd was stopped (service start micd starts it again)";
+    wake_on = 0; said_r = said_w;
+    BS->RestoreTPL(old);
+}
+
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
     int boot = seq(args, "-boot");
@@ -187,6 +200,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     static MIC_SERVICE service = { MIC_SERVICE_MAGIC, svc_state, svc_why, svc_now, svc_get, svc_wake, svc_heard };
     if (ERR(BS->CreateEvent(0x80000200 /* timer, notify */, 8 /* TPL_CALLBACK */, (void *)tick, 0, &timer))) return 1;
     if (ERR(BS->InstallConfigurationTable(&MIC_SERVICE_ID, &service))) return 1;
+    service_add("micd", "the built-in microphones", list_state, quit, list_mem);
     ((EFI_STATUS (*)(EFI_EVENT, u32, u64))BS->SetTimer)(timer, 2, 10000);   // once, in 1 ms: start the DSP
     if (!boot) print("micd: starting the microphones in the background\n");
     return 0;                                                        // a driver that succeeds stays loaded

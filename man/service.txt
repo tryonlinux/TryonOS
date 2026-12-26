@@ -1,0 +1,30 @@
+SERVICE - the services: list, start and stop them
+
+  service                        each one: running or stopped
+  service start whisperd         start one
+  service start whisperd -m base.en   with its options (help whisperd ...)
+  service stop voiced            stop one, freeing its memory
+  service restart voiced         stop it and start it again
+
+Services are programs that stay loaded and work in the background, so
+the things that use them are quick:
+
+  voiced     keeps the say voice loaded (say, chat, reading aloud)
+  micd       keeps the built-in microphones recording (rec, hey paddy)
+  whisperd   keeps whisper loaded, for hey paddy and dictation
+  chatd      keeps chat's model ready on the CPU, for hey paddy
+  gpuchatd   keeps a chat model ready on the NVIDIA GPU, for hey paddy
+
+TryonOS starts the ones config's Startup says, and programs start the ones
+they need (reading aloud starts voiced, dictation micd and whisperd).
+
+The list shows each one's state (ready, loading and how far, failed, or
+stopped), the memory it holds, how long it has been running and what it
+has loaded. ps shows the running ones too, and kill NAME stops one.
+
+Stopping one frees its model's memory. A program that was using it hears
+that it's gone (reading aloud stops, say loads the voice itself), rather
+than crashing. gpuchatd keeps its memory once its model has been on the
+GPU (the GPU may still use it): turn the computer off to free that.
+
+See also: ps, kill, config

@@ -1,0 +1,14 @@
+KILL - end the program in a pane, or stop a service
+
+  kill 3        end the program in pane 3 (ps shows the IDs)
+  kill voiced   stop the voiced service, freeing its memory
+
+The program ends at once if it's busy working, or else the next time it
+waits, prints or reads a key, and its pane goes back to the prompt. If the
+pane is at the prompt already, it closes. Terminal 1's first pane (ID 1)
+always stays, and kill can't end the pane it runs in. ps -w does the same
+with a key (k).
+
+A service's name stops it, as service stop does (help service).
+
+See also: ps, service, term

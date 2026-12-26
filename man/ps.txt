@@ -1,0 +1,48 @@
+PS - what's running, and ending it
+
+  ps            what runs in each terminal's panes, and the services, once
+  ps -w         the same, kept up to date (like top), to end things
+
+Each line is a pane of the terminals (see help term):
+
+  ID       the pane's number, for kill
+  TERM     its terminal (Alt+F1 .. Alt+F6)
+  CPU      its share of the main core in the last second
+  TIME     the main core's time it has had (minutes:seconds)
+  STATE    prompt (its shell waits for a command), working, waiting
+           (for a key), or ending (asked to end, not yet there)
+  COMMAND  what it's running, and for how long
+
+Below them come the services: voiced, micd, whisperd and the others that
+stay loaded and work in the background (help service). For each: ready,
+loading (how far) or failed, the memory it holds, how long it has been
+running, and what it has loaded.
+
+The last line says whether busy programs have turns taken from them
+(preemption, below).
+
+In ps -w:
+
+  Up, Down     pick a pane or a service
+  k (or Del)   end a pane's program, after asking (y); a pane at its prompt
+               closes instead. On a service: stop it, freeing its memory
+  Enter        go to that pane
+  q (or Esc)   quit
+
+ENDING A PROGRAM
+
+The program ends as if it had finished: its picture and keyboard are given
+back, and "(killed)" is printed in its pane. It ends at once if it's busy
+working in its own code (even a loop that never pauses), or else the next
+time it waits, prints or reads a key.
+
+PREEMPTION
+
+The panes take turns on the main core. A program that works without a
+pause has its turn taken from it every 20 ms, in the middle of its own
+code (never while it reads or writes a file, uses the other cores, or
+reads the keyboard itself), so the other panes keep going and the keys
+still work. That needs the computer's APIC timer: "on" in the last line
+says it's there.
+
+See also: kill, service, term

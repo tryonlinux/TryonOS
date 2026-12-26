@@ -98,14 +98,44 @@ typedef struct {
 // program waits for a key or sleeps, and when it calls time_us, prints, or reads a key after
 // `due` has been set (every 20 ms when there's more than one terminal). Programs don't call this
 // themselves: lib.c's key reads, waits, output and gfx_show do.
-enum { TERMS = 6 };
+// A terminal can be split into panes (Ctrl+B % or ", like tmux), each with its own shell too.
+enum { TERMS = 6, TERM_PANES = 16 };            // terminals; panes in all of them together
 typedef struct {
-    int state;                                  // 0 not started; T_PROMPT, T_BUSY, T_WAITING
-    int done;                                   // a command ended while it wasn't on screen
+    int state;                                  // 0 not started; T_PROMPT, T_BUSY, T_WAITING (its pane in use)
+    int done;                                   // a command ended in one of its panes while you weren't in it
     int shown;                                  // it's the one on the screen
-    char what[24];                              // the command it's running ("" at the prompt)
+    char what[24];                              // the command its pane in use runs ("" at the prompt)
+    int panes;                                  // how many panes it has
 } TERM_INFO;
 enum { T_PROMPT = 1, T_BUSY, T_WAITING };       // at the shell's prompt; running; waiting for a key
+typedef struct {                                // a pane, for ps: what runs in it
+    int pane, term;                             // its number (the task's: 0 is terminal 1's first) and its terminal (0-5)
+    int state;                                  // T_PROMPT, T_BUSY, T_WAITING
+    int cpu;                                    // % of the main core it had in the last second
+    u64 cpu_ms;                                 // the main core's time it has had
+    u64 secs;                                   // how long its command has run (0 at the prompt)
+    char cmd[64];                               // its command line ("" at the prompt)
+    int me, shown, killing;                     // the caller's pane; the pane in use; told to end
+    int job, stopped;                           // its job number (help jobs; 0: it has a pane), and Ctrl+Z'd
+} PROC_INFO;
+// Services: drivers that stay loaded and work in the background (voiced, micd, whisperd,
+// chatd, gpuchatd). Each lists itself when it starts (service_add), so ps and `service` show
+// it. stop frees what it holds, takes its table away and ends its timer. Its code stays
+// loaded: a program that still has its table then hears "not loaded" instead of crashing.
+// Starting it again loads it anew.
+enum { SERVICES = 8 };
+typedef struct {
+    char name[16], what[48];                    // "whisperd", "tiny.en"
+    int (*state)(int *pct);                     // 1 ready, 0 loading (pct done), -1 failed or stopped
+    void (*stop)(void);
+    u64 (*mem)(void);                           // bytes it holds
+    u64 since;                                  // the TSC when it started (service_up: seconds since)
+} SERVICE_INFO;                                 // (a free slot has name[0] == 0)
+void service_add(const char *name, const char *what, int (*state)(int *pct), void (*stop)(void), u64 (*mem)(void));
+SERVICE_INFO *services(void);                   // SERVICES slots, or 0 (no terminals)
+SERVICE_INFO *service_find(const char *name);   // a running one, or 0
+int service_stop(const char *name);             // 1 if it was running
+u64 service_up(const SERVICE_INFO *s);          // seconds since it started
 typedef struct {
     u64 magic;
     volatile int *due;                          // set when another terminal should have a turn
@@ -118,9 +148,28 @@ typedef struct {
     int (*list)(TERM_INFO *t);                  // TERMS entries; returns the calling terminal's number (0-5)
     int (*show)(int n);                         // put terminal n (0-5) on the screen, starting it if needed
     void (*doing)(const char *what);            // the shell: what this terminal runs now ("" none)
+    int (*pane)(int op);                        // the terminal on the screen: '%' split it side by side,
+                                                // '"' one above the other, 'z' zoom (or not), 'o' the
+                                                // next pane; 0x100 + n: pane n's terminal, with
+                                                // pane n in use; 1 if done
+    int (*procs)(PROC_INFO *p);                 // what runs in each pane (TERM_PANES at most): how many
+    int (*kill)(int pane);                      // end pane's program (at the prompt: close the pane); 1 if asked
+    int (*killed)(void);                        // this pane's program is to end (lib.c ends it)
+    SERVICE_INFO *svcs;                         // SERVICES of them
+    // Preemption: a program's code (lo..hi), and what ends it when killed. Its turn can then
+    // be taken from it in the middle of its own code, but not while *hold (returned) is set:
+    // lib.c holds it in files, parallel and direct keys. lo 0: nothing here may be (the shell).
+    volatile int *(*code)(u64 lo, u64 hi, void (*end)(int crashed));   // end: killed, or crashed (never returns then)
+    const char *preempt;                        // "on (...)" or "off: why" (ps shows it)
+    // Jobs (help jobs): op '&' starts cmd as one (its number); 'f' puts job n (0: the newest) in
+    // this pane, and returns when it ends or is stopped (its number; 0 none; -1 no pane here);
+    // 'b' lets job n go on (its number); 'e': 1 if this shell is to end after its command.
+    int (*job)(int op, int n, const char *cmd);
+    const char *(*once)(void);                  // a cmd & shell: its command (0: an ordinary shell)
+    const char *(*note)(void);                  // what this shell is to say at its prompt (0 none)
 } TASK_SERVICE;
 #define TASK_SERVICE_GUID { 0x4c9d2e71, 0x3a58, 0x4f0b, { 0x86, 0x1d, 0x5e, 0xa7, 0x20, 0xc4, 0x9b, 0x36 } }
-#define TASK_SERVICE_MAGIC 0x736b7361746d7265ull
+#define TASK_SERVICE_MAGIC 0x736b7361746d7269ull
 TASK_SERVICE *tasks(void);                      // the service, or 0 (the firmware's console; tests)
 // Ending a program from deep inside it: lib_setjmp in efi_main (0 the first time), then
 // lib_longjmp(env, 1) from anywhere makes that lib_setjmp return 1. (Not UEFI's Exit: that
@@ -129,12 +178,15 @@ typedef u64 LIB_JMP[30];
 int lib_setjmp(LIB_JMP env) __attribute__((returns_twice));
 void lib_longjmp(LIB_JMP env, int value) __attribute__((noreturn));
 void tasks_found(TASK_SERVICE *t);              // (the shell: its own, as soon as it's made)
+void files_share(void);                         // (the shell, once: its exFAT is every program's, lib.c)
 
 // Keyboard. Printable and control characters come back as themselves (Ctrl+S = 19);
 // special keys as K_* values.
 enum { K_UP = 0x101, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_INS, K_DEL, K_PGUP, K_PGDN,
-       K_F1, K_F2, K_F3, K_F4, K_F5, K_F6, K_F7, K_F8, K_F9, K_F10, K_ESC = 0x117 };
+       K_F1, K_F2, K_F3, K_F4, K_F5, K_F6, K_F7, K_F8, K_F9, K_F10, K_ESC = 0x117,
+       K_RESIZE = 0x11f };                      // the screen (a pane: src/tasks.c) changed size: con_size again
 #define CTRL(c) ((c) & 0x1f)
+void con_resizes(int on);                       // getkey/pollkey give K_RESIZE (off: it's dropped)
 int getkey(void);                               // waits for a key
 int pollkey(void);                              // a key, or -1 if none is waiting
 int getkey_ms(int ms);                          // a key, or -1 after ms (resting meanwhile, as getkey)
@@ -151,6 +203,7 @@ int key_held(int key);
 int key_event(KEY_EVENT *event);                // independent of pollkey's press queue
 int keys_read(void);                            // internal: press/repeat queue
 int firmware_key(void);                         // internal: never calls the direct reader
+void lib_hold(int on);                          // internal: no preempting this pane while on (src/tasks.c)
 int firmware_key_ex(u32 *shift);                // internal: the firmware's next key and its Shift/Ctrl/Alt
 void firmware_keys_reset(void);                 // discard buffered game input at handoff
 int readline(char *buf, int max);               // line input with echo; -1 if Ctrl+C

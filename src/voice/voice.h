@@ -34,3 +34,5 @@ int voice_service_wait(void);
 u64 voice_service_heard(u64 *made);
 void voice_service_stop(void);
 int voice_tick(void);                   // voiced's timer: 1 ready, 0 more to do, -1 failed
+void voice_quit(void);                  // voiced stopped: everything freed
+u64 voice_mem(void);                    // bytes it holds (about)

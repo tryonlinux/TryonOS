@@ -157,9 +157,15 @@ static int bar_row;                             // laid out: 1 if the row is the
 static CHAR16 *bar_ch;                          // its cells, as for the text
 static u8 *bar_at;
 static u32 *bar_px;                             // its pixels (tw x gh)
-// The terminals (src/tasks.c): each has a screen of its own here (con_vt, at the end). The
-// variables above hold the one being written to, vt_sel; vt_shown is the one on the screen.
-static int vt_sel, vt_shown;
+// The terminals (src/tasks.c): each pane has a screen of its own here (con_vt, at the end). The
+// variables above hold the one being written to, vt_sel; vt_vis says which are on the screen
+// (bit n: screen n). A pane's screen is a part of the whole one (place: in cells of con_grid's
+// grid; w 0 for all of it, the bar too).
+enum { VTS = TERM_PANES };
+static int vt_sel;
+static u32 vt_vis = 1;
+static struct { int x, y, w, h; } place[VTS];
+static int seen(void) { return vt_vis >> vt_sel & 1; }
 
 // The firmware console's colours (EDK2's GraphicsConsole), as 0x00RRGGBB
 static const u32 standard[16] = {
@@ -176,7 +182,7 @@ static void dirty(int y0, int y1) {
     if (y1 > dirty1) dirty1 = y1;
 }
 static void present(void) {
-    if (dirty1 <= dirty0 || vt_sel != vt_shown) return;   // (a terminal that isn't on the screen keeps it)
+    if (dirty1 <= dirty0 || !seen()) return;    // (a terminal that isn't on the screen keeps it)
     u64 t0 = time_us();
     if (direct) {
         GOP_MODE *m = screen->Mode;
@@ -268,26 +274,33 @@ static void scroll(void) {
 static void newline(void) { if (mode.CursorRow == rows - 1) scroll(); else mode.CursorRow++; }
 
 // The status bar's row: its cells drawn into bar_px, then out to the screen just above the text.
-static void bar_draw(void) {
-    if (!bar_row || screen->Mode->Mode != laid_mode || vt_sel != vt_shown) return;
-    for (int c = 0; c < cols; c++) {
-        const GLYPH *g = glyph(bar_ch[c]);
-        u32 fg = palette[bar_at[c] & 15], bg = palette[bar_at[c] >> 4 & 15];
-        u32 *p = bar_px + (u64)c * gw;
-        for (int y = 0; y < gh; y++, p += tw)
+// A row of cells (n wide, in colours rgb) drawn into px, then px out to the screen at x, y
+static void cells_px(u32 *px, const CHAR16 *ch, const u8 *at, int n, const u32 *rgb) {
+    for (int c = 0; c < n; c++) {
+        const GLYPH *g = glyph(ch[c]);
+        u32 fg = rgb[at[c] & 15], bg = rgb[at[c] >> 4 & 15];
+        u32 *p = px + (u64)c * gw;
+        for (int y = 0; y < gh; y++, p += (u64)n * gw)
             for (int x = 0; x < gw; x++) p[x] = g->row[y] & (0x8000 >> x) ? fg : bg;
     }
-    int y = oy - gh;
+}
+static void px_out(const u32 *px, int x, int y, int w, int h) {
     if (direct) {
         GOP_MODE *m = screen->Mode;
         u32 *fb = (u32 *)m->FrameBufferBase;
         int bgr = m->Info->PixelFormat == 1;
-        for (int r = 0; r < gh; r++) {
-            u32 *to = fb + (u64)(y + r) * m->Info->PixelsPerScanLine + ox, *from = bar_px + (u64)r * tw;
-            if (bgr) memcpy(to, from, (u64)tw * 4);
-            else for (int x = 0; x < tw; x++) { u32 p = from[x]; to[x] = (p >> 16 & 0xff) | (p & 0xff00) | (p & 0xff) << 16; }
+        for (int r = 0; r < h; r++) {
+            u32 *to = fb + (u64)(y + r) * m->Info->PixelsPerScanLine + x;
+            const u32 *from = px + (u64)r * w;
+            if (bgr) memcpy(to, from, (u64)w * 4);
+            else for (int i = 0; i < w; i++) { u32 p = from[i]; to[i] = (p >> 16 & 0xff) | (p & 0xff00) | (p & 0xff) << 16; }
         }
-    } else screen->Blt(screen, bar_px, 2, 0, 0, ox, y, tw, gh, (UINTN)tw * 4);
+    } else screen->Blt(screen, (u32 *)px, 2, 0, 0, x, y, w, h, (UINTN)w * 4);
+}
+static void bar_draw(void) {
+    if (!bar_row || screen->Mode->Mode != laid_mode || !seen()) return;
+    cells_px(bar_px, bar_ch, bar_at, cols, palette);
+    px_out(bar_px, ox, oy - gh, tw, gh);
 }
 // The shell's calls (src/os.c): turn the bar on or off (the screen is cleared); how many cells
 // it has; what's in them (ch and at, n cells from the left; the rest blank).
@@ -331,7 +344,7 @@ static EFI_STATUS clear(TEXT_OUT *self) {
     top = 0;
     for (u64 i = 0; i < (u64)tw * th; i++) back[i] = bg;
     // The whole screen too, not just the text area: a game leaves its picture around it.
-    if (screen->Mode->Mode == laid_mode && vt_sel == vt_shown)
+    if (screen->Mode->Mode == laid_mode && seen() && !place[vt_sel].w)
         screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
     bar_draw();                                 // (that cleared the bar's row too)
     dirty(0, th);
@@ -374,18 +387,35 @@ static EFI_STATUS test_string(TEXT_OUT *self, CHAR16 *s) { (void)self; (void)s; 
 static EFI_STATUS reset(TEXT_OUT *self, u8 extended) { (void)extended; return clear(self); }
 
 // Fits the grid to the screen as it is now (a game may have changed its resolution).
+// The whole screen's grid of cells, and where it starts (panes are parts of it)
+static void grid(int *c, int *r, int *x0, int *y0) {
+    GOP_MODE_INFO *info = screen->Mode->Info;
+    *c = fw_cols; *r = fw_rows;
+    if (screen->Mode->Mode != boot_mode) { *c = info->Width / gw; *r = info->Height / gh; }   // screen size WxH
+    if (*c * gw > (int)info->Width) *c = info->Width / gw;
+    if (*r * gh > (int)info->Height) *r = info->Height / gh;
+    *x0 = ((int)info->Width - *c * gw) / 2; *y0 = ((int)info->Height - *r * gh) / 2;
+}
 static int layout(void) {
     GOP_MODE_INFO *info = screen->Mode->Info;
     laid_mode = screen->Mode->Mode;
-    cols = fw_cols; rows = fw_rows;
-    if (laid_mode != boot_mode) { cols = info->Width / gw; rows = info->Height / gh; }   // screen size WxH
-    if (cols * gw > (int)info->Width) cols = info->Width / gw;
-    if (rows * gh > (int)info->Height) rows = info->Height / gh;
-    bar_row = bar_on && rows > 4;
-    if (bar_row) rows--;                        // (the bar's row: programs see one row fewer)
+    int x0, y0;
+    grid(&cols, &rows, &x0, &y0);
+    if (place[vt_sel].w) {                      // a pane: its part of the grid, and no bar
+        int x = place[vt_sel].x, y = place[vt_sel].y, w = place[vt_sel].w, h = place[vt_sel].h;
+        if (x + w > cols) w = cols - x;
+        if (y + h > rows) h = rows - y;
+        if (w < 1 || h < 1) { x = y = 0; w = cols; h = rows; }   // (the screen got smaller than it)
+        cols = w; rows = h;
+        bar_row = 0;
+        ox = x0 + x * gw; oy = y0 + y * gh;
+    } else {
+        bar_row = bar_on && rows > 4;
+        if (bar_row) rows--;                    // (the bar's row: programs see one row fewer)
+        ox = x0; oy = y0 + bar_row * gh;
+    }
     tw = cols * gw; th = rows * gh;
     screen_fast();                              // writes in bursts: often 10x faster (lib.c)
-    ox = ((int)info->Width - tw) / 2; oy = ((int)info->Height - th - bar_row * gh) / 2 + bar_row * gh;
     direct = (info->PixelFormat == 0 || info->PixelFormat == 1) && screen->Mode->FrameBufferBase;
     UINTN pages = ((u64)tw * th * 4 + 4095) / 4096;
     if (pages > back_pages) {
@@ -413,6 +443,7 @@ static int layout(void) {
 // program wrote there (cleared the screen, say), and then the text moves down a row instead.
 int con_bar(int on) {
     if (ST->ConOut != &fast || on == bar_on) return bar_row;   // (the firmware's console: no bar)
+    if (place[vt_sel].w) { bar_on = on; return 0; }   // (a pane: no bar of its own; when it's the whole screen again)
     busy = 1;
     cursor(0);
     int oc = cols, orow = rows, was = bar_row;
@@ -464,6 +495,45 @@ static EFI_STATUS set_mode(TEXT_OUT *self, UINTN m) {
     if (!ok) return UNSUPPORTED;
     return clear(self);
 }
+// Laid out again (a pane's new place, or the screen changed), keeping the text that fits:
+// the rows down to the cursor's, the left of each, pixels too (pictures among it, the logo).
+static void relayout(void) {
+    cursor(0);
+    int oc = cols, orow = rows, otw = tw;
+    CHAR16 *och = cell_ch;
+    u8 *oat = cell_at;
+    u32 *opx = back ? malloc((u64)tw * th * 4) : 0;   // (in row order: the ring undone)
+    for (int r = 0; opx && r < orow; r++) memcpy(opx + (u64)r * gh * tw, row_at(r), (u64)gh * tw * 4);
+    cell_ch = 0; cell_at = 0;
+    if (!layout()) {                            // (no memory for a new grid: the whole screen, tried once more)
+        place[vt_sel].w = 0;
+        if (!layout()) { free(och); free(oat); free(opx); return; }
+    }
+    int shift = mode.CursorRow - (rows - 1);
+    if (shift < 0) shift = 0;
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            int from = r + shift < orow && c < oc && och && oat ? (r + shift) * oc + c : -1;
+            cell_ch[r * cols + c] = from >= 0 ? och[from] : ' ';
+            cell_at[r * cols + c] = from >= 0 ? oat[from] : (u8)mode.Attribute;
+        }
+    free(och); free(oat);
+    mode.CursorRow -= shift;
+    if (mode.CursorRow >= rows) mode.CursorRow = rows - 1;
+    if (mode.CursorColumn >= cols) mode.CursorColumn = cols - 1;
+    int keep = oc < cols ? oc : cols;           // cells with pixels to take: the old ones' pixels, as they were
+    for (int r = 0; r < rows; r++) {
+        int from = r + shift;
+        if (opx && from < orow)
+            for (int y = 0; y < gh; y++) memcpy(row_at(r) + (u64)y * tw, opx + ((u64)from * gh + y) * otw, (u64)keep * gw * 4);
+        for (int c = opx && from < orow ? keep : 0; c < cols; c++) draw(c, r);
+    }
+    free(opx);
+    dirty(0, th);
+    bar_draw();
+    cursor(1);
+    present();
+}
 
 // ---------------------------------------------------------------- terminals
 // Each terminal's screen (src/tasks.c): everything above that belongs to one screen, kept
@@ -471,7 +541,6 @@ static EFI_STATUS set_mode(TEXT_OUT *self, UINTN m) {
 #define VT_STATE X(cell_ch) X(cell_at) X(back) X(back_pages) X(top) X(mode) X(cursor_on) X(dirty0) \
     X(dirty1) X(held) X(bar_on) X(bar_row) X(bar_ch) X(bar_at) X(bar_px) X(cols) X(rows) X(tw) X(th) \
     X(ox) X(oy) X(laid_mode)
-enum { VTS = 6 };
 static struct {
 #define X(v) __typeof__(v) v;
     VT_STATE
@@ -508,26 +577,83 @@ void con_vt(int n) {
         if (layout()) clear(&fast);
     } else {
         vt_load(n);
-        if (laid_mode != screen->Mode->Mode && layout()) clear(&fast);   // (the screen's size changed meanwhile)
+        if (laid_mode != screen->Mode->Mode) relayout();   // (the screen's size changed meanwhile)
     }
     busy = 0;
 }
-// Puts terminal n's screen on the screen (making it if it's new).
-void con_vt_show(int n) {
-    if (ST->ConOut != &fast || n < 0 || n >= VTS) return;
+// Puts the screens in vis (bit n: screen n) on the screen, all drawn again.
+void con_vt_show(u32 vis) {
+    if (ST->ConOut != &fast) return;
+    int was = vt_sel, filled = 0;
+    vt_vis = vis;
+    for (int n = 0; n < VTS; n++) {
+        if (!(vis >> n & 1)) continue;
+        con_vt(n);
+        busy = 1;
+        if (screen->Mode->Mode == laid_mode) {
+            if (!filled) {                      // the rest of the screen: black around panes
+                u32 bg = place[n].w ? 0 : palette[mode.Attribute >> 4 & 15];
+                screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
+                filled = 1;
+            }
+            dirty(0, th);
+            present();
+            bar_draw();
+        }
+        busy = 0;
+    }
+    con_vt(was);
+}
+// Screen n is that part of con_grid's grid from now on (w 0: all of it), its text kept as
+// far as it fits. 1 if that's a change.
+int con_vt_place(int n, int x, int y, int w, int h) {
+    if (ST->ConOut != &fast || n < 0 || n >= VTS) return 0;
+    if (place[n].x == x && place[n].y == y && place[n].w == w && place[n].h == h) return 0;
+    place[n].x = x; place[n].y = y; place[n].w = w; place[n].h = h;
+    if (!vt[n].made && n != vt_sel) return 1;   // (laid out there when it's made)
     int was = vt_sel;
     con_vt(n);
     busy = 1;
-    vt_shown = n;
-    if (screen->Mode->Mode == laid_mode) {
-        u32 bg = palette[mode.Attribute >> 4 & 15];
-        screen->Blt(screen, &bg, 0, 0, 0, 0, 0, screen->Mode->Info->Width, screen->Mode->Info->Height, 0);
-        dirty(0, th);
-        present();
-        bar_draw();
-    }
+    relayout();
     busy = 0;
     con_vt(was);
+    return 1;
+}
+// What's waiting to go out on each screen that's on the screen (src/tasks.c, before resting:
+// the timer above sends only the one being written to).
+void con_vt_flush(void) {
+    if (ST->ConOut != &fast) return;
+    int was = vt_sel;
+    for (int n = 0; n < VTS; n++)
+        if (vt_vis >> n & 1 && n != was && vt[n].made && vt[n].dirty1 > vt[n].dirty0) con_vt(n);   // (con_vt presents the one it leaves)
+    con_vt(was);
+    busy = 1;
+    if (screen->Mode->Mode == laid_mode) present();
+    busy = 0;
+}
+// The whole screen's grid, in cells (0 0 without this console)
+void con_grid(int *c, int *r) {
+    int x0, y0;
+    if (ST->ConOut != &fast) { *c = *r = 0; return; }
+    grid(c, r, &x0, &y0);
+}
+// n cells straight onto the screen at x, y of that grid, in the standard colours (the
+// terminals' status bar, pane titles and borders: src/tasks.c)
+void con_strip(int x, int y, int n, const CHAR16 *ch, const u8 *at) {
+    if (ST->ConOut != &fast) return;
+    int c, r, x0, y0;
+    grid(&c, &r, &x0, &y0);
+    if (y < 0 || y >= r || x < 0 || x >= c) return;
+    if (x + n > c) n = c - x;
+    if (n <= 0) return;
+    u32 *px = malloc((u64)n * gw * gh * 4);
+    if (!px) return;
+    int b = busy;
+    busy = 1;
+    cells_px(px, ch, at, n, standard);
+    px_out(px, x0 + x * gw, y0 + y * gh, n * gw, gh);
+    busy = b;
+    free(px);
 }
 
 // The boot logo: a T whose stem runs through an O, then "TryonOS" in the font made bigger.

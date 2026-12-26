@@ -55,14 +55,44 @@ There is no linter. Compiler warnings (`-Wall -Wextra`) should stay clean.
   `con_bar`, filled by os.c's `status_bar` once a second) takes the top row. Its icons are
   con.c `shape()` glyphs at U+E010-E014 and U+E020-E028. It goes away while a program runs, and
   the text and pixels stay put on the screen.
-- **Terminals:** `src/tasks.c` (in the shell) runs six terminals, each with its own stack, shell,
-  con.c screen (`con_vt`), keys, cwd and big-memory run id. Switching is cooperative, through
+- **Terminals:** `src/tasks.c` (in the shell) runs six terminals, each a tree of panes (tmux-style
+  splits, up to `TERM_PANES` tasks). Each pane is a task with its own stack, shell, con.c screen
+  (`con_vt`, placed in a part of `con_grid` with `con_vt_place`), keys, cwd and big-memory run
+  id. A split terminal's status bar and pane titles are drawn with `con_strip`; a gfx program
+  zooms its pane (`svc_gfx`). Switching is cooperative, through
   `TASK_SERVICE` (lib.h). lib.c hands over turns when a program waits for a key or sleeps. It
   also does when `due` is set (a 20 ms timer) and the program calls time_us, flush or a key
   read, at TPL_APPLICATION only. Drivers (voiced and so on) and the shell's own time_us never
-  hand over, so services aren't re-entered. A loop that calls none of these keeps its turn.
+  hand over, so services aren't re-entered. A loop that calls none of these is preempted:
+  tasks.c's APIC timer handler (its own vector, or chained onto the firmware's APIC timer as
+  in OVMF) redirects the interrupt's return into `pre_tramp` after 20 ms, only when RIP is in
+  the pane's program image (lib.c registers it with `tsk->code`) and the task's `hold` is 0.
+  lib.c holds it in file I/O (every exFAT handle goes through the TOP wrapper), alloc_big's
+  shared list, `parallel` and direct keys. `ps` says whether preemption is on.
   Programs must not use UEFI's `Exit` (it fails unless they were started last): use
   `lib_setjmp`/`lib_longjmp` (diary) or return.
+  - Crashes: tasks.c patches the IDT gates for #DE, #UD, #GP and #PF (`crash_start`, UEFI
+    only). A fault whose RIP is in the current pane's program (or below 0x10000: a null
+    function pointer, which the timer also catches since page 0 is often mapped) goes
+    through `pre_tramp` to `crashed()`, which prints why and calls the program's `end(1)`
+    (lib.c's `end_now`). Anything else chains to the firmware's handler.
+  - Jobs (`man/jobs.txt`): a task with `term` -1 has no pane. `cmd &` starts one whose
+    shell runs `once` and ends; Ctrl+Z (`stop_pane`) detaches the pane's task, stopped, and
+    starts a new shell in its leaf; `fg` hands the caller's leaf to the job and parks the
+    caller until the job ends or stops (`back`). os.c's `shell_loop` ends a shell when
+    `job('e')` says so; terminal 1's first shell then calls `job('q')`.
+  - Shared exFAT: the shell publishes its exFAT root (`files_share`, config table
+    SHARED_FS); every program's lib_init opens its root through that, so one exFAT state
+    serves all panes, each call at TPL_CALLBACK.
+  - `/bin` programs start at lib.c's `lib_entry` (`APP_LDFLAGS`, `-DLIB_ENTRY`), which calls
+    `efi_main`. `ps`/`kill` set a pane's kill flag; lib.c's `check_killed` (at key reads, waits
+    and flush, never in time_us) longjmps back there, or calls `lib_kill_hook` (tcc's start.c:
+    exit). A resized pane gets `K_RESIZE` as a key, only in programs that call `con_resizes(1)`
+    (texty, tvim). keys.c lets Alt+F1..F6 through to `tasks()->show` and pauses a hidden game.
+  - Services (voiced, micd, whisperd, chatd, gpuchatd) list themselves with `service_add`
+    (state, stop, memory). Their stop closes the timer, removes the config table and frees
+    the model, but the code stays loaded, so a caller still holding the table gets "not
+    loaded". The `service` command, `ps` and `kill NAME` use the list.
 - **Games:**
   - Include `src/bin/games/game.h`, which wraps `efi_main` so that `keys_end()` always gives the
     keyboard back to firmware. It also has the board/timing/high-score helpers.

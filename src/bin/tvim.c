@@ -299,11 +299,14 @@ static void push_keys(const int *k, int n) {                // in front of whate
     qn += n;
 }
 // Waits up to ms (-1: for ever) for a key; meanwhile notices fade and the clock moves on.
+static void redraw_all(void);
+static void render(void);
 static int read_key(int ms) {
     u64 t0 = time_us(), last_check = 0;
     int minute = -1;
     for (;;) {
         int k = pollkey();
+        if (k == K_RESIZE) { redraw_all(); render(); continue; }   // (its pane changed size: src/tasks.c)
         if (k >= 0) return k;
         u64 now = time_us();
         if (ms >= 0 && now - t0 >= (u64)ms * 1000) return -1;
@@ -2841,6 +2844,7 @@ static void normal(void) {
 
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
+    con_resizes(1);
     const char *a = args;
     while (*a == ' ') a++;
     if (*a && !valid_path(a)) { print("tvim: bad file name: %s\n", a); return 1; }

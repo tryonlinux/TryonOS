@@ -176,6 +176,14 @@ static void read_here(void) {
     emsg[0] = 0;
 }
 
+static void fit(void) {                         // the screen's size (again), all of it drawn afresh
+    con_size(&W, &H);
+    if (W > MAXW - 1) W = MAXW - 1;
+    if (H > MAXH) H = MAXH;
+    for (int r = 0; r < MAXH; r++) for (int c = 0; c < MAXW; c++) shadow[r][c] = 0xffff;
+    con_attr(0x07);
+    con_clear();
+}
 static void edit(const char *name) {
     int k = kind(name);
     if (k == 2) { print("%s is a directory\n", name); return; }
@@ -193,16 +201,11 @@ static void edit(const char *name) {
         scpy(emsg, "New file");
     }
 
-    con_size(&W, &H);
-    if (W > MAXW - 1) W = MAXW - 1;
-    if (H > MAXH) H = MAXH;
-    for (int r = 0; r < MAXH; r++) for (int c = 0; c < MAXW; c++) shadow[r][c] = 0xffff;
-    con_attr(0x07);
-    con_clear();
-
+    fit();
     for (;;) {
         render();
         int c = getkey();
+        if (c == K_RESIZE) { fit(); continue; }  // (its pane changed size: src/tasks.c)
         emsg[0] = 0;
         if (c == CTRL('x') || c == K_F10 || c == K_ESC) {
             if (!dirty) break;
@@ -248,6 +251,7 @@ static void edit(const char *name) {
 
 EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     if (!prog_init(image, st)) return 1;
+    con_resizes(1);
     if (!valid_path(args)) {
         print(args[0] ? "texty: bad name: %s\n" : "usage: texty <file>\n", args);
         return 1;

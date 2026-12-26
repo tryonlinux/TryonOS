@@ -123,6 +123,7 @@ booting and the low-level pieces.
 | --- | --- |
 | [`help`](man/help.txt), `man` | List commands or read a manual. Built into the shell. |
 | [`cd`](man/cd.txt) | Change directory; `cd ~` returns home. Built into the shell. |
+| [`jobs`](man/jobs.txt) | `cmd &` runs a program without a pane; Ctrl+Z stops the one in a pane and makes it a job; `jobs` lists them, `fg` brings one back, `bg` lets a stopped one go on. Built into the shell. |
 | [`ls`](man/ls.txt) | List files; `-l` includes sizes. |
 | [`cat`](man/cat.txt) | Print a file. |
 | [`more`](man/more.txt) | Read a file or piped text one screen at a time. |
@@ -162,7 +163,10 @@ cat files.txt | grep .c
 | [`keytest`](man/keytest.txt) | Highlight held keys and show press/release events for PS/2, USB, or firmware input. |
 | [`turbo`](man/turbo.txt) | Request higher CPU performance on supported hardware. |
 | [`volume`](man/volume.txt) | Show or set how loud sound is, from 0 to 10; kept across restarts. |
-| [`term`](man/term.txt) | Six terminals, like Linux's text consoles: Alt+F1..F6 (or Ctrl+B then 1..6) switch, and programs keep running in the ones you aren't looking at. `term` lists what each is doing. |
+| [`term`](man/term.txt) | Six terminals, like Linux's text consoles: Alt+F1..F6 (or Ctrl+B then 1..6) switch, and programs keep running in the ones you aren't looking at. Split any of them into panes, like tmux (Ctrl+B % or "), each titled with what it's doing. `term` lists what each is doing. |
+| [`ps`](man/ps.txt) | What's running in each pane (its CPU share and time) and the services. `ps -w` keeps the list up to date, like top, and ends a program or stops a service with a key. |
+| [`kill`](man/kill.txt) | End the program in a pane, by its ID in `ps` (a pane at its prompt closes), or stop a service by its name. |
+| [`service`](man/service.txt) | The services (voiced, micd, whisperd, chatd, gpuchatd): which are running, how far loaded and their memory; start, stop or restart one. |
 | [`battery`](man/battery.txt) | Battery charge, charging or not, time left and wear (`-watch` keeps it up to date); `help battery` also explains the shell's status bar. ThinkPads for now. |
 | [`probe`](man/probe.txt) | Report the hardware (PCI, USB, ACPI, sound codecs, and more) to `/home/probe.txt`. |
 | [`dsp`](man/dsp.txt) | Load Intel's signed Sound Open Firmware onto the audio DSP and report what it says (a diagnostic; `micd` and `rec` do this themselves). ThinkPad build. |
