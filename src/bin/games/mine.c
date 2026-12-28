@@ -179,11 +179,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, SYSTEM_TABLE *st) {
     ui = H >= 700 && W >= 1100 ? 2 : 1;
     mouse_begin();
     backdrop();
-    while (title()) {
-        cores_start();              // they draw together, and rest while you choose a world
-        play();
-        cores_stop();
-    }
+    cores_start();                  // they draw together, the world behind the title too
+    while (title()) play();
+    cores_stop();
     sound_stop(); gfx_end();
     return 0;
 }
