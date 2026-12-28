@@ -193,11 +193,12 @@ static EFI_STATUS usb_report(void *data, UINTN n, void *context, u32 result) {
     return 0;
 }
 
-static int control(u8 type, u8 request, u16 value, u8 *data) {
-    USB_REQUEST r = {type, request, value, iface.number, data ? 1 : 0};
+static int control_on(USB_IO *io, u8 number, u8 type, u8 request, u16 value, u8 *data) {
+    USB_REQUEST r = {type, request, value, number, data ? 1 : 0};
     u32 status = 0;
-    return !ERR(usb->control(usb, &r, data ? 0 : 2, 100, data, r.length, &status)) && !status;
+    return !ERR(io->control(io, &r, data ? 0 : 2, 100, data, r.length, &status)) && !status;
 }
+static int control(u8 type, u8 request, u16 value, u8 *data) { return control_on(usb, iface.number, type, request, value, data); }
 static void reconnect(EFI_HANDLE *h) {
     if (!*h) return;
     EFI_STATUS s = BS->ConnectController(*h, 0, 0, 1);
@@ -217,19 +218,107 @@ static void usb_stop(void) {
     reconnect(&usb_handle);
     usb = 0;
 }
+
+// ---------------------------------------------------------------- the mouse
+static EFI_GUID pointer_guid = {0x31878c87,0x0b75,0x11d5,{0x9a,0x4f,0,0x90,0x27,0x3f,0xc1,0x4d}};
+typedef struct { i32 x, y, z; u8 left, right; } POINTER_STATE;
+typedef struct POINTER {
+    EFI_STATUS (*reset)(struct POINTER *, u8);
+    EFI_STATUS (*state)(struct POINTER *, POINTER_STATE *);
+    void *wait;
+    struct { u64 x, y, z; u8 left, right; } *mode;
+} POINTER;
+static MOUSE moved;
+static int mouse_ps2, mouse_size, mouse_got;
+static u8 mouse_packet[4], mouse_endpoint, mouse_number, mouse_protocol;
+static EFI_HANDLE mouse_handle, usb_mouse_handle;     // taken from the firmware
+static USB_IO *usb_mouse;
+static POINTER *pointers[8];                            // or left with it
+static int npointers;
+static u8 mouse_reports[32][4];
+static u32 mouse_out, mouse_in;
+
+static void mouse_moved(int buttons, int dx, int dy, int wheel) {
+    moved.pressed |= buttons & ~moved.buttons;
+    moved.buttons = buttons;
+    moved.dx += dx; moved.dy += dy; moved.wheel += wheel;
+}
+// A packet starts with a byte whose bit 3 is set, which finds the start again after a lost byte.
+static void mouse_byte(u8 b) {
+    if (!mouse_got && !(b & 8)) return;
+    mouse_packet[mouse_got++] = b;
+    if (mouse_got < mouse_size) return;
+    mouse_got = 0;
+    int f = mouse_packet[0], still = f & 0xc0;          // too fast to measure
+    int z = mouse_size == 4 ? (mouse_packet[3] & 15) - (mouse_packet[3] & 8) * 2 : 0;
+    mouse_moved(f & 7, still ? 0 : mouse_packet[1] - (f << 4 & 0x100), still ? 0 : (f << 3 & 0x100) - mouse_packet[2], z);
+}
+static EFI_STATUS mouse_report(void *data, UINTN n, void *context, u32 result) {
+    (void)context;
+    if (result || !data || n < 3) return 0;
+    if (mouse_in - mouse_out == 32) mouse_out++;
+    u8 *r = mouse_reports[mouse_in++ % 32];
+    r[3] = 0;
+    memcpy(r, data, n < 4 ? n : 4);
+    return 0;
+}
+static int mouse_answer(void) {
+    for (int i = 0; i < 2000; i++) {
+        u8 s = port_in(0x64);
+        if (s == 0xff) return -1;
+        if (s & 1) {
+            u8 b = port_in(0x60);
+            if (s & 0x20) return b;
+            scan(b);
+        } else BS->Stall(10);
+    }
+    return -1;
+}
+// Movement already on its way can come before the acknowledgement.
+static int mouse_send(u8 b) {
+    if (!send(0x64, 0xd4) || !send(0x60, b)) return 0;
+    for (int i = 0; i < 16; i++) {
+        int a = mouse_answer();
+        if (a == 0xfa) return 1;
+        if (a < 0) return 0;
+    }
+    return 0;
+}
+static int mouse_start(void) {
+    // Clocks on, interrupts off. The three rates ask for a wheel; mouse type 3 then has one.
+    if (!send(0x64, 0xa8) || !set_command(command_saved & ~0x33) || !mouse_send(0xf6)) return 0;
+    static const u8 rates[] = { 200, 100, 80 };
+    for (int i = 0; i < 3; i++) if (!mouse_send(0xf3) || !mouse_send(rates[i])) return 0;
+    if (!mouse_send(0xf2)) return 0;
+    mouse_size = mouse_answer() == 3 ? 4 : 3;
+    mouse_got = 0;
+    return mouse_send(0xf4);
+}
+static void mouse_stop(void) {
+    if (usb_mouse) {
+        usb_mouse->async_interrupt(usb_mouse, mouse_endpoint, 0, 0, 0, 0, 0);
+        control_on(usb_mouse, mouse_number, 0x21, 0x0b, mouse_protocol, 0);
+        usb_mouse = 0;
+    }
+    reconnect(&usb_mouse_handle);
+    if (mouse_ps2) { mouse_ps2 = 0; mouse_send(0xf5); }
+    npointers = 0;
+    memset(&moved, 0, sizeof moved);
+}
 static void ps2_stop(void) {
     if (command_valid) { drain(); set_command(command_saved); command_valid = 0; }
     ps2 = 0;
     reconnect(&ps2_handle);
+    reconnect(&mouse_handle);
 }
-static int ps2_path(EFI_HANDLE h) {
+static int ps2_path(EFI_HANDLE h, u32 id) {
     u8 *p = 0;
     if (ERR(BS->HandleProtocol(h, &path_guid, (void **)&p)) || !p) return 0;
     for (int bytes = 0; bytes < 1024;) {
         int n = p[2] | p[3] << 8;
         if (n < 4 || n > 1024 - bytes || p[0] == 0x7f) return 0;
-        // ACPI HID PNP0303 (standard i8042 keyboard); both HID and extended HID nodes.
-        if (p[0] == 2 && (p[1] == 1 || p[1] == 2) && n >= 12 && *(u32 *)(p + 4) == 0x030341d0) return 1;
+        // Both ACPI HID and extended HID nodes.
+        if (p[0] == 2 && (p[1] == 1 || p[1] == 2) && n >= 12 && *(u32 *)(p + 4) == id) return 1;
         p += n; bytes += n;
     }
     return 0;
@@ -239,7 +328,7 @@ static void find_ps2(void) {
     EFI_HANDLE *h = 0; UINTN n = 0;
     if (ERR(BS->LocateHandleBuffer(2, &input_guid, 0, &n, &h))) return;
     for (UINTN i = 0; i < n; i++) {
-        if (!ps2_path(h[i])) continue;
+        if (!ps2_path(h[i], 0x030341d0)) continue;      // PNP0303, the standard i8042 keyboard
         if (ERR(BS->DisconnectController(h[i], 0, 0))) continue;
         ps2_handle = h[i];
         ps2 = ps2_start();
@@ -275,6 +364,73 @@ static void find_usb(void) {
     }
     BS->FreePool(h);
 }
+static void find_usb_mouse(void) {
+    EFI_HANDLE *h = 0; UINTN n = 0;
+    if (ERR(BS->LocateHandleBuffer(2, &usb_guid, 0, &n, &h))) return;
+    for (UINTN i = 0; i < n && !usb_mouse; i++) {
+        USB_IO *io = 0;
+        USB_INTERFACE f;
+        USB_ENDPOINT e;
+        if (ERR(BS->HandleProtocol(h[i], &usb_guid, (void **)&io)) || !io) continue;
+        if (ERR(io->interface(io, &f)) || f.class_ != 3 || f.subclass != 1 || f.protocol != 2) continue;
+        int found = 0;
+        for (u8 j = 0; j < f.endpoints && !found; j++)
+            found = !ERR(io->endpoint(io, j, &e)) && (e.address & 0x80) && (e.attributes & 3) == 3 && e.packet >= 3;
+        if (!found || ERR(BS->DisconnectController(h[i], 0, 0))) continue;
+        usb_mouse_handle = h[i];
+        mouse_endpoint = e.address; mouse_number = f.number; mouse_out = mouse_in = 0;
+        if (!ERR(BS->HandleProtocol(h[i], &usb_guid, (void **)&io)) && control_on(io, f.number, 0xa1, 3, 0, &mouse_protocol) &&
+            control_on(io, f.number, 0x21, 0x0b, 0, 0) &&
+            !ERR(io->async_interrupt(io, e.address, 1, e.interval ? e.interval : 1, e.packet < 8 ? e.packet : 8, mouse_report, 0))) usb_mouse = io;
+        else reconnect(&usb_mouse_handle);
+    }
+    BS->FreePool(h);
+}
+int mouse_begin(void) {
+    if (!active) return 0;
+    if (mouse_ps2 || usb_mouse || npointers) return 1;
+    EFI_HANDLE *h = 0; UINTN n = 0;
+    if (ps2) {
+        if (!bios && !ERR(BS->LocateHandleBuffer(2, &pointer_guid, 0, &n, &h))) {
+            for (UINTN i = 0; i < n && !mouse_handle; i++)      // PNP0F13, the standard PS/2 mouse
+                if (ps2_path(h[i], 0x0f1341d0) && !ERR(BS->DisconnectController(h[i], 0, 0))) mouse_handle = h[i];
+            BS->FreePool(h);
+        }
+        mouse_ps2 = mouse_start();
+        if (!mouse_ps2) { set_command(command_saved & ~0x11); reconnect(&mouse_handle); }
+    }
+    if (!bios) find_usb_mouse();
+    // Whatever else the firmware can read, such as a touchpad on I2C.
+    if (!bios && !ERR(BS->LocateHandleBuffer(2, &pointer_guid, 0, &n, &h))) {
+        for (UINTN i = 0; i < n && npointers < 8; i++) {
+            POINTER *p = 0;
+            if (!ERR(BS->HandleProtocol(h[i], &pointer_guid, (void **)&p)) && p) pointers[npointers++] = p;
+        }
+        BS->FreePool(h);
+    }
+    return mouse_ps2 || usb_mouse || npointers;
+}
+void mouse_read(MOUSE *m) {
+    keys_poll();
+    for (int i = 0; usb_mouse && i < 32; i++) {
+        u8 r[4];
+        UINTN tpl = BS->RaiseTPL(16);
+        int have = mouse_out != mouse_in;
+        if (have) memcpy(r, mouse_reports[mouse_out++ % 32], 4);
+        BS->RestoreTPL(tpl);
+        if (!have) break;
+        mouse_moved(r[0] & 7, (signed char)r[1], (signed char)r[2], -(signed char)r[3]);
+    }
+    for (int i = 0; i < npointers; i++) {
+        POINTER_STATE s;
+        if (ERR(pointers[i]->state(pointers[i], &s))) continue;     // not ready: nothing changed
+        int x = pointers[i]->mode && pointers[i]->mode->x ? (int)pointers[i]->mode->x : 1;
+        int y = pointers[i]->mode && pointers[i]->mode->y ? (int)pointers[i]->mode->y : 1;
+        mouse_moved((s.left ? 1 : 0) | (s.right ? 2 : 0), s.x * 4 / x, s.y * 4 / y, 0);
+    }
+    *m = moved;
+    moved.dx = moved.dy = moved.wheel = moved.pressed = 0;
+}
 
 int keys_active(void) { return active; }
 int keys_direct(void) { return ps2 || usb_on; }
@@ -298,7 +454,7 @@ int keys_begin(const char *mode) {
 }
 void keys_end(void) {
     if (!active) return;
-    usb_stop(); ps2_stop();
+    mouse_stop(); usb_stop(); ps2_stop();
     firmware_keys_reset();
     active = 0;
     lib_hold(0);
@@ -319,8 +475,9 @@ void keys_poll(void) {
     u64 now = time_us();
     if (ps2) for (int i = 0; i < 64; i++) {
         u8 s = port_in(0x64);
-        if (!(s & 1) || s == 0xff || (s & 0x20)) break;
+        if (!(s & 1) || s == 0xff || ((s & 0x20) && !mouse_ps2)) break;
         u8 b = port_in(0x60);
+        if (s & 0x20) { mouse_byte(b); continue; }
         if (s & 0xc0) { extended = pause_bytes = 0; continue; }
         scan(b);
     }

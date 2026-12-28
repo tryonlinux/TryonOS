@@ -108,6 +108,19 @@ int main(void) {
     reset(); scan(0x1e); CHECK(keys_read() == 'a');
     clock_us += 1000000; CHECK(keys_read() == -1); // finite batch even when repeat is overdue
     CHECK(keys_read() == 'a'); CHECK(keys_read() == -1); scan(0x9e);
-    printf("keyboard parser/state/cleanup tests passed\n");
+    // The mouse: signs, a wheel, a click shorter than a frame, and finding the start again after a lost byte.
+    MOUSE m;
+    reset(); mouse_size = 4;
+    static const u8 mouse[] = { 0x18, 0xfb, 7, 0x0f,  0x29, 3, 0xfe, 1,  0x08, 0, 0, 0 };  // left 5, up 7, wheel up; then left button, right 3, down 2, wheel down
+    for (int i = 0; i < 4; i++) mouse_byte(mouse[i]);
+    mouse_read(&m); CHECK(m.dx == -5 && m.dy == -7 && m.wheel == -1 && !m.buttons && !m.pressed);
+    for (int i = 4; i < 12; i++) mouse_byte(mouse[i]);
+    mouse_read(&m); CHECK(m.dx == 3 && m.dy == 2 && m.wheel == 1 && !m.buttons && m.pressed == 1);
+    mouse_read(&m); CHECK(!m.dx && !m.dy && !m.wheel && !m.pressed);
+    mouse_size = 3; mouse_byte(0x01); mouse_byte(0x0a); mouse_byte(9); mouse_byte(0);   // the first is not a start
+    mouse_read(&m); CHECK(m.dx == 9 && !m.dy && m.buttons == 2 && m.pressed == 2);
+    mouse_byte(0x4a); mouse_byte(200); mouse_byte(200); mouse_read(&m); CHECK(!m.dx && !m.dy && m.buttons == 2 && !m.pressed);
+    keys_end(); mouse_read(&m); CHECK(!m.buttons);
+    printf("keyboard and mouse parser/state/cleanup tests passed\n");
     return 0;
 }

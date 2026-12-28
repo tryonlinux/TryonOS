@@ -202,6 +202,10 @@ const char *keys_backend(void);
 int key_held(int key);
 int key_event(KEY_EVENT *event);                // independent of pollkey's press queue
 int keys_read(void);                            // internal: press/repeat queue
+// A mouse, touchpad or TrackPoint, after keys_begin. keys_end gives it back too.
+typedef struct { int dx, dy, wheel, buttons, pressed; } MOUSE;   // dy and wheel grow downwards; buttons: 1 left, 2 right, 4 middle
+int mouse_begin(void);                          // 1 if there is one
+void mouse_read(MOUSE *m);                      // movement and new presses since the last call, and what is held now
 int firmware_key(void);                         // internal: never calls the direct reader
 void lib_hold(int on);                          // internal: no preempting this pane while on (src/tasks.c)
 int firmware_key_ex(u32 *shift);                // internal: the firmware's next key and its Shift/Ctrl/Alt

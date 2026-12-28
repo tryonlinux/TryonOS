@@ -231,6 +231,8 @@ endif
 GBC_SRC := src/gbc/gb.c src/gbc/cpu.c src/gbc/ppu.c src/gbc/apu.c
 EXTRA_games/gbc := $(GBC_SRC)
 build/bin/games/gbc.efi: $(GBC_SRC) src/gbc/gb.h
+# mine.c includes its parts from src/mine
+build/bin/games/mine.efi: $(wildcard src/mine/*.c)
 build/bin/%.efi: src/bin/%.c $(LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(CFLAGS_$*) $(APP_LDFLAGS) -o $@ $< $(EXTRA_$*) src/lib.c src/keys.c src/math.c src/gfx.c

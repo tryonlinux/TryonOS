@@ -1,0 +1,310 @@
+MINE - your own little world
+
+  mine
+
+A small original first-person block-building sandbox. Walk a land of
+forests, meadows, beaches, snowy mountains and desert, dig for ores, build
+a house, sleep in your own bed, grow wheat and bake a cake. The
+lantern-topped pillars are just a starting point: everything can be
+reshaped.
+
+THE TITLE SCREEN
+Up/Down choose and Enter opens; Esc goes back. N and L are shortcuts.
+  New World    Up/Down pick the mode: a garden, where every block is
+               unlimited; survival, where you start with nothing and silly
+               visitors come at night; or quiet survival, where nobody
+               does. Type a number for the seed, or leave it empty for a
+               random one. Enter makes the world.
+  Load World   Your worlds, the last played first, each with its mode, seed
+               and when it was saved. Enter plays one. X or Del deletes one,
+               after asking.
+  Quit         Back to the shell. Q does the same.
+Leaving a world saves it and brings you back here.
+
+A seed decides the shape of the land, its trees, plants and caves, so the
+same seed makes the same starting world. Seeds are whole numbers from 0 to
+2147483647. The map (V) shows the seed of the world you are in. You can have
+one garden and one survival world for each seed; making it again never
+replaces the one you have.
+
+THE LAND
+It is 256 blocks across, with the sea all around it. Snow and pines lie to
+the north and on the mountains, sand and cactus to the south, and woods and
+meadows between them. Three islands float above it, each with a stream
+falling from its edge; lantern links lead up to them.
+
+Look for openings in the grass: a passage winds down through chambers lined
+with crystal. Copper, iron and crystal ore run through the stone, more
+crystal the deeper you go, and glowcap mushrooms light the dark. One opening
+is usually a short walk ahead of where you start. Bring blocks to climb out.
+
+A world from before there was land still opens. Everything you built floats
+where it was, and the new land lies all around and under it.
+
+TREASURE
+Every world hides treasure chests: most in ruined towers on the land and the
+floating islands, the rest at the ends of caves. F opens one. In survival it
+gives you ten treasure blocks of two kinds, from gold, ruby, jade, starstone
+and rainbow, and every third chest adds a heart, up to fifteen. Starstone
+lights the dark like a lantern. The map marks chests in the open with red
+dots; the ones in caves you have to find. It also counts how many you have
+opened. X leaves a shut chest alone, and breaks an empty one up for its
+timber.
+
+SURVIVAL
+You start with an empty bag. Mined blocks go into it and placing takes them
+out. Harder blocks need several strikes: cracks show how far you have got.
+Better pickaxes need fewer strikes and open up better ores:
+  stone pickaxe    3 stone + 2 timber     mines copper ore
+  copper pickaxe   3 copper + 2 timber    mines iron ore
+  iron pickaxe     3 iron + 2 timber      mines crystal ore
+  crystal pickaxe  3 crystal + 2 timber   the fastest
+C crafts straight from the bag. Pickaxes are on the first page it shows, and
+B turns to the next, for the night:
+  wooden sword     3 timber + 1 leaves    stronger than bare hands
+  copper sword     3 copper + 1 timber    stronger still
+  sparkle wand     2 crystal + 1 copper   the strongest, and reaches 12 blocks
+  wool coat        4 wool + 1 grass tuft  takes half of the bumps
+  sunbloom tart    2 sunbloom + 1 grass   eaten at once: all hearts back
+One pair often makes several blocks. B skips rows you have nothing in.
+Hearts are on the left above the blocks and food is on the right. Falls of
+more than three blocks hurt, unless you land in water. Food runs down slowly;
+F eats what you have selected: a sunbloom (1), mushroom or berries (2),
+glowcap (3), bread (5) or pumpkin pie (7). A stew from the workshop gives 6.
+Hearts come back while you are well fed. Hunger alone never finishes you
+off. If you do run out of hearts you wake with your bag, in your bed if you
+have one and where you started if not. Plants, and now and then a tree, grow
+back on open moss away from you.
+
+A HOME
+  bed          3 wool + 3 timber          F lies down in it
+  storage box  4 timber + 1 carved wood   F opens it
+A bed takes two blocks, further the way you face. Lying in one makes it your
+home, and at night you sleep until morning: your hearts are full again and
+your farm has grown. In survival a storage box keeps what you put in it.
+Choose a block and press Enter to put all of yours in, or to take them out
+if you have none; X always takes out. Gold numbers are in your bag and blue
+ones in the box. Mining a box brings along what is inside, and leaves it
+standing if your bag has no room. There can be 32 boxes in a world.
+
+A FARM
+Wheat, berries and pumpkins grow wild on moss. Ripe wheat gives seeds back
+when you mine it, and grass tufts hide some too. Plant seeds on moss or
+earth with E. They grow through two stages to gold, in about three minutes
+with water within three blocks and in seven or more without. F picks a berry
+bush without harming it, and it grows more; placing berries plants a bush.
+  bread        3 wheat                eaten with F
+  pumpkin pie  1 pumpkin + 1 wheat    eaten with F
+  cake         2 wheat + 2 berries    put it down, then F eats a slice:
+                                      three slices, 3 food each
+
+NIGHT VISITORS
+After dark, silly visitors turn up one at a time, never more than three: the
+grumple, the wobble and the sneezle. They only want to bump into you, which
+costs a heart at most every five seconds. Aim at one and press X to bop it.
+After a few bops, fewer with a better weapon, it giggles, goes home in a puff
+of sparkles and leaves you 2 of something. Your weapon comes to hand by
+itself when they are near. Giving one a mushroom, glowcap or sunbloom with F
+sends it home happy too. They will not walk into lantern light, so a few
+lanterns make a safe place. They all go home at sunrise, and N skips there.
+Quiet survival has none of them.
+
+  Enter           leave the opening controls and start playing
+  W / S           walk forward / backward
+  A / D           walk sideways
+  Shift + W/A/S/D sprint (either Shift key; release to walk again)
+  Ctrl + W/A/S/D  sneak slowly and stop at supported ledges
+  mouse, arrows   look left, right, up and down
+  Space           jump (release before jumping again)
+  left button, X  remove the block under the crosshair, or bop a visitor
+  right button    use what is under the crosshair, or else place a block
+  E               place a block against the face under the crosshair
+  F               use a door, chest, bed or box, pick berries, stroke an
+                  animal, eat (survival)
+  wheel           next or previous block; in survival, of those you have
+  1 - 5           choose a block from the current row
+  B               show the next five materials (wraps after row 11)
+  I               full 55-material picker: arrows choose, Enter takes
+  P               select the material under the crosshair
+  C               open the garden workshop (crafting recipes)
+  V               overhead map; V, Enter or Esc closes it
+  T               travel from the aimed-at lantern link
+  N               skip to night, or from night to morning
+  Z               toggle a closer 2x view
+  M               mute / unmute sound
+  F1              show or hide the controls (pauses movement)
+  F5              save now
+  Q / Esc         save and return to the title
+
+Holding a mouse button keeps mining or placing. In the menus, pushing the
+mouse moves the choice, the left button is Enter and the right one is Esc.
+With bread or pie in hand in survival, the right button eats it. PS/2 mice,
+touchpads that act as one, and simple USB mice work; without any, the
+keyboard does everything.
+
+Hold the movement keys to walk; let go to stop. Gravity brings you down
+when you walk off a ledge, and Space jumps a little over one block high.
+Holding Shift increases movement from four to seven blocks per second,
+including sideways and backwards. Sprinting does not change jump height
+or allow walking through walls; diagonal movement has the same speed.
+Hold either Ctrl key to sneak at 1.5 blocks per second. While standing on
+land, this stops you walking off an edge, useful for building bridges.
+Release Ctrl to drop down. Sneaking takes priority over sprinting; it
+does not cancel a jump, stop a fall already underway, or replace a floor
+you mine away. Your standing height stays the same.
+In a garden falling does no harm, there is no hunger, and materials are
+unlimited. Blocks within seven paces can be changed; the aimed-at block has
+a light border. You cannot walk through blocks or place one around yourself.
+The world is 256 x 64 x 256 blocks, and the sea's surface is at height 22.
+An unmineable bedrock floor closes the bottom, and bedrock walls close all
+four sides up to the world's height limit. You cannot walk through them,
+mine them or copy bedrock into your building materials. Ordinary blocks
+can be placed against them.
+
+Daylight fades under roofs, trees and islands, and caves are dark. Lanterns
+light about thirteen blocks around them and glowcaps about eight; walls and
+floors stop the light. A day lasts twelve minutes of play, about a third of
+it night, with a sunset, moon and stars. It pauses with the menus. Each
+visit starts in the morning; the time of day is not saved. Fireflies come
+out at night over open moss.
+
+There are 55 materials, in eleven rows:
+  1. moss, stone, timber, clay, lantern
+  2. earth, leaves, sand, snow, brick
+  3. slate, marble, cobble, basalt, sandstone
+  4. copper, iron, brass, crystal, blue tile
+  5. white tile, red tile, plaster, cork, carved wood
+  6. sunbloom, grass tuft, mushroom, fern, stone slab
+  7. copper ore, iron ore, crystal ore, glowcap, glass
+  8. door, ladder, fence, water, wool
+  9. gold, ruby, jade, starstone, rainbow (from chests in survival)
+  10. bed, storage box, seeds, wheat, pumpkin
+  11. bread, pumpkin pie, cake, cactus, berries
+Press B for the next row, then 1-5 to select within it. The highlighted
+slot stays selected when rows change. Glass is solid but you can see and
+light passes through it; crystal is a solid decorative block. Sand and snow
+stay where you place them.
+The four plants and the glowcap have cutout silhouettes and can be walked
+through. Aim at their visible stems or leaves to select or mine them; gaps
+show the blocks behind. Crops are easier: anywhere among the stalks will do.
+Stone slabs are half a block tall, with real top and side surfaces.
+Build stairs with alternating slabs and full blocks: walking or sneaking
+automatically climbs each half-block rise when there is headroom. You still
+need Space to jump up a full block. Low roofs stop the climb, and you cannot
+step up while airborne. Walk normally to go down stairs; Ctrl still guards
+unsupported drops, including downward half-steps.
+
+A door fills two cells and faces the way you do. F opens and shuts it.
+Hang a ladder on the side of a block; placing another on it carries it one
+higher. Walk into a ladder or hold Space to climb, Ctrl holds on, and
+otherwise you slide down. Fences join to each other, to doors and to solid
+blocks. They are too tall to jump, for you and for animals.
+
+Water spreads four cells from where you place it, runs off ledges and falls.
+It stops at anything solid, plants included. With water selected, X scoops
+its source back up and the rest dries away; blocks can also be placed into
+water. You sink slowly: hold Space to swim up, and push against a bank with
+Space held to climb out.
+
+Three kinds of animals live on the moss: woollies, hoplings and mossbacks.
+Hold any plant and they come to you. F strokes one, and in survival a woolly
+gives 2 wool each time its coat has grown back. Nothing can hurt them. They
+keep off ledges and out of water, and a fence keeps them in. Where they are
+is saved with your world.
+
+Press V to see your world from above. North is at the top, east is right,
+and the gold arrow marks your position and facing direction. Each square
+shows its highest block, shaded lighter for higher ground. Bridges and
+buildings appear the next time you open it, and a blue square is your bed.
+The map also shows your X/Z coordinates and standing height. It pauses
+movement and editing, and closing it does not change your view or world.
+Gold rings mark lantern links, even when a taller roof covers them.
+
+Build a travel network with lanterns on copper pedestals. Put a copper
+block down, then a lantern directly on top; make at least two outposts.
+Aim at the lantern within seven paces and press T to visit the next link.
+Links cycle in a fixed order (height, then Z, then X), returning to the
+first after the last. You arrive beside the next lantern, facing it, with
+a short chime. Its landing must have a solid floor and room to stand.
+Slabs are valid floors; plants and empty sky are not. An obstructed link
+is skipped. If no safe destination exists, you stay where you are.
+Travel never changes blocks, consumes materials or creates a landing.
+You can craft a lantern from copper + crystal, or take one from the picker.
+Mine its lantern or copper pedestal to disconnect a link. The network
+survives saving because it is made entirely of the blocks you build.
+
+Press Z for a closer view of your buildings, then Z again to return to the
+wide view. You can still walk, jump and build while zoomed in. The crosshair
+keeps the same aim and editing still reaches only seven paces. Zoom changes
+the view only: it does not move you and is not stored in your saved garden.
+
+The picker and workshop pause movement. Esc or the menu's opening key
+closes it without quitting. In the workshop, Up/Down chooses a recipe and
+Enter crafts; B turns between six pages of five recipes. Up/Down also
+crosses pages and wraps at either end. Keys 1-5 craft the numbered recipe
+on the page you are viewing. Place its two ingredients so they touch faces,
+then aim at either one within seven paces:
+  Page 1:
+  timber + stone     -> carved wood
+  clay + sand        -> brick
+  copper + crystal   -> lantern
+  sand + snow        -> white tile
+  stone + leaves     -> moss
+  Page 2:
+  stone + sand       -> sandstone
+  copper + iron      -> brass
+  snow + clay        -> plaster
+  timber + leaves    -> cork
+  crystal + clay     -> red tile
+  Page 3:
+  copper ore + timber  -> copper
+  iron ore + timber    -> iron
+  crystal ore + stone  -> crystal
+  sand + timber        -> glass
+  mushroom + crystal   -> glowcap
+  Page 4:
+  stone + stone      -> stone slab
+  stone + earth      -> cobble
+  stone + clay       -> slate
+  stone + snow       -> marble
+  slate + stone      -> basalt
+  Page 5:
+  timber + carved wood -> door
+  timber + grass tuft  -> ladder
+  timber + timber      -> fence
+  water + earth        -> clay
+  copper + clay        -> blue tile
+  Page 6:
+  wool + timber        -> bed
+  timber + carved wood -> storage box
+  wheat + wheat        -> bread
+  pumpkin + wheat      -> pumpkin pie
+  wheat + berries      -> cake
+Crafting replaces the aimed-at block with the result and consumes one
+matching neighbour. It also selects the result for further building. Doors,
+ladders and beds are only selected, for you to place where you want them.
+Diagonal blocks do not count. A missing ingredient changes nothing.
+In a garden crafting is optional: the picker has the same blocks, unlimited.
+
+Mining, placing, jumping and crafting have distinct short sound cues, and
+striking ore rings.
+Your pickaxe has a steel head in a garden; in survival it shows the best one
+you have made. It draws back, strikes and returns when you press X, and bobs
+as you walk.
+M turns sound off or on for this session. Sound uses the OS audio service
+where available, otherwise the PC speaker. A remote VNC screen alone does
+not carry audio; the emulator's frontend needs an audio connection too.
+
+Worlds are kept in /home/mine, one file each, such as garden-12345 or
+survival-12345. Copy a file to back that world up. Save before switching
+off. If saving fails, the game says so; leaving then asks whether to keep
+playing or leave without saving. A file the game cannot read is left
+untouched; that includes worlds from before there were treasure chests.
+A world from the last version is saved in the new form the first time you
+save it here, which older versions of the game cannot open.
+
+Pixel graphics are required. The world renders at half the screen's width
+and height, up to 512 x 320, then scales to fit; the interface stays sharp.
+Every core of the processor helps to draw it when the firmware allows that.
+You can see 48 blocks; further off the land fades into the sky.
+There are no downloads or external assets.

@@ -65,7 +65,8 @@ booting and the low-level pieces.
   Bible reader, offline Wikipedia with its pictures, music player (MP3 and WAV), text editor,
   and the file utilities a little OS should have.
 - **Room for old machines.** UEFI on x86-64 PCs, plus a BIOS bridge for legacy boot.
-  Games can read PS/2 and USB boot keyboards directly for held keys and releases.
+  Games can read PS/2 and USB boot keyboards directly for held keys and releases, and mice
+  the same way.
 
 ## The programs
 
@@ -106,6 +107,7 @@ booting and the low-level pieces.
 | [`gems`](man/gems.txt) | Swap neighbouring gems to line up three of a kind; cascades, bomb and rainbow gems, relax or timed. |
 | [`lander`](man/lander.txt) | Manage throttle, angle, and fuel for a gentle landing. |
 | [`leap`](man/leap.txt) | Run and jump through snowy lands with Pip the penguin. |
+| [`mine`](man/mine.txt) | Explore a seeded 256×64×256 land of forests, beaches, snowy mountains, desert and floating islands, with mouse look, caves, ore veins, friendly animals, day and night, lantern light, a map and 2x zoom. Hunt for treasure chests in ruined towers and caves. Build freely with 55 materials, including doors, ladders, fences and running water, or choose survival: mine and craft everything yourself, with better pickaxes, hearts and food. Sleep in your own bed, keep things in storage boxes, grow wheat and berries, and bake bread, pies and cake. Silly visitors come at night, to bop with a sword or wand until they giggle home; quiet survival leaves them out. Lantern links travel between outposts. New and Load menus keep as many worlds as you like. |
 | [`marbles`](man/marbles.txt) | Shoot marbles into a chain rolling down a spiral; three of a colour vanish, and gaps close into chain reactions. |
 | [`pinball`](man/pinball.txt) | Flippers, bumpers, drop targets, a saucer, and multiball. |
 | [`gbc`](man/gbc.txt) | A Game Boy and Game Boy Color for the games you own: put `.gb`/`.gbc` files in `/home/roms`. Battery saves, save states, speed from 0.5x to MAX. |
@@ -422,6 +424,7 @@ make crypto-test               # cryptographic checks against reference vectors/
 make gbc-test                  # gbc's emulator against Game Boy test ROMs (make fetch gets them)
 make exfat-test                # exFAT vs disk images macOS writes; fsck_exfat on what TryonOS writes
 python3 tests/keys_qemu.py      # PS/2 and USB events, then restored shell input
+python3 tests/mine_qemu.py      # building, crafting, survival, save/load, movement and shell handoff
 
 make keys-graphics-build
 python3 tests/keys_qemu.py auto --game  # movement, a real jump, release, and shell handoff
